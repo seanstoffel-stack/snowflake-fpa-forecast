@@ -132,6 +132,7 @@ AS
 $$
 DECLARE
   snap VARCHAR DEFAULT UUID_STRING();
+  snap_ts TIMESTAMP_LTZ DEFAULT CURRENT_TIMESTAMP();
   c1 CURSOR FOR SELECT column1 AS role_name FROM VALUES ('FPA_ADMIN'), ('FPA_APP'), ('FPA_VIEWER'), ('FPA_EMEA_OWNER'),
                                                       ('FPA_OPS_PREPARER'), ('FPA_OPS_APPROVER'), ('FPA_AUDITOR');
   r VARCHAR;
@@ -142,7 +143,7 @@ BEGIN
     q := 'SHOW GRANTS TO ROLE ' || r;
     EXECUTE IMMEDIATE :q;
     INSERT INTO CTRL.ACCESS_REVIEW_SNAPSHOT
-      SELECT :snap, CURRENT_TIMESTAMP(), "grantee_name", "privilege", "granted_on", "name", "granted_by"
+      SELECT :snap, :snap_ts, "grantee_name", "privilege", "granted_on", "name", "granted_by"
       FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()));
   END FOR;
   RETURN snap;
@@ -152,7 +153,7 @@ CALL CTRL.REFRESH_ACCESS_REVIEW();
 
 CREATE OR REPLACE VIEW CTRL.V_ACCESS_REVIEW_LATEST AS
 SELECT * FROM CTRL.ACCESS_REVIEW_SNAPSHOT
-QUALIFY captured_at = MAX(captured_at) OVER ();
+QUALIFY captured_at = MAX(captured_at) OVER ();   -- one timestamp per snapshot
 
 -- Change management: deployed Git commit (the app and data load straight from this branch)
 ALTER GIT REPOSITORY FPA_LAB.GIT.FPA_REPO FETCH;
@@ -205,7 +206,7 @@ COMMENT = 'Runs every automated control test; PASS when the evidence query retur
 AS
 $$
 DECLARE
-  run VARCHAR DEFAULT UUID_STRING();
+  test_run VARCHAR DEFAULT UUID_STRING();
   c1 CURSOR FOR SELECT control_id, test_sql FROM CTRL.CONTROLS WHERE test_sql IS NOT NULL ORDER BY control_id;
   cid VARCHAR;
   q VARCHAR;
@@ -218,7 +219,7 @@ BEGIN
     q := 'SELECT COUNT(*) FROM (' || rec.test_sql || ')';
     EXECUTE IMMEDIATE :q;
     SELECT $1 INTO :n FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()));
-    INSERT INTO CTRL.CONTROL_TEST_RESULTS VALUES (:run, :cid, :n, IFF(:n = 0, 'PASS', 'FAIL'), CURRENT_TIMESTAMP(), CURRENT_USER(), CURRENT_ROLE());
+    INSERT INTO CTRL.CONTROL_TEST_RESULTS VALUES (:test_run, :cid, :n, IFF(:n = 0, 'PASS', 'FAIL'), CURRENT_TIMESTAMP(), CURRENT_USER(), CURRENT_ROLE());
     total := total + 1;
     IF (n = 0) THEN passed := passed + 1; END IF;
   END FOR;

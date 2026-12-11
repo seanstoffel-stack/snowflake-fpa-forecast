@@ -4,6 +4,11 @@ import streamlit as st
 
 import theme as T
 
+
+def money(label, unit="$"):
+    """Dollar column with thousands separators (Streamlit's built-in 'dollar' format)."""
+    return st.column_config.NumberColumn(label, format="dollar")
+
 T.page_header("Collections & revenue", "Operations", "Receivables as of January 31, 2027")
 a = T.run_query("SELECT ar_invoice_id, customer_id, billing_type, due_date, open_usd, days_past_due, aging_bucket FROM FPA_LAB.OPS.V_AR_AGING")
 if a.empty:
@@ -39,7 +44,7 @@ with c2:
                                    "DAYS_PAST_DUE": "Days late", "OPEN_USD": "Open", "MONTHS_TO_RENEWAL": "Renewal (mo)",
                                    "PRIORITY_SCORE": "Score", "NEXT_ACTION": "Next action"}),
                  hide_index=True, use_container_width=True, height=260,
-                 column_config={"Open": T.money_column("Open", "$"),
+                 column_config={"Open": money("Open", "$"),
                                 "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%.0f")})
 T.note("Score = lateness (40) + open amount (30) + renewal within 6 months (15) + partial-payment history (15).")
 
@@ -54,6 +59,6 @@ st.dataframe(cap.head(25).rename(columns={"CUSTOMER_ID": "Customer", "REMAINING_
                                           "AVG_MONTHLY_CONSUMPTION_USD": "Avg monthly use", "EXPECTED_UNUSED_CAPACITY_USD": "Expected unused",
                                           "EXPECTED_OVERAGE_USD": "Expected overage"}),
              hide_index=True, use_container_width=True, height=300,
-             column_config={c: T.money_column(c, "$") for c in ["Remaining commit", "Avg monthly use", "Expected unused", "Expected overage"]})
+             column_config={c: money(c, "$") for c in ["Remaining commit", "Avg monthly use", "Expected unused", "Expected overage"]})
 T.note("Revenue is recognized as credits are consumed, not ratably. Prepaid capacity is a contract liability (deferred revenue). "
        "Capacity expected to go unused at renewal is a renewal-risk and breakage signal for the revenue team, not a booking.")

@@ -36,7 +36,7 @@ SELECT '2027-01-01'::DATE AS period,
        COUNT_IF(key_control = 'Y') AS key_control_tasks,
        COUNT_IF(key_control = 'Y' AND status = 'COMPLETE') AS key_controls_complete,
        MAX(business_day) AS planned_days_to_close,
-       (SELECT days_to_close FROM OPS.CLOSE_HISTORY ORDER BY period DESC LIMIT 1) AS last_close_days,
+       (SELECT MAX_BY(days_to_close, period) FROM OPS.CLOSE_HISTORY) AS last_close_days,
        (SELECT MAX(days_to_close) FROM OPS.CLOSE_HISTORY) AS slowest_close_days_12m
 FROM OPS.V_CLOSE_STATUS;
 

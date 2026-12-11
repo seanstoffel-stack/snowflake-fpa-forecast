@@ -4,6 +4,11 @@ import streamlit as st
 
 import theme as T
 
+
+def money(label, unit="$"):
+    """Dollar column with thousands separators (Streamlit's built-in 'dollar' format)."""
+    return st.column_config.NumberColumn(label, format="dollar")
+
 T.page_header("Reconciliations & journal review", "Operations", "Operating account · January 2027")
 s = T.run_query("SELECT * FROM FPA_LAB.OPS.V_RECON_SUMMARY")
 if s.empty:
@@ -37,7 +42,7 @@ with c2:
                                                   "BANK_AMOUNT_USD": "Bank", "GL_AMOUNT_USD": "GL", "DIFFERENCE_USD": "Difference",
                                                   "AI_CATEGORY": "AI root cause", "AI_EXPLANATION": "AI suggested action", "OWNER_ROLE": "Owner"}),
                  hide_index=True, use_container_width=True, height=240,
-                 column_config={"Bank": T.money_column("Bank", "$"), "GL": T.money_column("GL", "$"), "Difference": T.money_column("Difference", "$")})
+                 column_config={"Bank": money("Bank", "$"), "GL": money("GL", "$"), "Difference": money("Difference", "$")})
 T.note("Match rule R1: same reference, same amount, value dates within 3 days. Cortex classifies and explains exceptions; "
        "it never changes amounts or clears items.")
 
@@ -47,16 +52,16 @@ with c3:
     st.dataframe(ic.rename(columns={"IC_ID": "Pair", "FROM_ENTITY": "From", "TO_ENTITY": "To", "DESCRIPTION": "Description",
                                     "FROM_BOOKED_USD": "From side", "TO_BOOKED_USD": "To side", "DIFFERENCE_USD": "Difference", "IC_STATUS": "Status"}),
                  hide_index=True, use_container_width=True, height=300,
-                 column_config={"From side": T.money_column("From side", "$"), "To side": T.money_column("To side", "$"),
-                                "Difference": T.money_column("Difference", "$")})
+                 column_config={"From side": money("From side", "$"), "To side": money("To side", "$"),
+                                "Difference": money("Difference", "$")})
 with c4:
     T.card_title("Flux review: January vs December")
     fx = T.run_query("SELECT pnl_line, dec_2026_usd, jan_2027_usd, change_usd, change_pct, needs_explanation FROM FPA_LAB.OPS.V_FLUX ORDER BY ABS(change_usd) DESC")
     st.dataframe(fx.rename(columns={"PNL_LINE": "P&L line", "DEC_2026_USD": "Dec 2026", "JAN_2027_USD": "Jan 2027", "CHANGE_USD": "Change",
                                     "CHANGE_PCT": "Change %", "NEEDS_EXPLANATION": "Explain"}),
                  hide_index=True, use_container_width=True, height=300,
-                 column_config={"Dec 2026": T.money_column("Dec 2026", "$K"), "Jan 2027": T.money_column("Jan 2027", "$K"),
-                                "Change": T.money_column("Change", "$K"), "Change %": st.column_config.NumberColumn("Change %", format="percent")})
+                 column_config={"Dec 2026": money("Dec 2026", "$K"), "Jan 2027": money("Jan 2027", "$K"),
+                                "Change": money("Change", "$K"), "Change %": st.column_config.NumberColumn("Change %", format="percent")})
 
 T.card_title("Journal entries flagged for review")
 if je.empty:

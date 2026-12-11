@@ -4,6 +4,11 @@ import streamlit as st
 
 import theme as T
 
+
+def money(label, unit="$"):
+    """Dollar column with thousands separators (Streamlit's built-in 'dollar' format)."""
+    return st.column_config.NumberColumn(label, format="dollar")
+
 T.page_header("Payables & procure-to-pay", "Operations", "Invoices through January 31, 2027")
 m = T.run_query("SELECT invoice_id, vendor_name, vendor_invoice_no, po_id, invoice_date, amount_usd, invoice_qty, qty_received, "
                 "invoice_price, po_price, match_status, amount_at_risk_usd FROM FPA_LAB.OPS.V_AP_THREE_WAY_MATCH ORDER BY invoice_id")
@@ -37,12 +42,12 @@ with c2:
                                      "INVOICE_DATE": "Date", "AMOUNT_USD": "Amount", "INVOICE_QTY": "Inv qty", "QTY_RECEIVED": "Received",
                                      "INVOICE_PRICE": "Inv price", "PO_PRICE": "PO price", "MATCH_STATUS": "Exception", "AMOUNT_AT_RISK_USD": "At risk"}),
                  hide_index=True, use_container_width=True, height=250,
-                 column_config={"Amount": T.money_column("Amount", "$"), "At risk": T.money_column("At risk", "$")})
+                 column_config={"Amount": money("Amount", "$"), "At risk": money("At risk", "$")})
 
 T.card_title("Duplicate invoice detection")
 st.dataframe(dup.rename(columns={"ORIGINAL_INVOICE_ID": "Original", "SUSPECT_INVOICE_ID": "Suspect", "VENDOR_ID": "Vendor", "AMOUNT_USD": "Amount",
                                  "ORIGINAL_NO": "Original #", "SUSPECT_NO": "Suspect #", "ORIGINAL_DATE": "Original date", "SUSPECT_DATE": "Suspect date", "RULE": "Rule"}),
-             hide_index=True, use_container_width=True, column_config={"Amount": T.money_column("Amount", "$")})
+             hide_index=True, use_container_width=True, column_config={"Amount": money("Amount", "$")})
 
 c3, c4 = st.columns(2)
 with c3:
@@ -51,7 +56,7 @@ with c3:
     st.dataframe(x.rename(columns={"INVOICE_ID": "Invoice", "EXTRACTED_VENDOR": "Vendor (read)", "EXTRACTED_INVOICE_NO": "Inv # (read)",
                                    "EXTRACTED_TOTAL_USD": "Total (read)", "ERP_AMOUNT_USD": "ERP amount", "TOTAL_TIES": "Ties"}),
                  hide_index=True, use_container_width=True, height=280,
-                 column_config={"Total (read)": T.money_column("Total (read)", "$"), "ERP amount": T.money_column("ERP amount", "$")})
+                 column_config={"Total (read)": money("Total (read)", "$"), "ERP amount": money("ERP amount", "$")})
 with c4:
     T.card_title("Process mining: where invoices wait")
     b = T.run_query("SELECT step, cases, avg_wait_days, median_wait_days FROM FPA_LAB.OPS.V_P2P_BOTTLENECKS ORDER BY avg_wait_days DESC LIMIT 8")
@@ -68,6 +73,6 @@ else:
     st.dataframe(jep.rename(columns={"PROPOSAL_ID": "Proposal", "JE_TYPE": "Type", "DEBIT_ACCOUNT_ID": "Dr", "CREDIT_ACCOUNT_ID": "Cr", "DEPT_ID": "Dept",
                                      "AMOUNT_USD": "Amount", "MEMO": "Memo (AI)", "PREPARED_BY": "Prepared by", "STATUS": "Status",
                                      "DECIDED_BY": "Decided by", "DECISION_NOTE": "Note"}),
-                 hide_index=True, use_container_width=True, column_config={"Amount": T.money_column("Amount", "$")})
+                 hide_index=True, use_container_width=True, column_config={"Amount": money("Amount", "$")})
     T.note("Amounts come from receipts x PO price; the model writes only the memo. Entries stay PROPOSED until a user with the controller "
            "role approves them, the preparer can never approve their own entry, and nothing posts to the ledger from this app.")
