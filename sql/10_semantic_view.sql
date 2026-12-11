@@ -75,25 +75,25 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
       COMMENT = 'Year-end KPIs: NRR, customers over 1M USD trailing-12-month product revenue, G2000 customers (fictional), RPO, cRPO, deferred revenue'
   )
   FACTS (
-    pnl.amount AS amount_usd COMMENT = 'Amount in USD; revenue and costs are both positive numbers',
-    pnl.signed AS signed_amount COMMENT = 'Revenue positive, costs negative',
-    pnl.revenue_amount AS IFF(line_group = 'REVENUE', amount_usd, 0),
-    pnl.product_revenue_amount AS IFF(pnl_line = 'Product revenue', amount_usd, 0),
-    pnl.product_cost_amount AS IFF(pnl_line = 'Cost of product revenue', amount_usd, 0),
-    pnl.cogs_amount AS IFF(line_group = 'COST_OF_REVENUE', amount_usd, 0),
-    pnl.opex_amount AS IFF(line_group = 'OPEX', amount_usd, 0),
-    pnl.operating_amount AS IFF(line_group <> 'OTHER', signed_amount, 0),
-    adj.adjustment_amount AS amount_usd,
-    rec.recon_amount AS amount_usd,
+    pnl.amount AS amount_usd COMMENT = 'Amount in US dollars (USD), not thousands or millions; revenue and costs are both positive numbers',
+    pnl.signed AS signed_amount COMMENT = 'Signed amount in US dollars (USD), not thousands or millions; revenue positive, costs negative',
+    pnl.revenue_amount AS IFF(line_group = 'REVENUE', amount_usd, 0) COMMENT = 'Revenue amount in US dollars (USD), not thousands or millions',
+    pnl.product_revenue_amount AS IFF(pnl_line = 'Product revenue', amount_usd, 0) COMMENT = 'Product revenue amount in US dollars (USD), not thousands or millions',
+    pnl.product_cost_amount AS IFF(pnl_line = 'Cost of product revenue', amount_usd, 0) COMMENT = 'Cost of product revenue amount in US dollars (USD), not thousands or millions',
+    pnl.cogs_amount AS IFF(line_group = 'COST_OF_REVENUE', amount_usd, 0) COMMENT = 'Cost of revenue amount in US dollars (USD), not thousands or millions',
+    pnl.opex_amount AS IFF(line_group = 'OPEX', amount_usd, 0) COMMENT = 'Operating expense amount in US dollars (USD), not thousands or millions',
+    pnl.operating_amount AS IFF(line_group <> 'OTHER', signed_amount, 0) COMMENT = 'Signed operating amount in US dollars (USD), not thousands or millions',
+    adj.adjustment_amount AS amount_usd COMMENT = 'Adjustment amount in US dollars (USD), not thousands or millions',
+    rec.recon_amount AS amount_usd COMMENT = 'Reconciliation amount in US dollars (USD), not thousands or millions',
     con.credits AS compute_credits,
     con.storage AS storage_tb,
-    con.product_rev AS product_rev_usd,
-    con.compute_rev AS compute_rev_usd,
-    con.ai_rev AS ai_rev_usd,
+    con.product_rev AS product_rev_usd COMMENT = 'Product revenue in US dollars (USD), not thousands or millions',
+    con.compute_rev AS compute_rev_usd COMMENT = 'Compute revenue in US dollars (USD), not thousands or millions',
+    con.ai_rev AS ai_rev_usd COMMENT = 'AI services revenue in US dollars (USD), not thousands or millions',
     con.customers AS active_customers,
     kpi.nrr_value AS nrr,
-    kpi.rpo_value AS rpo_usd,
-    kpi.crpo_value AS crpo_usd,
+    kpi.rpo_value AS rpo_usd COMMENT = 'RPO in US dollars (USD), not thousands or millions',
+    kpi.crpo_value AS crpo_usd COMMENT = 'Current RPO in US dollars (USD), not thousands or millions',
     kpi.c1m_value AS customers_1m
   )
   DIMENSIONS (
@@ -129,31 +129,31 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     kpi.fiscal_year  AS fiscal_year  COMMENT = 'Fiscal year (year end)'
   )
   METRICS (
-    pnl.total_amount  AS SUM(pnl.amount)         COMMENT = 'Sum of amount',
-    pnl.revenue       AS SUM(pnl.revenue_amount) WITH SYNONYMS = ('sales', 'top line') COMMENT = 'Total revenue (same on both bases)',
-    pnl.product_revenue AS SUM(pnl.product_revenue_amount) COMMENT = 'Product (consumption) revenue',
-    pnl.product_gross_profit AS SUM(pnl.product_revenue_amount) - SUM(pnl.product_cost_amount) COMMENT = 'Product revenue minus cost of product revenue; filter basis to GAAP or NON_GAAP',
+    pnl.total_amount  AS SUM(pnl.amount)         COMMENT = 'Sum of amount, in US dollars (USD), not thousands or millions',
+    pnl.revenue       AS SUM(pnl.revenue_amount) WITH SYNONYMS = ('sales', 'top line') COMMENT = 'Total revenue (same on both bases), in US dollars (USD), not thousands or millions',
+    pnl.product_revenue AS SUM(pnl.product_revenue_amount) COMMENT = 'Product (consumption) revenue, in US dollars (USD), not thousands or millions',
+    pnl.product_gross_profit AS SUM(pnl.product_revenue_amount) - SUM(pnl.product_cost_amount) COMMENT = 'Product revenue minus cost of product revenue, in US dollars (USD), not thousands or millions; filter basis to GAAP or NON_GAAP',
     pnl.product_gross_margin AS (SUM(pnl.product_revenue_amount) - SUM(pnl.product_cost_amount)) / NULLIF(SUM(pnl.product_revenue_amount), 0) COMMENT = 'Product gross margin as a decimal; filter basis to GAAP or NON_GAAP',
-    pnl.gross_profit  AS SUM(pnl.revenue_amount) - SUM(pnl.cogs_amount) COMMENT = 'Revenue minus cost of revenue',
-    pnl.operating_expenses AS SUM(pnl.opex_amount) COMMENT = 'Sales and marketing plus R&D plus G&A',
-    pnl.operating_income AS SUM(pnl.operating_amount) WITH SYNONYMS = ('operating profit', 'operating loss') COMMENT = 'Operating income (loss); filter basis to GAAP or NON_GAAP',
+    pnl.gross_profit  AS SUM(pnl.revenue_amount) - SUM(pnl.cogs_amount) COMMENT = 'Revenue minus cost of revenue, in US dollars (USD), not thousands or millions',
+    pnl.operating_expenses AS SUM(pnl.opex_amount) COMMENT = 'Sales and marketing plus R&D plus G&A, in US dollars (USD), not thousands or millions',
+    pnl.operating_income AS SUM(pnl.operating_amount) WITH SYNONYMS = ('operating profit', 'operating loss') COMMENT = 'Operating income (loss), in US dollars (USD), not thousands or millions; filter basis to GAAP or NON_GAAP',
     pnl.operating_margin AS SUM(pnl.operating_amount) / NULLIF(SUM(pnl.revenue_amount), 0) COMMENT = 'Operating margin as a decimal; filter basis to GAAP or NON_GAAP',
-    pnl.net_income    AS SUM(pnl.signed) COMMENT = 'Net income (loss) including interest income and income taxes; filter basis',
-    adj.total_adjustment AS SUM(adj.adjustment_amount) COMMENT = 'Amount excluded from non-GAAP results (add-back to income); group by adj_type for the bridge',
-    rec.bridge_amount AS SUM(rec.recon_amount) COMMENT = 'Reconciliation amount; always filter measure and group by step_label or step_order',
+    pnl.net_income    AS SUM(pnl.signed) COMMENT = 'Net income (loss) including interest income and income taxes, in US dollars (USD), not thousands or millions; filter basis',
+    adj.total_adjustment AS SUM(adj.adjustment_amount) COMMENT = 'Amount excluded from non-GAAP results (add-back to income), in US dollars (USD), not thousands or millions; group by adj_type for the bridge',
+    rec.bridge_amount AS SUM(rec.recon_amount) COMMENT = 'Reconciliation amount, in US dollars (USD), not thousands or millions; always filter measure and group by step_label or step_order',
     con.total_credits AS SUM(con.credits) COMMENT = 'Compute credits consumed',
     con.total_storage_tb AS SUM(con.storage) COMMENT = 'Average stored TB; do not sum across months',
-    con.consumption_revenue AS SUM(con.product_rev) COMMENT = 'Product revenue from the consumption system',
-    con.ai_revenue AS SUM(con.ai_rev) COMMENT = 'AI services revenue',
-    con.price_per_credit AS SUM(con.compute_rev) / NULLIF(SUM(con.credits), 0) COMMENT = 'Realized compute price per credit',
+    con.consumption_revenue AS SUM(con.product_rev) COMMENT = 'Product revenue from the consumption system, in US dollars (USD), not thousands or millions',
+    con.ai_revenue AS SUM(con.ai_rev) COMMENT = 'AI services revenue, in US dollars (USD), not thousands or millions',
+    con.price_per_credit AS SUM(con.compute_rev) / NULLIF(SUM(con.credits), 0) COMMENT = 'Realized compute price per credit, in US dollars (USD) per credit',
     con.active_customer_count AS SUM(con.customers) COMMENT = 'Active customers; filter to one month',
     kpi.nrr_metric AS MAX(kpi.nrr_value) WITH SYNONYMS = ('net revenue retention') COMMENT = 'NRR as a ratio; filter to one year',
-    kpi.rpo_metric AS MAX(kpi.rpo_value) WITH SYNONYMS = ('remaining performance obligations') COMMENT = 'RPO at year end',
-    kpi.crpo_metric AS MAX(kpi.crpo_value) COMMENT = 'Current RPO (next 12 months) at year end',
+    kpi.rpo_metric AS MAX(kpi.rpo_value) WITH SYNONYMS = ('remaining performance obligations') COMMENT = 'RPO at year end, in US dollars (USD), not thousands or millions',
+    kpi.crpo_metric AS MAX(kpi.crpo_value) COMMENT = 'Current RPO (next 12 months) at year end, in US dollars (USD), not thousands or millions',
     kpi.customers_1m_metric AS MAX(kpi.c1m_value) COMMENT = 'Capacity customers with trailing-12-month product revenue over 1M USD'
   )
   COMMENT = 'FP&A for Snowflake Jr. (Demo): GAAP and non-GAAP P&L, bridge, consumption and KPIs (fictional company; synthetic data)'
-  AI_SQL_GENERATION 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027; fiscal_quarter 3 = Aug-Oct. Variance = ACTUAL minus BUDGET_FY2027 for the same lines and months; budget exists only for FY2027; FORECAST_BASE covers FY2028-FY2030. Always filter basis to GAAP or NON_GAAP for margins and income; revenue is identical on both bases. For the GAAP to non-GAAP bridge or reconciliation use the rec table: filter measure (OPERATING_INCOME for operating income, PRODUCT_GROSS_PROFIT for product gross profit, NET_INCOME, FREE_CASH_FLOW), filter version and fiscal_year / fiscal_quarter, and group by step_order and step_label ordered by step_order; step 1 is GAAP, steps 2-6 are adjustments, step 9 is non-GAAP. For adjustment amounts by type use the adj table grouped by adj_type. Product revenue is consumption revenue. For point-in-time KPIs (RPO, NRR, customer counts, storage TB) filter to a single period; never sum them across periods. Show USD rounded to whole dollars and ratios as percentages.';
+  AI_SQL_GENERATION 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027; fiscal_quarter 3 = Aug-Oct. Variance = ACTUAL minus BUDGET_FY2027 for the same lines and months; budget exists only for FY2027; FORECAST_BASE covers FY2028-FY2030. Always filter basis to GAAP or NON_GAAP for margins and income; revenue is identical on both bases. For the GAAP to non-GAAP bridge or reconciliation use the rec table: filter measure (OPERATING_INCOME for operating income, PRODUCT_GROSS_PROFIT for product gross profit, NET_INCOME, FREE_CASH_FLOW), filter version and fiscal_year / fiscal_quarter, and group by step_order and step_label ordered by step_order; step 1 is GAAP, steps 2-6 are adjustments, step 9 is non-GAAP. For adjustment amounts by type use the adj table grouped by adj_type. Product revenue is consumption revenue. For point-in-time KPIs (RPO, NRR, customer counts, storage TB) filter to a single period; never sum them across periods. Every money amount and money metric is in US dollars (USD), not thousands or millions: a value of 2051762 means 2,051,762 dollars (about $2.05M), and a company total near 48 million dollars is about 48300000. Return money amounts in US dollars as stored; ratios as decimals.';
 
 DESCRIBE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW;
 

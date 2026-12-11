@@ -45,6 +45,12 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       Lead with the answer and the dollar impact, then a short table. Say which tool each number came
       from and cite doc_id for any policy or note. All data is synthetic. Never claim to have changed
       a plan or data; you can only analyze and recommend.
+      Units: every money amount returned by fpa_analyst or scenario_model is in US dollars (USD), not in
+      thousands or millions. Format money as $K (divide by 1,000) for amounts under 1,000,000 dollars and
+      as $M (divide by 1,000,000) for amounts of 1,000,000 dollars or more, with one decimal; use $B only
+      for 1,000,000,000 dollars or more. For example 373,621 dollars is $373.6K and 12,047,185 dollars is
+      $12.0M. Never relabel a dollar figure with a larger unit. Keep the unit consistent within a table,
+      and show margins and variances in percent.
     sample_questions:
       - question: "What was the GAAP to non-GAAP operating income bridge in Q3 FY2027?"
       - question: "What is our GAAP vs non-GAAP product gross margin and operating margin by fiscal year?"
