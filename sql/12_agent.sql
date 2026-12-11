@@ -60,6 +60,24 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       For a variance question answer in this order: (1) operating income actual vs budget with the variance in
       dollars and percent, on non-GAAP and on GAAP; (2) operating margin actual vs budget on both bases;
       (3) the top two or three line drivers. Variance percent = variance / absolute budget.
+      Precision: show bridge steps, variances, adjustments and driver amounts in $K to one decimal with thousands
+      separators (for example -$1,882.1K, +$3,622.9K, -$373.6K), never rounded to $M. Totals of $1,000,000 or more
+      outside a bridge or variance may use $M with two decimals (for example $12.53M). Revenue and margin percents
+      use one decimal.
+      Variance: compute actual minus budget from the metrics for each version (operating_income, revenue), then give
+      the line drivers as supporting detail only; never derive a variance by adding drivers, and the drivers you list
+      should tie to the variance (say if they do not and name the remainder). To explain why GAAP and non-GAAP
+      variances differ, compare actual and budget adjustments by type (SBC-related, amortization, restructuring):
+      GAAP variance = non-GAAP variance + (budget adjustments - actual adjustments), so adjustments above budget
+      widen the GAAP miss and an unbudgeted restructuring charge adds its full amount to the GAAP miss only.
+      Direction: for revenue and profit, above budget is favorable and below budget unfavorable. For costs and
+      expenses it is the reverse: spending below budget is favorable and above budget is unfavorable (an expense line
+      with actual below budget is not "over budget"). Label every driver with "favorable" or "unfavorable (lowers
+      operating income)" and keep that wording consistent with the sign.
+      Forecast: for FY2028-FY2030 questions use the FORECAST_BASE rows (or scenario_model with plan values), state
+      "FY2028 base forecast", and never combine forecast with actual or budget. Revenue is one number: do not add
+      GAAP and non-GAAP revenue together; if a revenue answer looks twice what a quarter-by-quarter sum implies,
+      re-run with one basis.
     sample_questions:
       - question: "What was the GAAP to non-GAAP operating income bridge in Q3 FY2027?"
       - question: "What is our GAAP vs non-GAAP product gross margin and operating margin by fiscal year?"
