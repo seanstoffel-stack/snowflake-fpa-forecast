@@ -7,8 +7,13 @@
      FPA_OPS_APPROVER  controller: approves or rejects proposed JEs (cannot prepare)
      FPA_AUDITOR       read-only: controls matrix, test results, access review, audit log
    All three roll up to FPA_ADMIN so the person who ran 00 can switch to them
-   for the demo. Approval checks use CURRENT_ROLE() (the primary role), so
-   FPA_ADMIN itself still cannot approve.
+   for the demo. How the duties are enforced (see the design note in 23):
+   each duty role holds USAGE on its own procedures only and no INSERT/UPDATE/
+   DELETE on any table, and the procedures (owned by FPA_ADMIN) refuse to let
+   the user who prepared an entry decide it (CURRENT_USER()). They do not read
+   CURRENT_ROLE(), which returns the owner inside an owner's-rights procedure.
+   FPA_ADMIN inherits both duty roles and owns the procedures, so it can call
+   them, but is still blocked from deciding an entry it prepared.
    ===================================================================== */
 USE ROLE ACCOUNTADMIN;
 

@@ -1,7 +1,10 @@
 /* =====================================================================
    24_verify_ops.sql  --  run as FPA_ADMIN after 20-23. Every row should say PASS.
    Expected values come from data/ops (scripts/generate_ops_data.py, seed 2028).
-   AI rows are checked loosely (model output can vary).
+   AI rows are checked loosely (model output can vary). Expected result: 31 rows, 31 PASS.
+   EXECUTE IMMEDIATE FROM shows only the final SELECT; read the counts with
+     SELECT COUNT_IF(result = 'PASS') passed, COUNT_IF(result <> 'PASS') failed, COUNT(*) total FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()));
+   straight after it (see live-sql/23e_approval_demo_rerun.sql).
    ===================================================================== */
 USE ROLE FPA_ADMIN;
 USE WAREHOUSE FPA_WH;
@@ -34,9 +37,23 @@ checks AS (
   UNION ALL SELECT 'Dunning drafts (status DRAFT, never sent)', (SELECT COUNT_IF(status = 'DRAFT') FROM OPS.DUNNING_DRAFTS), 5, 0
   UNION ALL SELECT 'P2P cases in event log', (SELECT cases FROM OPS.V_P2P_KPIS), 60, 0
   UNION ALL SELECT 'Agent accrual JEs proposed', (SELECT COUNT(*) FROM OPS.JE_PROPOSED WHERE prepared_role = 'AGENT'), 8, 0
-  UNION ALL SELECT 'Approved by controller (pending post, not posted)', (SELECT COUNT(*) FROM OPS.JE_PROPOSED WHERE status = 'APPROVED_PENDING_POST'), 1, 0
-  UNION ALL SELECT 'Rejected by controller', (SELECT COUNT(*) FROM OPS.JE_PROPOSED WHERE status = 'REJECTED'), 1, 0
-  UNION ALL SELECT 'Self-approval blocked (SoD)', (SELECT COUNT(*) FROM CTRL.APPROVAL_LOG WHERE outcome = 'BLOCKED' AND reason ILIKE 'Separation of duties%'), 1, 0
+  -- The three approval checks look only at the current demo run (sql/23 demo block, live-sql/23e), so BLOCKED rows from
+  -- earlier attempts in CTRL.APPROVAL_LOG and extra PROPOSED rows cannot change the result:
+  --   approve  = JEP-PO-0014, decided by someone other than its preparer
+  --   reject   = JEP-PO-0028
+  --   self-approval = the NEWEST manual JE: its NEWEST log row is the SoD block and the entry is still PROPOSED
+  UNION ALL SELECT 'Approved by controller (pending post, not posted)',
+        (SELECT COUNT(*) FROM OPS.JE_PROPOSED WHERE proposal_id = 'JEP-PO-0014' AND status = 'APPROVED_PENDING_POST'
+            AND decided_by IS NOT NULL AND UPPER(decided_by) <> UPPER(prepared_by)), 1, 0
+  UNION ALL SELECT 'Rejected by controller',
+        (SELECT COUNT(*) FROM OPS.JE_PROPOSED WHERE proposal_id = 'JEP-PO-0028' AND status = 'REJECTED' AND decided_by IS NOT NULL), 1, 0
+  UNION ALL SELECT 'Self-approval blocked (SoD)',
+        (SELECT COUNT(*) FROM (
+            SELECT l.outcome, l.reason, p.status AS je_status
+            FROM CTRL.APPROVAL_LOG l JOIN OPS.JE_PROPOSED p ON p.proposal_id = l.proposal_id
+            WHERE p.proposal_id = (SELECT proposal_id FROM OPS.JE_PROPOSED WHERE je_type = 'MANUAL' ORDER BY created_at DESC LIMIT 1)
+            QUALIFY ROW_NUMBER() OVER (ORDER BY l.attempt_ts DESC, l.attempt_id DESC) = 1)
+         WHERE outcome = 'BLOCKED' AND reason ILIKE 'Separation of duties%' AND je_status = 'PROPOSED'), 1, 0
   UNION ALL SELECT 'Ledger untouched by the workflow (GL rows)', (SELECT COUNT(*) FROM CORE.FCT_GL_ACTUALS), 2260, 0
   UNION ALL SELECT 'Every agent JE has an audit-log row', (SELECT COUNT(*) FROM OPS.JE_PROPOSED p WHERE prepared_role = 'AGENT'
         AND NOT EXISTS (SELECT 1 FROM CTRL.AGENT_AUDIT_LOG l WHERE l.object_ref = p.proposal_id)), 0, 0

@@ -48,7 +48,7 @@ action is explainable, logged and tested like any other SOX control.
    the controls in `CTRL.CONTROLS` running every day.
 
 ## Controls by design
-* Separation of duties by grants: preparer and approver roles each get only their own procedure; the approving user can never be the preparer.
+* Separation of duties by grants: preparer and approver roles each get only their own procedure and no table writes; the approving login can never be the preparing login. The procedures cannot read the caller's role (owner's rights), so the grant is the role check; see the design note in `sql/23`.
 * Agents and the app are read-only; writes go only to PROPOSED / DRAFT tables through owner's-rights procedures that check the caller's role.
 * Numbers come from SQL; models write words. Every model output carries the model name and timestamp and starts as pending review.
 * Every agent action and every approval attempt, including blocked ones, is logged (`CTRL.AGENT_AUDIT_LOG`, `CTRL.APPROVAL_LOG`).

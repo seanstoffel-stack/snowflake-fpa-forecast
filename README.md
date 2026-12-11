@@ -311,6 +311,22 @@ and modeled in two new schemas: `OPS` (finance operations) and `CTRL` (SOX / ITG
 Run after 00-14: `sql/20_ops_roles_accountadmin.sql` as ACCOUNTADMIN, then `21`, `22`, `23`, `24` as FPA_ADMIN (23 switches to
 FPA_OPS_PREPARER and FPA_OPS_APPROVER for the approval demo). Cortex use is about 40 short calls. The app shows four Operations pages.
 
+### How separation of duties is enforced (design decision, sql/23 header)
+Owner's-rights procedures cannot read the caller's role: inside them `CURRENT_ROLE()` returns the owner (FPA_ADMIN), and
+`IS_ROLE_IN_SESSION()` / `INVOKER_ROLE()` also evaluate the owner. An earlier version checked `CURRENT_ROLE()` and blocked every call.
+Three designs were weighed:
+
+| Option | What it does | Why / why not |
+|---|---|---|
+| A. `EXECUTE AS CALLER` | `CURRENT_ROLE()` is the caller's primary role | The duty roles would need INSERT/UPDATE on `OPS.JE_PROPOSED`, so a preparer could insert an already-approved entry. The procedure would no longer be the only write path. Rejected |
+| B. Caller's-rights wrapper that passes the role to an owner's-rights worker | Wrapper checks the role | The caller must hold USAGE on the worker to reach it, so the worker can be called directly with any role value. The check can be skipped. Rejected |
+| **C. Owner's rights, grants and `CURRENT_USER()` (chosen)** | Role = who holds USAGE on the procedure; identity = the login | Snowflake checks USAGE before the body runs (with `USE SECONDARY ROLES NONE` that is the primary role and what it inherits). The procedure blocks the preparing user from deciding their own entry even when one login holds both duty roles. The duty roles hold no DML on any table, tested by control ITGC-AC-01 |
+
+Residual limits: the role text in the logs is the duty the grant authorised (`FPA_OPS_APPROVER (by grant)`), not a value read from the
+session; FPA_ADMIN owns the procedures and inherits both duty roles, so it can call them (it is still blocked from deciding its own entries);
+two people colluding is out of scope. Approval checks in `sql/24` look at the current demo run only (JEP-PO-0014, JEP-PO-0028 and the
+newest manual JE), so earlier BLOCKED log rows do not affect them.
+
 ### Job description to repo mapping
 | Job description line | What is built here | Where |
 |---|---|---|
@@ -324,7 +340,7 @@ FPA_OPS_PREPARER and FPA_OPS_APPROVER for the approval demo). Cortex use is abou
 | ... **forecasting** | Driver model, ML forecast, scenarios (existing files 06-08) | `sql/06`-`08` |
 | Cortex AI, Cortex Agents, Snowflake Intelligence | Cortex AI functions in 09 and 22-23; Cortex Agent in 12. Snowflake Intelligence is not configured | `sql/09`, `sql/12`, `sql/22` |
 | Snowflake on Snowflake: finance data products, Streamlit apps | `OPS` / `CTRL` data products and Streamlit pages in Snowflake | `streamlit/ops_pages/` |
-| SOX, ITGCs, segregation of duties, audit readiness, change management | Controls matrix (14 controls) with automated PASS/FAIL tests; preparer/approver roles; approval procedure that blocks self-approval and logs every attempt; access review from SHOW GRANTS; Git change log and deployed-commit snapshot; agent audit log | `sql/20`, `sql/23` |
+| SOX, ITGCs, segregation of duties, audit readiness, change management | Controls matrix (14 controls) with automated PASS/FAIL tests; preparer/approver roles; approval procedure that blocks self-approval by login and logs every attempt (duty roles hold no table writes); access review from SHOW GRANTS; Git change log and deployed-commit snapshot; agent audit log | `sql/20`, `sql/23` |
 | Process transformation across O2C, P2P, R2R | Modules cover all three; process mining shows where P2P cases wait | `sql/22` §7 |
 | KPIs: cycle time, automation rate, adoption, accuracy, control effectiveness | Days to close, auto-match rate, first-pass match, touchless rate, requisition-to-pay days, AI accuracy vs answer key, controls passing. Adoption is not measured (no real users) | `sql/22`, `sql/24` |
 | Bonus: process mining, RPA, workflow orchestration | Process mining lite on a P2P event log; stream + task orchestration in 04. No RPA | `sql/22` §7, `sql/04` |
