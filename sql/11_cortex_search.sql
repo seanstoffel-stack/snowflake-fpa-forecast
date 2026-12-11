@@ -1,6 +1,7 @@
 /* =====================================================================
    11_cortex_search.sql  --  run as FPA_ADMIN
-   Cortex Search over synthetic tariff notices and pricing / FP&A policies,
+   Cortex Search over synthetic pricing policies, capacity contract terms,
+   consumption-optimization notes and FP&A policies,
    so the agent cites a document instead of guessing.
    ===================================================================== */
 USE ROLE FPA_ADMIN;
@@ -13,20 +14,20 @@ CREATE OR REPLACE CORTEX SEARCH SERVICE FPA_LAB.AI.FPA_DOC_SEARCH
   WAREHOUSE = FPA_WH
   TARGET_LAG = '7 days'
   EMBEDDING_MODEL = 'snowflake-arctic-embed-l-v2.0'
-  COMMENT = 'Tariff notices (synthetic) and pricing / FP&A policies (fictional company)'
+  COMMENT = 'Pricing, contract-term, consumption and FP&A documents (fictional company, synthetic)'
 AS
   SELECT doc_id, doc_type, title, published_date, body FROM FPA_LAB.AI.FPA_DOCUMENTS;
 
--- -> TN-2026-031 (35% from July 2026)
+-- -> CAP-001 (rollover only on renewal of equal or larger commitment)
 SELECT PARSE_JSON(SNOWFLAKE.CORTEX.SEARCH_PREVIEW(
   'FPA_LAB.AI.FPA_DOC_SEARCH',
-  '{"query": "current duty rate on edge computing units and how long it lasts", "columns": ["doc_id","title"], "limit": 3}'
+  '{"query": "what happens to unused prepaid capacity at the end of the contract", "columns": ["doc_id","title"], "limit": 3}'
 ))['results'] AS results;
 
--- -> POL-PRC-003 (tariff surcharge), policies only
+-- -> CON-OPT-001 / CON-OPT-002 (optimization), consumption notes only
 SELECT PARSE_JSON(SNOWFLAKE.CORTEX.SEARCH_PREVIEW(
   'FPA_LAB.AI.FPA_DOC_SEARCH',
-  '{"query": "can sales pass the tariff on to customers", "columns": ["doc_id","title"], "filter": {"@eq": {"doc_type": "POLICY"}}, "limit": 3}'
+  '{"query": "why did compute consumption drop in the second half", "columns": ["doc_id","title"], "filter": {"@eq": {"doc_type": "CONSUMPTION_NOTE"}}, "limit": 3}'
 ))['results'] AS results;
 
 GRANT USAGE ON CORTEX SEARCH SERVICE FPA_LAB.AI.FPA_DOC_SEARCH TO ROLE FPA_VIEWER;

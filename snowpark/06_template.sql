@@ -4,140 +4,126 @@
    Edit the .py file, not this file.
 
    Snowpark Python objects:
-     PLAN.LANDED_COST(...)            UDF    landed unit cost for a tariff rate
-     PLAN.FORECAST_SCENARIO(...)      proc   36-month P&L + cash for scenario inputs (TABLE)
-     PLAN.SCENARIO_SUMMARY(...)       proc   annual summary as JSON (Cortex Agent tool)
+     PLAN.PRICE_PER_CREDIT(...)       UDF    net price per credit for edition, region and discount
+     PLAN.FORECAST_SCENARIO(...)      proc   36-month P&L, billings, RPO and cash (TABLE)
+     PLAN.SCENARIO_SUMMARY(...)       proc   annual summary + KPIs as JSON (Cortex Agent tool)
    Both procedures are read-only (they never write) and run with CALLER's rights.
+   Scenario inputs (NULL keeps the plan driver):
+     optimization_pct       customer consumption optimization / slowdown, e.g. 0.15 = -15% compute
+     price_change           price per credit change at renewal, e.g. 0.05 = +5%
+     bc_mix_shift           share of Enterprise consumption moving to Business Critical, e.g. 0.20
+     hosting_cost_change    hyperscaler cost per credit change, e.g. 0.10 = +10%
+     ai_ramp                AI (Cortex-style) usage ramp multiplier, 1 = plan, 2 = twice as fast
+     top_customer_downsell  largest customer downsell or churn from month 7, e.g. 0.5 or 1.0
    ===================================================================== */
 USE ROLE FPA_ADMIN;
 USE WAREHOUSE FPA_WH;
 USE SCHEMA FPA_LAB.PLAN;
 
-CREATE OR REPLACE FUNCTION PLAN.LANDED_COST(fob FLOAT, freight FLOAT, tariff_rate FLOAT, dest_fees FLOAT)
+CREATE OR REPLACE FUNCTION PLAN.PRICE_PER_CREDIT(edition VARCHAR, region VARCHAR, discount_pct FLOAT)
   RETURNS FLOAT
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.11'
-  HANDLER = 'landed'
-  COMMENT = 'Landed unit cost = (FOB + freight) x (1 + tariff) + destination fees'
+  HANDLER = 'price'
+  COMMENT = 'Net price per credit = list price (edition) x region uplift x (1 - capacity discount). Synthetic price list.'
 AS $$
-def landed(fob, freight, tariff_rate, dest_fees):
-    if fob is None or freight is None or tariff_rate is None or dest_fees is None:
+LIST = {"STANDARD": 2.00, "ENTERPRISE": 3.00, "BUSINESS_CRITICAL": 4.00}
+UPLIFT = {"US": 1.00, "EU": 1.30, "APAC": 1.25}
+
+
+def price(edition, region, discount_pct):
+    if edition is None or region is None or discount_pct is None:
         return None
-    return (fob + freight) * (1 + tariff_rate) + dest_fees
+    if edition.upper() not in LIST or region.upper() not in UPLIFT:
+        return None
+    d = min(max(discount_pct, 0.0), 0.6)
+    return round(LIST[edition.upper()] * UPLIFT[region.upper()] * (1 - d), 4)
 $$;
 
-SELECT PLAN.LANDED_COST(10000, 180, 0.35, 45) AS landed_at_35pct;   -- 13788.00
+SELECT PLAN.PRICE_PER_CREDIT('ENTERPRISE', 'EU', 0.15) AS enterprise_eu_net;   -- 3.315
 
 CREATE OR REPLACE PROCEDURE PLAN.FORECAST_SCENARIO(
-    tariff_rate FLOAT, price_change FLOAT, headcount_change FLOAT, churn_rate FLOAT, sourcing_lane FLOAT)
+    optimization_pct FLOAT, price_change FLOAT, bc_mix_shift FLOAT, hosting_cost_change FLOAT, ai_ramp FLOAT,
+    top_customer_downsell FLOAT)
   RETURNS TABLE (
-    period DATE, fiscal_year INT, begin_arr FLOAT, new_arr FLOAT, expansion_arr FLOAT, contraction_arr FLOAT,
-    churn_arr FLOAT, end_arr FLOAT, subscription_rev FLOAT, overage_rev FLOAT, services_rev FLOAT,
-    hardware_rev FLOAT, total_rev FLOAT, compute_cogs FLOAT, services_cogs FLOAT, hardware_cogs FLOAT,
-    tariff_cost FLOAT, total_cogs FLOAT, gross_profit FLOAT, people_cost FLOAT, other_opex FLOAT,
-    total_opex FLOAT, ebitda FLOAT, da FLOAT, ebit FLOAT, headcount FLOAT, hw_units FLOAT, capex FLOAT,
-    delta_ar FLOAT, delta_inventory FLOAT, free_cash_flow FLOAT, ending_cash FLOAT)
+    period DATE, fiscal_year INT, compute_rev FLOAT, storage_rev FLOAT, transfer_rev FLOAT, ai_rev FLOAT,
+    product_rev FLOAT, services_rev FLOAT, total_rev FLOAT, credits FLOAT, storage_tb FLOAT, hosting_cogs FLOAT,
+    ai_cogs FLOAT, support_cogs FLOAT, product_cogs FLOAT, services_cogs FLOAT, gross_profit FLOAT, sm_opex FLOAT,
+    rnd_opex FLOAT, ga_opex FLOAT, total_opex FLOAT, da FLOAT, nongaap_op_income FLOAT, sbc FLOAT, gaap_op_income
+    FLOAT, headcount FLOAT, billings FLOAT, capacity_billings FLOAT, bookings FLOAT, deferred_rev FLOAT, rpo
+    FLOAT, crpo FLOAT, collections FLOAT, capex FLOAT, free_cash_flow FLOAT, ending_cash FLOAT, delta_deferred_rev
+    FLOAT, nrr FLOAT, customers_1m FLOAT, g2000_customers FLOAT, capacity_customers FLOAT)
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.11'
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'main'
   EXECUTE AS CALLER
-  COMMENT = 'Driver-based FY2027-FY2029 forecast. NULL inputs keep the plan driver. Read-only.'
+  COMMENT = 'Consumption-model FY2027-FY2029 forecast. NULL inputs keep the plan driver. Read-only.'
 AS $$
 #__FPA_MODEL__
 
-COLS = ["PERIOD", "FISCAL_YEAR", "BEGIN_ARR", "NEW_ARR", "EXPANSION_ARR", "CONTRACTION_ARR", "CHURN_ARR",
-        "END_ARR", "SUBSCRIPTION_REV", "OVERAGE_REV", "SERVICES_REV", "HARDWARE_REV", "TOTAL_REV",
-        "COMPUTE_COGS", "SERVICES_COGS", "HARDWARE_COGS", "TARIFF_COST", "TOTAL_COGS", "GROSS_PROFIT",
-        "PEOPLE_COST", "OTHER_OPEX", "TOTAL_OPEX", "EBITDA", "DA", "EBIT", "HEADCOUNT", "HW_UNITS", "CAPEX",
-        "DELTA_AR", "DELTA_INVENTORY", "FREE_CASH_FLOW", "ENDING_CASH"]
+#__LOADER__
 
 
-def load_inputs(session, tariff_rate, price_change, headcount_change, churn_rate, sourcing_lane):
-    drivers = {r["DRIVER_NAME"]: r["DRIVER_VALUE"]
-               for r in session.table("FPA_LAB.PLAN.DRIVERS").select("DRIVER_NAME", "DRIVER_VALUE").collect()}
-    opening = {r["ITEM"]: r["AMOUNT"]
-               for r in session.table("FPA_LAB.PLAN.OPENING_BALANCES").select("ITEM", "AMOUNT").collect()}
-    overrides = {"tariff_rate": tariff_rate, "price_change": price_change,
-                 "headcount_change": headcount_change, "churn_rate": churn_rate, "sourcing_lane": sourcing_lane}
-    for k, v in overrides.items():
-        if v is not None:
-            drivers[k] = float(v)
-    # guardrails on scenario inputs
-    drivers["tariff_rate"] = min(max(drivers["tariff_rate"], 0.0), 2.0)
-    drivers["price_change"] = min(max(drivers["price_change"], -0.5), 0.5)
-    drivers["headcount_change"] = min(max(drivers["headcount_change"], -50.0), 100.0)
-    drivers["churn_rate"] = min(max(drivers["churn_rate"], 0.0), 0.6)
-    return drivers, opening
-
-
-def main(session, tariff_rate, price_change, headcount_change, churn_rate, sourcing_lane):
+def main(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell):
     import datetime
-    drivers, opening = load_inputs(session, tariff_rate, price_change, headcount_change, churn_rate, sourcing_lane)
-    rows = run(drivers, opening)
+    drivers, opening = load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
     data = []
-    for r in rows:
+    for r in run(drivers, opening):
         rec = [datetime.date.fromisoformat(r["PERIOD"]), int(r["FISCAL_YEAR"])]
-        rec += [float(r[c]) for c in COLS[2:]]
+        rec += [None if r[c] is None else float(r[c]) for c in COLS[2:]]
         data.append(rec)
     return session.create_dataframe(data, schema=COLS)
 $$;
 
 CREATE OR REPLACE PROCEDURE PLAN.SCENARIO_SUMMARY(
-    tariff_rate FLOAT, price_change FLOAT, headcount_change FLOAT, churn_rate FLOAT, sourcing_lane FLOAT)
+    optimization_pct FLOAT, price_change FLOAT, bc_mix_shift FLOAT, hosting_cost_change FLOAT, ai_ramp FLOAT,
+    top_customer_downsell FLOAT)
   RETURNS VARCHAR
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.11'
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'summary'
   EXECUTE AS CALLER
-  COMMENT = 'Annual FY2027-FY2029 summary + breakeven tariff as JSON. Agent tool. Read-only.'
+  COMMENT = 'Annual FY2027-FY2029 summary and KPIs as JSON. Agent tool. Read-only.'
 AS $$
 #__FPA_MODEL__
+
+#__LOADER__
 
 import json
 
 
-def summary(session, tariff_rate, price_change, headcount_change, churn_rate, sourcing_lane):
-    drivers = {r["DRIVER_NAME"]: r["DRIVER_VALUE"]
-               for r in session.table("FPA_LAB.PLAN.DRIVERS").select("DRIVER_NAME", "DRIVER_VALUE").collect()}
-    opening = {r["ITEM"]: r["AMOUNT"]
-               for r in session.table("FPA_LAB.PLAN.OPENING_BALANCES").select("ITEM", "AMOUNT").collect()}
-    for k, v in (("tariff_rate", tariff_rate), ("price_change", price_change),
-                 ("headcount_change", headcount_change), ("churn_rate", churn_rate),
-                 ("sourcing_lane", sourcing_lane)):
-        if v is not None:
-            drivers[k] = float(v)
-    drivers["tariff_rate"] = min(max(drivers["tariff_rate"], 0.0), 2.0)
+def summary(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell):
+    drivers, opening = load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
     years = annual_summary(run(drivers, opening))
-    be = breakeven_tariff(drivers)
+    ratio = ("PRODUCT_GROSS_MARGIN", "NONGAAP_OP_MARGIN", "FCF_MARGIN", "NRR")
     out = {
-        "inputs": {k: drivers[k] for k in ("tariff_rate", "price_change", "headcount_change", "churn_rate", "sourcing_lane")},
-        "units": "USD; rates as decimals; sourcing_lane 0 = lane A (current), 1 = lane B (alternate)",
-        "years": [{k: round(v, 4 if k == "GROSS_MARGIN" else 0) for k, v in y.items()} for y in years],
-        "breakeven_tariff_ex_setup": round(be["breakeven_ex_setup"], 4),
-        "breakeven_tariff_incl_setup": round(be["breakeven_full"], 4),
-        "extra_working_capital_lane_b": round(extra_lead_cash(drivers), 0),
-        "note": "Synthetic demo company. Driver-based model; not a forecast of any real business.",
+        "inputs": {k: drivers[k] for k in SCENARIO_KEYS},
+        "units": "USD; rates and margins as decimals; NRR as a ratio (1.25 = 125%)",
+        "years": [{k: (None if v is None else round(v, 4 if k in ratio else 1)) for k, v in y.items()} for y in years],
+        "note": "Synthetic demo company modeled on a public consumption business model; not a forecast of any real business.",
     }
     return json.dumps(out)
 $$;
 
-GRANT USAGE ON FUNCTION  PLAN.LANDED_COST(FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
-GRANT USAGE ON PROCEDURE PLAN.FORECAST_SCENARIO(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
-GRANT USAGE ON PROCEDURE PLAN.SCENARIO_SUMMARY(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
+GRANT USAGE ON FUNCTION  PLAN.PRICE_PER_CREDIT(VARCHAR, VARCHAR, FLOAT) TO ROLE FPA_VIEWER;
+GRANT USAGE ON PROCEDURE PLAN.FORECAST_SCENARIO(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
+GRANT USAGE ON PROCEDURE PLAN.SCENARIO_SUMMARY(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
 
--- Base plan (NULL = keep plan drivers): tariff 35%, lane A
-CALL PLAN.FORECAST_SCENARIO(NULL, NULL, NULL, NULL, NULL);
+-- Base plan (NULL = keep plan drivers)
+CALL PLAN.FORECAST_SCENARIO(NULL, NULL, NULL, NULL, NULL, NULL);
 
 -- Persist the base plan for comparisons (admin only writes)
 CREATE OR REPLACE TABLE PLAN.FORECAST_BASE AS
 SELECT 'BASE' AS scenario, * FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()));
 
-SELECT fiscal_year, ROUND(SUM(total_rev), 0) AS revenue, ROUND(SUM(ebitda), 0) AS ebitda,
-       ROUND(MAX_BY(end_arr, period), 0) AS ending_arr, ROUND(MAX_BY(ending_cash, period), 0) AS ending_cash
+SELECT fiscal_year, ROUND(SUM(product_rev), 0) AS product_revenue, ROUND(SUM(total_rev), 0) AS revenue,
+       ROUND(SUM(nongaap_op_income) / SUM(total_rev), 4) AS nongaap_op_margin,
+       ROUND(SUM(free_cash_flow), 0) AS fcf, ROUND(MAX_BY(rpo, period), 0) AS rpo,
+       ROUND(MAX(nrr), 4) AS nrr
 FROM PLAN.FORECAST_BASE GROUP BY fiscal_year ORDER BY fiscal_year;
 
--- What if the tariff goes to 50%?  And what does moving to lane B do?
-CALL PLAN.SCENARIO_SUMMARY(0.50, NULL, NULL, NULL, NULL);
-CALL PLAN.SCENARIO_SUMMARY(NULL, NULL, NULL, NULL, 1);
+-- What if customers optimize 15% of compute?  What if AI usage ramps twice as fast?
+CALL PLAN.SCENARIO_SUMMARY(0.15, NULL, NULL, NULL, NULL, NULL);
+CALL PLAN.SCENARIO_SUMMARY(NULL, NULL, NULL, NULL, 2, NULL);

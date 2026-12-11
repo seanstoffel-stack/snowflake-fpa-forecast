@@ -1,6 +1,6 @@
 /* =====================================================================
    07_snapshot_time_travel.sql  --  run as FPA_ADMIN
-   Use case: "snapshot the plan before the reforecast" (policy POL-FPA-001).
+   Use case: "snapshot the plan before the reforecast" (policy FPA-001).
      * Zero-copy CLONE of drivers and base forecast = instant, free version.
      * TIME TRAVEL to read the drivers as they were before an UPDATE.
      * UNDROP to recover an accidentally dropped table.
@@ -14,7 +14,7 @@ CREATE OR REPLACE TABLE PLAN.DRIVERS_SNAP_2026_12_V1 CLONE PLAN.DRIVERS
   COMMENT = 'Plan v1 drivers, snapshot before December reforecast';
 CREATE OR REPLACE TABLE PLAN.FORECAST_BASE_SNAP_2026_12_V1 CLONE PLAN.FORECAST_BASE;
 
--- 2) Reforecast: tariff notice TN-2026-031 says 35% holds through 2027, and price +3%
+-- 2) Reforecast: pricing policy PRC-002 allows a 3% price-per-credit increase at renewal
 UPDATE PLAN.DRIVERS
    SET driver_value = 0.03, updated_by = CURRENT_USER(), updated_at = CURRENT_TIMESTAMP()
  WHERE driver_name = 'price_change';

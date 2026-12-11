@@ -67,7 +67,7 @@ ORDER BY scheduled_time DESC LIMIT 3;
 
 ALTER DYNAMIC TABLE CORE.DT_PNL_MONTHLY REFRESH;
 
--- Expected: 48 periods, 1728 actual rows; December revenue present
+-- Expected: 48 periods, 2064 actual rows; December revenue present
 SELECT COUNT(DISTINCT period) AS periods, COUNT(*) AS gl_rows FROM CORE.FCT_GL_ACTUALS;
 SELECT fiscal_year, ROUND(SUM(IFF(account_type = 'REVENUE', actual_usd, 0)), 2) AS revenue_actual,
        ROUND(SUM(IFF(account_type = 'REVENUE', budget_usd, 0)), 2) AS revenue_budget

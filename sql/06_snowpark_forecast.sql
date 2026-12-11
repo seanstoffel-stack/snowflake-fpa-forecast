@@ -4,662 +4,902 @@
    Edit the .py file, not this file.
 
    Snowpark Python objects:
-     PLAN.LANDED_COST(...)            UDF    landed unit cost for a tariff rate
-     PLAN.FORECAST_SCENARIO(...)      proc   36-month P&L + cash for scenario inputs (TABLE)
-     PLAN.SCENARIO_SUMMARY(...)       proc   annual summary as JSON (Cortex Agent tool)
+     PLAN.PRICE_PER_CREDIT(...)       UDF    net price per credit for edition, region and discount
+     PLAN.FORECAST_SCENARIO(...)      proc   36-month P&L, billings, RPO and cash (TABLE)
+     PLAN.SCENARIO_SUMMARY(...)       proc   annual summary + KPIs as JSON (Cortex Agent tool)
    Both procedures are read-only (they never write) and run with CALLER's rights.
+   Scenario inputs (NULL keeps the plan driver):
+     optimization_pct       customer consumption optimization / slowdown, e.g. 0.15 = -15% compute
+     price_change           price per credit change at renewal, e.g. 0.05 = +5%
+     bc_mix_shift           share of Enterprise consumption moving to Business Critical, e.g. 0.20
+     hosting_cost_change    hyperscaler cost per credit change, e.g. 0.10 = +10%
+     ai_ramp                AI (Cortex-style) usage ramp multiplier, 1 = plan, 2 = twice as fast
+     top_customer_downsell  largest customer downsell or churn from month 7, e.g. 0.5 or 1.0
    ===================================================================== */
 USE ROLE FPA_ADMIN;
 USE WAREHOUSE FPA_WH;
 USE SCHEMA FPA_LAB.PLAN;
 
-CREATE OR REPLACE FUNCTION PLAN.LANDED_COST(fob FLOAT, freight FLOAT, tariff_rate FLOAT, dest_fees FLOAT)
+CREATE OR REPLACE FUNCTION PLAN.PRICE_PER_CREDIT(edition VARCHAR, region VARCHAR, discount_pct FLOAT)
   RETURNS FLOAT
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.11'
-  HANDLER = 'landed'
-  COMMENT = 'Landed unit cost = (FOB + freight) x (1 + tariff) + destination fees'
+  HANDLER = 'price'
+  COMMENT = 'Net price per credit = list price (edition) x region uplift x (1 - capacity discount). Synthetic price list.'
 AS $$
-def landed(fob, freight, tariff_rate, dest_fees):
-    if fob is None or freight is None or tariff_rate is None or dest_fees is None:
+LIST = {"STANDARD": 2.00, "ENTERPRISE": 3.00, "BUSINESS_CRITICAL": 4.00}
+UPLIFT = {"US": 1.00, "EU": 1.30, "APAC": 1.25}
+
+
+def price(edition, region, discount_pct):
+    if edition is None or region is None or discount_pct is None:
         return None
-    return (fob + freight) * (1 + tariff_rate) + dest_fees
+    if edition.upper() not in LIST or region.upper() not in UPLIFT:
+        return None
+    d = min(max(discount_pct, 0.0), 0.6)
+    return round(LIST[edition.upper()] * UPLIFT[region.upper()] * (1 - d), 4)
 $$;
 
-SELECT PLAN.LANDED_COST(10000, 180, 0.35, 45) AS landed_at_35pct;   -- 13788.00
+SELECT PLAN.PRICE_PER_CREDIT('ENTERPRISE', 'EU', 0.15) AS enterprise_eu_net;   -- 3.315
 
 CREATE OR REPLACE PROCEDURE PLAN.FORECAST_SCENARIO(
-    tariff_rate FLOAT, price_change FLOAT, headcount_change FLOAT, churn_rate FLOAT, sourcing_lane FLOAT)
+    optimization_pct FLOAT, price_change FLOAT, bc_mix_shift FLOAT, hosting_cost_change FLOAT, ai_ramp FLOAT,
+    top_customer_downsell FLOAT)
   RETURNS TABLE (
-    period DATE, fiscal_year INT, begin_arr FLOAT, new_arr FLOAT, expansion_arr FLOAT, contraction_arr FLOAT,
-    churn_arr FLOAT, end_arr FLOAT, subscription_rev FLOAT, overage_rev FLOAT, services_rev FLOAT,
-    hardware_rev FLOAT, total_rev FLOAT, compute_cogs FLOAT, services_cogs FLOAT, hardware_cogs FLOAT,
-    tariff_cost FLOAT, total_cogs FLOAT, gross_profit FLOAT, people_cost FLOAT, other_opex FLOAT,
-    total_opex FLOAT, ebitda FLOAT, da FLOAT, ebit FLOAT, headcount FLOAT, hw_units FLOAT, capex FLOAT,
-    delta_ar FLOAT, delta_inventory FLOAT, free_cash_flow FLOAT, ending_cash FLOAT)
+    period DATE, fiscal_year INT, compute_rev FLOAT, storage_rev FLOAT, transfer_rev FLOAT, ai_rev FLOAT,
+    product_rev FLOAT, services_rev FLOAT, total_rev FLOAT, credits FLOAT, storage_tb FLOAT, hosting_cogs FLOAT,
+    ai_cogs FLOAT, support_cogs FLOAT, product_cogs FLOAT, services_cogs FLOAT, gross_profit FLOAT, sm_opex FLOAT,
+    rnd_opex FLOAT, ga_opex FLOAT, total_opex FLOAT, da FLOAT, nongaap_op_income FLOAT, sbc FLOAT, gaap_op_income
+    FLOAT, headcount FLOAT, billings FLOAT, capacity_billings FLOAT, bookings FLOAT, deferred_rev FLOAT, rpo
+    FLOAT, crpo FLOAT, collections FLOAT, capex FLOAT, free_cash_flow FLOAT, ending_cash FLOAT, delta_deferred_rev
+    FLOAT, nrr FLOAT, customers_1m FLOAT, g2000_customers FLOAT, capacity_customers FLOAT)
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.11'
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'main'
   EXECUTE AS CALLER
-  COMMENT = 'Driver-based FY2027-FY2029 forecast. NULL inputs keep the plan driver. Read-only.'
+  COMMENT = 'Consumption-model FY2027-FY2029 forecast. NULL inputs keep the plan driver. Read-only.'
 AS $$
-"""Driver-based operating plan for a fictional ~100-person simulation SaaS
-company that also sells some hardware (synthetic data only).
+"""Driver-based operating plan for "Snowflake Jr. (Demo)", a fictional ~100-person data platform company
+that runs a CONSUMPTION business model like the one Snowflake describes in its public filings.
+All numbers are synthetic.
 
-Pure Python (no third-party imports) so the same code runs:
-  * locally in tests (snowpark/test_fpa_model.py, scripts/verify_local.py), and
-  * inside Snowflake, embedded in the Snowpark procedure in sql/06_snowpark_forecast.sql.
+Pure Python (no third-party imports) so the same code runs locally (tests, verify script) and
+inside Snowflake, embedded in the Snowpark procedures in sql/06_snowpark_forecast.sql.
 
-Forecasting approach (carried over from the author's earlier planning model):
-  * Software: opening ARR by segment, new logos x ACV with quarterly booking weights,
-    expansion / contraction / churn rates, commit revenue plus overage at a multiple,
-    implementation services spread over the implementation window, compute COGS from
-    core-hours.
-  * Hardware: list price -> net selling price by channel; FOB backed into the target gross
-    margin at the tariff rate the supply contract was priced at; landed cost =
-    (FOB + freight) x (1 + tariff) + destination fees; an alternate sourcing lane with an FOB
-    premium, its own duty, one-time setup cost and longer lead time; algebraic breakeven
-    tariff between the lanes; extra working capital from the longer lead time.
-  * Opex: driver-sized headcount by department x loaded cost with merit, plus
-    revenue- and head-driven non-people costs; EBITDA, D&A and a simple cash bridge.
+Mechanics
+  * Customers sign prepaid capacity contracts (1-3 years, billed annually in advance) or use
+    on-demand (billed monthly in arrears). Product revenue is recognized as credits are consumed:
+    compute, storage, data transfer and AI services.
+  * Each existing customer is projected individually: consumption growth by size tier, churn as an
+    expected-value survival curve, optimization (usage cuts), price per credit and edition mix.
+  * New logos arrive by tier and quarter and follow a ramp curve to steady-state consumption.
+  * Capacity billing: annual commit invoiced at each contract anniversary; consumption draws down
+    deferred revenue; consumption above the prepaid balance is billed in arrears (overage).
+    Renewals sign a new total contract value (TCV), which feeds RPO.
+  * COGS: hyperscaler hosting per credit / TB by cloud, AI inference cost, support and services
+    people. Opex: S&M, R&D, G&A sized by headcount. SBC is shown separately (non-GAAP excludes it).
+  * Cash: collections of billings (one-month lag) minus cash costs and capex = free cash flow.
 """
 from __future__ import annotations
 
-import math
-
-MONTHS = 36  # Jan FY2027 .. Dec FY2029
+MONTHS = 36          # Jan FY2027 .. Dec FY2029 (calendar fiscal years for simplicity)
+LOOKAHEAD = 12       # extra months projected for cRPO and next-12-month commits
 FIRST_YEAR = 2027
-SEGMENTS = ("SMB", "MID", "ENT")
-PRODUCTS = ("EDGE_APPLIANCE", "SENSOR_KIT")
-DEPTS = ("SALES", "MARKETING", "RND", "CUSTOMER_SUCCESS", "OPERATIONS", "GA")
+TIERS = ("SMALL", "MID", "LARGE")
+DEPTS = ("SALES", "MARKETING", "RND", "GA", "SUPPORT", "PROSERV")   # SUPPORT and PROSERV sit in COGS
+OPEX_DEPTS = ("SALES", "MARKETING", "RND", "GA")
+
+# Illustrative list price per credit by edition (structure modeled on Snowflake's public Service
+# Consumption Table; Snowflake Jr. (Demo) is fictional) and region uplift.
+LIST_PRICE = {"STANDARD": 2.00, "ENTERPRISE": 3.00, "BUSINESS_CRITICAL": 4.00}
+REGION_UPLIFT = {"US": 1.00, "EU": 1.30, "APAC": 1.25}
+STORAGE_PRICE_TB = 23.00
+HOSTING_COST_PER_CREDIT = {"AWS": 0.50, "AZURE": 0.55, "GCP": 0.52}
+STORAGE_COST_TB = {"AWS": 9.0, "AZURE": 9.5, "GCP": 9.2}
+Q_WEIGHTS = (0.20, 0.25, 0.25, 0.30)
 
 DEFAULT_DRIVERS = {
-    # --- software subscriptions ---
-    "acv_smb": 27000.0, "acv_mid": 79000.0, "acv_ent": 203000.0,
-    "new_logos_smb": 36.0, "new_logos_mid": 14.0, "new_logos_ent": 5.0,
-    "new_logo_growth": 0.10,              # yearly growth in new logos after FY2027
-    "q1_weight": 0.20, "q2_weight": 0.25, "q3_weight": 0.25, "q4_weight": 0.30,
-    "expansion_rate": 0.14, "contraction_rate": 0.04, "churn_rate": 0.08,  # annual, on opening ARR
-    "price_change": 0.0,                  # scenario: % change to new ACV and hardware price
-    "price_churn_elasticity": 0.5,        # churn rises 0.5% per 1% price increase
-    "utilization": 1.05, "overage_multiple": 1.25,
-    "commit_rate_per_core_hour": 0.40, "cloud_cogs_per_core_hour": 0.10,
-    "impl_fee_pct": 0.20, "impl_months": 3.0, "impl_cogs_pct": 0.55,
-    # --- hardware ---
-    "list_edge_appliance": 24000.0, "list_sensor_kit": 2400.0,
-    "target_gm_edge_appliance": 0.38, "target_gm_sensor_kit": 0.45,
-    "units_edge_appliance": 160.0, "units_sensor_kit": 1400.0,
-    "hw_growth_y2": 0.12, "hw_growth_y3": 0.08,
-    "direct_share": 0.60, "direct_discount": 0.10,
-    "reseller_margin": 0.25, "reseller_mdf": 0.03,
-    "freight_edge_appliance": 180.0, "freight_sensor_kit": 12.0,
-    "dest_fees_edge_appliance": 45.0, "dest_fees_sensor_kit": 3.0,
-    "contract_tariff_rate": 0.25,         # tariff when supplier FOB was negotiated
-    "tariff_rate": 0.35,                  # scenario: current tariff on lane A
-    "sourcing_lane": 0.0,                 # 0 = lane A (current CM), 1 = lane B (alternate CM)
-    "lane_b_fob_premium": 0.07, "lane_b_duty": 0.0,
-    "lane_b_setup_usd": 250000.0, "lane_b_setup_years": 2.0,
-    "prod_days": 45.0, "boat_days": 30.0, "lane_b_extra_lead_days": 45.0,
-    "deposit_pct": 0.30, "warranty_pct": 0.02,
-    # --- people and opex ---
+    # consumption growth of existing customers (annual) and logo churn (annual), by tier
+    "growth_small": 0.30, "growth_mid": 0.26, "growth_large": 0.20,
+    "churn_small": 0.10, "churn_mid": 0.05, "churn_large": 0.02,
+    # new logos per year (FY2027) and growth in new logos per year
+    "new_logos_small": 40.0, "new_logos_mid": 10.0, "new_logos_large": 2.0,
+    "new_logo_growth": 0.10,
+    # steady-state monthly product revenue of a new logo after ramp, and ramp curve
+    "steady_rev_small": 2200.0, "steady_rev_mid": 14000.0, "steady_rev_large": 50000.0,
+    "ramp_start": 0.20, "ramp_months": 12.0,
+    "new_mix_compute": 0.86, "new_mix_storage": 0.11, "new_mix_transfer": 0.03,
+    # pricing
+    "capacity_discount": 0.15,               # blended platform-credit discount on capacity
+    "price_change": 0.0,                     # SCENARIO: % change in price per credit (phased in over renewals, 12 months)
+    "bc_mix_shift": 0.0,                     # SCENARIO: share of Enterprise consumption moving to Business Critical
+    # consumption optimization / slowdown
+    "optimization_pct": 0.0,                 # SCENARIO: % cut in compute credits by customers
+    "optimization_ramp_months": 3.0,
+    # AI product (AI services revenue as a share of compute revenue)
+    "ai_share_target": 0.08,                 # share of compute revenue reached in 24 months at ramp 1.0
+    "ai_ramp": 1.0,                          # SCENARIO: AI product ramp multiplier
+    "ai_cogs_pct": 0.55,
+    # hyperscaler cost
+    "hosting_cost_change": 0.0,              # SCENARIO: % change in hosting cost per credit / TB / inference
+    "transfer_cogs_pct": 0.70,
+    # large customer churn / downsell
+    "top_customer_downsell": 0.0,            # SCENARIO: 1.0 = top customer churns, 0.5 = halves consumption
+    "top_customer_downsell_month": 7.0,      # month of FY2027 it happens (1-12)
+    # contracts and billing
+    "commit_coverage": 0.95,                 # renewal commit as share of expected next-12-month consumption
+    "renewal_term_years": 3.0,
+    "services_pct": 0.04,                    # professional services revenue as % of product revenue
+    "services_cogs_markup": 0.10,            # non-people services cost as % of services revenue
+    # people and opex (headcount growth per year, loaded cost per head)
     "hc_growth_y1": 0.12, "hc_growth_y2": 0.10, "hc_growth_y3": 0.08,
-    "headcount_change": 0.0,              # scenario: extra heads vs plan from Jan FY2027
-    "loaded_cost_sales": 190000.0, "loaded_cost_marketing": 165000.0,
-    "loaded_cost_rnd": 210000.0, "loaded_cost_customer_success": 140000.0,
-    "loaded_cost_operations": 125000.0, "loaded_cost_ga": 160000.0,
+    "headcount_change": 0.0,
+    "loaded_cost_sales": 210000.0, "loaded_cost_marketing": 175000.0, "loaded_cost_rnd": 235000.0,
+    "loaded_cost_ga": 170000.0, "loaded_cost_support": 150000.0, "loaded_cost_proserv": 165000.0,
     "merit": 0.035,
-    "marketing_programs_pct": 0.06, "software_per_head": 4800.0, "rent_per_head": 9000.0,
-    "te_per_head_sales": 18000.0, "te_per_head_other": 3000.0,
-    "professional_fees": 600000.0, "commission_pct_new_arr": 0.08,
-    # --- capital and cash ---
-    "capex_pct": 0.015, "opening_ppe": 1200000.0, "dep_life_months": 48.0,
-    "collect_lag_months": 2.0,
+    "sbc_pct": 0.22,                         # stock-based comp as % of cash comp (optional, non-cash, labeled)
+    "marketing_programs_pct": 0.05, "commission_pct_billings": 0.04, "rnd_cloud_pct": 0.02,
+    "software_per_head": 6000.0, "rent_per_head": 9000.0, "te_per_head": 5000.0,
+    "professional_fees": 900000.0,
+    "capex_pct": 0.01, "opening_ppe": 1500000.0, "dep_life_months": 36.0,
+    "collect_lag_months": 1.0,
 }
 
-SEASONALITY = (0.065, 0.065, 0.075, 0.075, 0.080, 0.085, 0.080, 0.080, 0.090, 0.095, 0.105, 0.105)
+
+def ramp(k: int, d: dict) -> float:
+    """Share of steady-state consumption k months after go-live (k = 0 is the first month)."""
+    return min(1.0, d["ramp_start"] + (1 - d["ramp_start"]) * k / d["ramp_months"])
 
 
-def _lane_costs(d: dict) -> dict:
-    """Per-unit net price, FOB and landed cost by product for both sourcing lanes."""
-    out = {}
-    price_mult = 1 + d["price_change"]
-    for p in PRODUCTS:
-        k = p.lower()
-        lst = d["list_" + k] * price_mult
-        nsp_direct = lst * (1 - d["direct_discount"])
-        nsp_reseller = lst * (1 - d["reseller_margin"]) * (1 - d["reseller_mdf"])
-        nsp_blend = d["direct_share"] * nsp_direct + (1 - d["direct_share"]) * nsp_reseller
-        # FOB is backed into the target margin on the reseller (reference) price at the
-        # contract tariff, before any scenario price change, like a negotiated supply price.
-        ref = d["list_" + k] * (1 - d["reseller_margin"]) * (1 - d["reseller_mdf"])
-        fob_a = (ref * (1 - d["target_gm_" + k]) - d["dest_fees_" + k]) / (1 + d["contract_tariff_rate"]) - d["freight_" + k]
-        fob_b = fob_a * (1 + d["lane_b_fob_premium"])
-        fr, dest = d["freight_" + k], d["dest_fees_" + k]
-        landed_a = (fob_a + fr) * (1 + d["tariff_rate"]) + dest
-        landed_b = (fob_b + fr) * (1 + d["lane_b_duty"]) + dest
-        out[p] = dict(nsp=nsp_blend, fob_a=fob_a, fob_b=fob_b, landed_a=landed_a,
-                      landed_b=landed_b, tariff_a=(fob_a + fr) * d["tariff_rate"],
-                      duty_b=(fob_b + fr) * d["lane_b_duty"])
-    return out
+def _phase(m: int, months: float) -> float:
+    return min(1.0, (m + 1) / months) if months > 0 else 1.0
 
 
-def breakeven_tariff(d: dict) -> dict:
-    """Tariff on lane A at which lane B is equally expensive (unit-weighted), excluding and
-    including lane B's one-time setup cost amortized over year-1 units."""
-    lc = _lane_costs(d)
-    units = {p: d["units_" + p.lower()] for p in PRODUCTS}
-    total = sum(units.values())
-    if total == 0:
-        return {"breakeven_ex_setup": 0.0, "breakeven_full": 0.0}
-    a = sum(units[p] * (lc[p]["fob_a"] + d["freight_" + p.lower()]) for p in PRODUCTS) / total
-    b = sum(units[p] * lc[p]["fob_b"] for p in PRODUCTS) / total
-    fr = sum(units[p] * d["freight_" + p.lower()] for p in PRODUCTS) / total
-    duty = sum(units[p] * lc[p]["duty_b"] for p in PRODUCTS) / total
-    setup_per_unit = (d["lane_b_setup_usd"] / max(d["lane_b_setup_years"], 1)) / total
-    return {"breakeven_ex_setup": (b + fr + duty) / a - 1,
-            "breakeven_full": (b + fr + duty + setup_per_unit) / a - 1}
+def _project(d: dict, opening: dict, n: int):
+    """Project product revenue for n months. Returns (customers, vintages) with monthly lists."""
+    custs = opening["customers"]
+    top_id = max(custs, key=lambda c: c["dec_product_rev"])["customer_id"] if custs else None
+    out = []
+    for c in custs:
+        t = c["tier"].lower()
+        g, ch = d["growth_" + t], d["churn_" + t]
+        rows = []
+        for m in range(n):
+            surv = (1 - ch) ** ((m + 1) / 12)
+            grow = (1 + g) ** ((m + 1) / 12)
+            opt = 1 - d["optimization_pct"] * _phase(m, d["optimization_ramp_months"])
+            pm = 1 + d["price_change"] * _phase(m, 12)
+            if c["edition"] == "ENTERPRISE":
+                pm *= 1 + d["bc_mix_shift"] * (LIST_PRICE["BUSINESS_CRITICAL"] / LIST_PRICE["ENTERPRISE"] - 1) * _phase(m, 12)
+            down = 1.0
+            if c["customer_id"] == top_id and m + 1 >= d["top_customer_downsell_month"]:
+                down = 1 - d["top_customer_downsell"]
+            k = surv * down
+            credits = c["dec_compute_credits"] * grow * opt * k
+            compute = c["dec_compute_rev"] * grow * opt * pm * k
+            ai_share = c["ai_share"] + max(0.0, d["ai_share_target"] - c["ai_share"]) * d["ai_ramp"] * _phase(m, 24)
+            storage_tb = c["dec_storage_tb"] * grow * k
+            rows.append({
+                "credits": credits, "compute": compute, "ai": compute * ai_share,
+                "storage": c["dec_storage_rev"] * grow * k, "storage_tb": storage_tb,
+                "transfer": c["dec_transfer_rev"] * grow * opt * k, "surv": k,
+            })
+        out.append((c, rows))
+    vint = []  # one pseudo-customer per (tier, start month) carrying a fractional logo count
+    base_price = sum(LIST_PRICE.values()) / 3 * (1 - d["capacity_discount"])
+    for t in TIERS:
+        lt = t.lower()
+        for s in range(n):
+            y = s // 12
+            cnt = d["new_logos_" + lt] * (1 + d["new_logo_growth"]) ** y * Q_WEIGHTS[(s % 12) // 3] / 3
+            rows = []
+            for m in range(n):
+                if m < s:
+                    rows.append(None)
+                    continue
+                age = m - s
+                surv = (1 - d["churn_" + lt]) ** (age / 12)
+                grow = (1 + d["growth_" + lt]) ** (age / 12)
+                opt = 1 - d["optimization_pct"] * _phase(m, d["optimization_ramp_months"])
+                pm = 1 + d["price_change"] * _phase(m, 12)
+                rev = d["steady_rev_" + lt] * ramp(age, d) * grow * surv
+                compute = rev * d["new_mix_compute"] * opt * pm
+                ai_share = 0.03 + max(0.0, d["ai_share_target"] - 0.03) * d["ai_ramp"] * _phase(m, 24)
+                rows.append({
+                    "credits": rev * d["new_mix_compute"] * opt / base_price, "compute": compute,
+                    "ai": compute * ai_share, "storage": rev * d["new_mix_storage"],
+                    "storage_tb": rev * d["new_mix_storage"] / STORAGE_PRICE_TB,
+                    "transfer": rev * d["new_mix_transfer"] * opt, "surv": surv,
+                })
+            vint.append(({"tier": t, "start": s, "count": cnt}, rows))
+    return out, vint
+
+
+def _prod(r: dict) -> float:
+    return r["compute"] + r["ai"] + r["storage"] + r["transfer"]
 
 
 def run(drivers: dict, opening: dict) -> list[dict]:
-    """Return 36 monthly rows. `opening` holds actuals at Dec FY2026:
-    arr_<seg>, logos_<seg>, hc_<dept>, cash, ar, inventory."""
+    """36 monthly rows. `opening` = {"customers": [...], "hc_<dept>": n, "cash": x, "ar": x}.
+    Each customer: customer_id, tier, edition, cloud, region, g2000, on_demand, dec_compute_rev,
+    dec_compute_credits, dec_storage_rev, dec_storage_tb, dec_transfer_rev, ai_share,
+    dec_product_rev, rev_2026, deferred_rev, rpo, annual_commit, months_to_anniversary,
+    months_to_renewal."""
     d = dict(DEFAULT_DRIVERS)
     d.update({k: float(v) for k, v in drivers.items() if v is not None})
-    lane_b = d["sourcing_lane"] >= 0.5
-    lc = _lane_costs(d)
-    qw = (d["q1_weight"], d["q2_weight"], d["q3_weight"], d["q4_weight"])
-    churn = d["churn_rate"] * (1 + d["price_churn_elasticity"] * d["price_change"])
-    churn = min(max(churn, 0.0), 1.0)
-    lead_days = d["prod_days"] + d["boat_days"] + (d["lane_b_extra_lead_days"] if lane_b else 0)
-    lead_months = int(round(lead_days / 30.0))
-    setup_month = (d["lane_b_setup_usd"] / max(d["lane_b_setup_years"], 1) / 12) if lane_b else 0.0
+    n = MONTHS + LOOKAHEAD
+    custs, vints = _project(d, opening, n)
+    cost_mult = 1 + d["hosting_cost_change"]
 
-    arr = {s: float(opening["arr_" + s.lower()]) for s in SEGMENTS}
+    # ---- billing, deferred revenue, RPO per existing customer -------------------------------
+    billings = [0.0] * n; cap_rec = [0.0] * n; arrears = [0.0] * n; bookings = [0.0] * n
+    dr_tot = [0.0] * n; rpo_tot = [0.0] * n; crpo_tot = [0.0] * n
+    for c, rows in custs:
+        prod = [_prod(r) for r in rows]
+        if c["on_demand"]:
+            for m in range(n):
+                arrears[m] += prod[m]
+            continue
+        dr, rpo, annual = c["deferred_rev"], c["rpo"], c["annual_commit"]
+        anniv, renew = int(c["months_to_anniversary"]), int(c["months_to_renewal"])
+        term_m = int(d["renewal_term_years"] * 12)
+        for m in range(n):
+            if m == renew:
+                annual = d["commit_coverage"] * sum(prod[m:m + 12]) * (12 / max(1, len(prod[m:m + 12])))
+                tcv = annual * d["renewal_term_years"]
+                rpo += tcv; bookings[m] += tcv
+                renew += term_m
+                anniv = m
+            if m == anniv:
+                billings[m] += annual; dr += annual
+                anniv += 12
+            rec = min(dr, prod[m])
+            dr -= rec; rpo = max(0.0, rpo - prod[m])
+            cap_rec[m] += rec; arrears[m] += prod[m] - rec
+            dr_tot[m] += dr; rpo_tot[m] += rpo
+            crpo_tot[m] += min(rpo, sum(prod[m + 1:m + 13]))
+    for v, rows in vints:  # new logos sign a 1-year capacity contract at go-live, then renew annually
+        cnt, s = v["count"], v["start"]
+        dr = rpo = 0.0
+        for m in range(s, n):
+            age = m - s
+            prod = _prod(rows[m]) * cnt
+            if age % 12 == 0:
+                nxt = sum(_prod(rows[j]) * cnt for j in range(m, min(n, m + 12)))
+                commit = d["commit_coverage"] * nxt
+                billings[m] += commit; bookings[m] += commit; dr += commit; rpo += commit
+            rec = min(dr, prod)
+            dr -= rec; rpo = max(0.0, rpo - prod)
+            cap_rec[m] += rec; arrears[m] += prod - rec
+            dr_tot[m] += dr; rpo_tot[m] += rpo
+            crpo_tot[m] += min(rpo, sum(_prod(rows[j]) * cnt for j in range(m + 1, min(n, m + 13))))
+
+    # ---- headcount ----------------------------------------------------------------------------
     hc0 = {dp: float(opening["hc_" + dp.lower()]) for dp in DEPTS}
-    total_hc0 = sum(hc0.values()) or 1.0
-    extra = {dp: d["headcount_change"] * hc0[dp] / total_hc0 for dp in DEPTS}
-    hc_growth = (d["hc_growth_y1"], d["hc_growth_y2"], d["hc_growth_y3"])
-    hw_growth = (1.0, 1 + d["hw_growth_y2"], (1 + d["hw_growth_y2"]) * (1 + d["hw_growth_y3"]))
+    tot0 = sum(hc0.values()) or 1.0
+    extra = {dp: d["headcount_change"] * hc0[dp] / tot0 for dp in DEPTS}
+    hcg = (d["hc_growth_y1"], d["hc_growth_y2"], d["hc_growth_y3"])
 
-    new_arr_hist = []  # for implementation revenue spreading
-    lag = int(d["collect_lag_months"])
-    rev_hist = [float(opening["ar"]) / lag] * lag if lag > 0 else []
-    cash, inv_prev, ar_prev = float(opening["cash"]), float(opening["inventory"]), float(opening["ar"])
-    ppe_capex = []
-    hw_cogs_by_month = []
-    # pre-compute hardware so inventory can look ahead
-    for m in range(MONTHS + 12):
-        y = min(m // 12, 2)
-        units = {p: d["units_" + p.lower()] * hw_growth[y] * SEASONALITY[m % 12] for p in PRODUCTS}
-        landed = {p: (lc[p]["landed_b"] if lane_b else lc[p]["landed_a"]) for p in PRODUCTS}
-        hw_cogs_by_month.append((units, sum(units[p] * landed[p] for p in PRODUCTS)))
-
-    rows = []
+    rows_out = []
+    cash = float(opening["cash"]); ar_prev = float(opening["ar"]); dr_prev = sum(c["deferred_rev"] for c in opening["customers"])
+    lag = int(d["collect_lag_months"]); capex_hist = []
+    bill_hist = [float(opening["ar"]) / max(lag, 1)] * lag
     for m in range(MONTHS):
         y = m // 12
-        q = (m % 12) // 3
-        fy = FIRST_YEAR + y
-        logo_growth = (1 + d["new_logo_growth"]) ** y
-        begin_arr = sum(arr.values())
-        new_arr = 0.0
-        exp = con = chn = 0.0
-        for s in SEGMENTS:
-            k = s.lower()
-            new = d["new_logos_" + k] * logo_growth * qw[q] / 3 * d["acv_" + k] * (1 + d["price_change"])
-            e, c, x = arr[s] * d["expansion_rate"] / 12, arr[s] * d["contraction_rate"] / 12, arr[s] * churn / 12
-            arr[s] = arr[s] + new + e - c - x
-            new_arr += new; exp += e; con += c; chn += x
-        end_arr = sum(arr.values())
-        basis = (begin_arr + end_arr) / 2
-        sub_rev = basis / 12
-        ovg_rev = max(d["utilization"] - 1, 0) * basis * d["overage_multiple"] / 12
-        compute_cogs = basis / d["commit_rate_per_core_hour"] / 12 * d["utilization"] * d["cloud_cogs_per_core_hour"]
-        new_arr_hist.append(new_arr)
-        im = int(d["impl_months"])
-        svc_rev = sum(new_arr_hist[j] * d["impl_fee_pct"] / im for j in range(max(0, m - im + 1), m + 1)) if im > 0 else 0.0
-        svc_cogs = svc_rev * d["impl_cogs_pct"]
+        compute = ai = storage = transfer = credits = storage_tb = 0.0
+        hosting = storage_cogs = 0.0
+        for c, rows in custs:
+            r = rows[m]
+            compute += r["compute"]; ai += r["ai"]; storage += r["storage"]; transfer += r["transfer"]
+            hosting += r["credits"] * HOSTING_COST_PER_CREDIT[c["cloud"]] * cost_mult
+            storage_cogs += r["storage_tb"] * STORAGE_COST_TB[c["cloud"]] * cost_mult
+            credits += r["credits"]; storage_tb += r["storage_tb"]
+        for v, rows in vints:
+            r = rows[m]
+            if r is None:
+                continue
+            k = v["count"]
+            compute += r["compute"] * k; ai += r["ai"] * k; storage += r["storage"] * k; transfer += r["transfer"] * k
+            hosting += r["credits"] * k * HOSTING_COST_PER_CREDIT["AWS"] * cost_mult
+            storage_cogs += r["storage_tb"] * k * STORAGE_COST_TB["AWS"] * cost_mult
+            credits += r["credits"] * k; storage_tb += r["storage_tb"] * k
+        product = compute + ai + storage + transfer
+        services = product * d["services_pct"]
+        ai_cogs = ai * d["ai_cogs_pct"] * cost_mult
+        transfer_cogs = transfer * d["transfer_cogs_pct"]
 
-        units, hw_cogs = hw_cogs_by_month[m]
-        hw_rev = sum(units[p] * lc[p]["nsp"] for p in PRODUCTS)
-        tariff = 0.0 if lane_b else sum(units[p] * lc[p]["tariff_a"] for p in PRODUCTS)
-        warranty = hw_rev * d["warranty_pct"]
-        hw_cogs_total = hw_cogs + warranty + setup_month * (1 if (lane_b and y < d["lane_b_setup_years"]) else 0)
-
-        total_rev = sub_rev + ovg_rev + svc_rev + hw_rev
-        total_cogs = compute_cogs + svc_cogs + hw_cogs_total
-        gp = total_rev - total_cogs
-
-        # headcount: linear ramp to year-end target within each year
-        people = 0.0
-        hc_total = 0.0
+        hc, cash_comp, total_hc = {}, {}, 0.0
         for dp in DEPTS:
             start = hc0[dp]
             for yy in range(y):
-                start *= 1 + hc_growth[yy]
-            target = start * (1 + hc_growth[y])
-            hc = start + (target - start) * ((m % 12) + 1) / 12 + extra[dp]
-            hc_total += hc
-            people += hc * d["loaded_cost_" + dp.lower()] * (1 + d["merit"]) ** (y + 1) / 12
-        sales_hc_share = hc0["SALES"] / total_hc0
-        te = hc_total * sales_hc_share * d["te_per_head_sales"] / 12 + hc_total * (1 - sales_hc_share) * d["te_per_head_other"] / 12
-        other_opex = (total_rev * d["marketing_programs_pct"]
-                      + hc_total * (d["software_per_head"] + d["rent_per_head"]) / 12
-                      + te + d["professional_fees"] / 12
-                      + new_arr * d["commission_pct_new_arr"])
-        opex = people + other_opex
-        ebitda = gp - opex
+                start *= 1 + hcg[yy]
+            target = start * (1 + hcg[y])
+            hc[dp] = start + (target - start) * ((m % 12) + 1) / 12 + extra[dp]
+            cash_comp[dp] = hc[dp] * d["loaded_cost_" + dp.lower()] * (1 + d["merit"]) ** (y + 1) / 12
+            total_hc += hc[dp]
+        sbc = sum(cash_comp.values()) * d["sbc_pct"]
+        per_head = (d["software_per_head"] + d["rent_per_head"] + d["te_per_head"]) / 12
+        support = cash_comp["SUPPORT"] + hc["SUPPORT"] * per_head
+        proserv = cash_comp["PROSERV"] + hc["PROSERV"] * per_head + services * d["services_cogs_markup"]
+        product_cogs = hosting + storage_cogs + transfer_cogs + ai_cogs + support
+        revenue = product + services
+        gross_profit = revenue - product_cogs - proserv
+        sm = cash_comp["SALES"] + cash_comp["MARKETING"] + (hc["SALES"] + hc["MARKETING"]) * per_head \
+            + revenue * d["marketing_programs_pct"] + billings[m] * d["commission_pct_billings"]
+        rnd = cash_comp["RND"] + hc["RND"] * per_head + revenue * d["rnd_cloud_pct"]
+        ga = cash_comp["GA"] + hc["GA"] * per_head + d["professional_fees"] / 12
+        opex = sm + rnd + ga
+        capex = revenue * d["capex_pct"]; capex_hist.append(capex)
+        da = d["opening_ppe"] / d["dep_life_months"] + sum(capex_hist) / d["dep_life_months"]
+        nongaap_oi = gross_profit - opex - da
+        gaap_oi = nongaap_oi - sbc
 
-        capex = total_rev * d["capex_pct"]
-        ppe_capex.append(capex)
-        da = d["opening_ppe"] / d["dep_life_months"] + sum(ppe_capex) / d["dep_life_months"]
-        ebit = ebitda - da
-
-        rev_hist.append(total_rev)
-        # AR = the last `lag` months of revenue (opening AR spread evenly over the lag window)
-        ar = sum(rev_hist[-lag:]) if lag > 0 else 0.0
-        # inventory on hand / in transit covers the next `lead_months` of hardware COGS
-        inv = sum(hw_cogs_by_month[j][1] for j in range(m + 1, m + 1 + lead_months))
-        d_ar, d_inv = ar - ar_prev, inv - inv_prev
-        fcf = ebitda - capex - d_ar - d_inv
+        bill_total = billings[m] + arrears[m] + services
+        bill_hist.append(bill_total)
+        collections = bill_hist[-1 - lag] if lag > 0 else bill_total
+        ar = sum(bill_hist[-lag:]) if lag > 0 else 0.0
+        cash_costs = product_cogs + proserv + opex
+        fcf = collections - cash_costs - capex
         cash += fcf
-        ar_prev, inv_prev = ar, inv
-
-        rows.append({
-            "PERIOD": "%d-%02d-01" % (fy, m % 12 + 1), "FISCAL_YEAR": fy,
-            "BEGIN_ARR": begin_arr, "NEW_ARR": new_arr, "EXPANSION_ARR": exp,
-            "CONTRACTION_ARR": con, "CHURN_ARR": chn, "END_ARR": end_arr,
-            "SUBSCRIPTION_REV": sub_rev, "OVERAGE_REV": ovg_rev, "SERVICES_REV": svc_rev,
-            "HARDWARE_REV": hw_rev, "TOTAL_REV": total_rev,
-            "COMPUTE_COGS": compute_cogs, "SERVICES_COGS": svc_cogs, "HARDWARE_COGS": hw_cogs_total,
-            "TARIFF_COST": tariff, "TOTAL_COGS": total_cogs, "GROSS_PROFIT": gp,
-            "PEOPLE_COST": people, "OTHER_OPEX": other_opex, "TOTAL_OPEX": opex,
-            "EBITDA": ebitda, "DA": da, "EBIT": ebit, "HEADCOUNT": hc_total,
-            "HW_UNITS": sum(units.values()), "CAPEX": capex, "DELTA_AR": d_ar,
-            "DELTA_INVENTORY": d_inv, "FREE_CASH_FLOW": fcf, "ENDING_CASH": cash,
+        rows_out.append({
+            "PERIOD": "%d-%02d-01" % (FIRST_YEAR + y, m % 12 + 1), "FISCAL_YEAR": FIRST_YEAR + y,
+            "COMPUTE_REV": compute, "STORAGE_REV": storage, "TRANSFER_REV": transfer, "AI_REV": ai,
+            "PRODUCT_REV": product, "SERVICES_REV": services, "TOTAL_REV": revenue,
+            "CREDITS": credits, "STORAGE_TB": storage_tb,
+            "HOSTING_COGS": hosting + storage_cogs + transfer_cogs, "AI_COGS": ai_cogs,
+            "SUPPORT_COGS": support, "PRODUCT_COGS": product_cogs, "SERVICES_COGS": proserv,
+            "GROSS_PROFIT": gross_profit, "SM_OPEX": sm, "RND_OPEX": rnd, "GA_OPEX": ga, "TOTAL_OPEX": opex,
+            "DA": da, "NONGAAP_OP_INCOME": nongaap_oi, "SBC": sbc, "GAAP_OP_INCOME": gaap_oi,
+            "HEADCOUNT": total_hc, "BILLINGS": bill_total, "CAPACITY_BILLINGS": billings[m],
+            "BOOKINGS": bookings[m], "DEFERRED_REV": dr_tot[m], "RPO": rpo_tot[m], "CRPO": crpo_tot[m],
+            "COLLECTIONS": collections, "CAPEX": capex, "FREE_CASH_FLOW": fcf, "ENDING_CASH": cash,
+            "DELTA_DEFERRED_REV": dr_tot[m] - dr_prev,
         })
-    return rows
+        dr_prev = dr_tot[m]
+    # KPIs computed per fiscal year end (expected values; fractional logos for new vintages)
+    kpi = kpis(d, opening, custs, vints)
+    for r in rows_out:
+        k = kpi.get(r["FISCAL_YEAR"], {})
+        is_ye = r["PERIOD"].endswith("-12-01")
+        r["NRR"] = k.get("NRR") if is_ye else None
+        r["CUSTOMERS_1M"] = k.get("CUSTOMERS_1M") if is_ye else None
+        r["G2000_CUSTOMERS"] = k.get("G2000") if is_ye else None
+        r["CAPACITY_CUSTOMERS"] = k.get("CAPACITY_CUSTOMERS") if is_ye else None
+    return rows_out
+
+
+def kpis(d, opening, custs, vints) -> dict:
+    """NRR (10-K style: cohort product revenue in year 2 / year 1), customers with trailing-12-month
+    product revenue > $1M, fictional Forbes Global 2000 customers, capacity customers. Year-end, expected values."""
+    out = {}
+    for y in range(3):
+        fy = FIRST_YEAR + y
+        m0, m1 = 12 * y, 12 * y + 12
+        num = den = c1m = g2k = capn = 0.0
+        for c, rows in custs:
+            cur = sum(_prod(r) for r in rows[m0:m1])
+            prev = c["rev_2026"] if y == 0 else sum(_prod(r) for r in rows[m0 - 12:m0])
+            if not c["on_demand"]:
+                num += cur; den += prev
+                surv = rows[m1 - 1]["surv"]
+                capn += surv
+                if cur > 1_000_000:
+                    c1m += surv if surv >= 0.5 else 0.0
+                if c["g2000"]:
+                    g2k += surv
+        for v, rows in vints:
+            if v["start"] >= m1:
+                continue
+            k = v["count"]
+            cur = sum(_prod(rows[j]) for j in range(max(m0, v["start"]), m1)) * k
+            if v["start"] < m0:
+                num += cur
+                den += sum(_prod(rows[j]) for j in range(max(m0 - 12, v["start"]), m0)) * k
+            surv = rows[m1 - 1]["surv"] * k
+            capn += surv
+            if cur / k > 1_000_000:
+                c1m += surv
+            if v["tier"] == "LARGE":
+                g2k += surv * 0.4
+        out[fy] = {"NRR": num / den if den else None, "CUSTOMERS_1M": c1m, "G2000": g2k, "CAPACITY_CUSTOMERS": capn}
+    return out
 
 
 def annual_summary(rows: list[dict]) -> list[dict]:
     out = []
     for fy in sorted({r["FISCAL_YEAR"] for r in rows}):
         yr = [r for r in rows if r["FISCAL_YEAR"] == fy]
-        s = {k: sum(r[k] for r in yr) for k in ("TOTAL_REV", "HARDWARE_REV", "SUBSCRIPTION_REV", "OVERAGE_REV",
-                                                "SERVICES_REV", "GROSS_PROFIT", "TOTAL_OPEX", "EBITDA",
-                                                "TARIFF_COST", "FREE_CASH_FLOW")}
-        s.update(FISCAL_YEAR=fy, END_ARR=yr[-1]["END_ARR"], ENDING_CASH=yr[-1]["ENDING_CASH"],
-                 HEADCOUNT=yr[-1]["HEADCOUNT"],
-                 GROSS_MARGIN=s["GROSS_PROFIT"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0)
+        s = {k: sum(r[k] for r in yr) for k in ("PRODUCT_REV", "AI_REV", "SERVICES_REV", "TOTAL_REV", "PRODUCT_COGS",
+                                                "GROSS_PROFIT", "TOTAL_OPEX", "NONGAAP_OP_INCOME", "SBC",
+                                                "GAAP_OP_INCOME", "BILLINGS", "FREE_CASH_FLOW")}
+        last = yr[-1]
+        s.update(FISCAL_YEAR=fy, RPO=last["RPO"], CRPO=last["CRPO"], DEFERRED_REV=last["DEFERRED_REV"],
+                 ENDING_CASH=last["ENDING_CASH"], HEADCOUNT=last["HEADCOUNT"], NRR=last["NRR"],
+                 CUSTOMERS_1M=last["CUSTOMERS_1M"], G2000_CUSTOMERS=last["G2000_CUSTOMERS"],
+                 PRODUCT_GROSS_MARGIN=(s["PRODUCT_REV"] - s["PRODUCT_COGS"]) / s["PRODUCT_REV"] if s["PRODUCT_REV"] else 0.0,
+                 NONGAAP_OP_MARGIN=s["NONGAAP_OP_INCOME"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0,
+                 FCF_MARGIN=s["FREE_CASH_FLOW"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0)
         out.append(s)
     return out
 
 
-def extra_lead_cash(drivers: dict) -> float:
-    """Extra working capital tied up if all FY2027 hardware moves to lane B (source-model formula)."""
-    d = dict(DEFAULT_DRIVERS); d.update(drivers)
-    lc = _lane_costs(d)
-    cogs_a = sum(d["units_" + p.lower()] * lc[p]["landed_a"] for p in PRODUCTS)
-    cogs_b = sum(d["units_" + p.lower()] * lc[p]["landed_b"] for p in PRODUCTS)
-    lead_a = d["prod_days"] + d["boat_days"]
-    lead_b = lead_a + d["lane_b_extra_lead_days"]
-    extra = cogs_b / 365 * lead_b - cogs_a / 365 * lead_a
-    return extra * (1 + d["deposit_pct"])
+COLS = ["PERIOD", "FISCAL_YEAR", "COMPUTE_REV", "STORAGE_REV", "TRANSFER_REV", "AI_REV", "PRODUCT_REV",
+        "SERVICES_REV", "TOTAL_REV", "CREDITS", "STORAGE_TB", "HOSTING_COGS", "AI_COGS", "SUPPORT_COGS",
+        "PRODUCT_COGS", "SERVICES_COGS", "GROSS_PROFIT", "SM_OPEX", "RND_OPEX", "GA_OPEX", "TOTAL_OPEX", "DA",
+        "NONGAAP_OP_INCOME", "SBC", "GAAP_OP_INCOME", "HEADCOUNT", "BILLINGS", "CAPACITY_BILLINGS",
+        "BOOKINGS", "DEFERRED_REV", "RPO", "CRPO", "COLLECTIONS", "CAPEX", "FREE_CASH_FLOW", "ENDING_CASH",
+        "DELTA_DEFERRED_REV", "NRR", "CUSTOMERS_1M", "G2000_CUSTOMERS", "CAPACITY_CUSTOMERS"]
+SCENARIO_KEYS = ("optimization_pct", "price_change", "bc_mix_shift", "hosting_cost_change", "ai_ramp",
+                 "top_customer_downsell")
+BOUNDS = {"optimization_pct": (-0.5, 0.6), "price_change": (-0.3, 0.3), "bc_mix_shift": (0.0, 1.0),
+          "hosting_cost_change": (-0.5, 0.5), "ai_ramp": (0.0, 4.0), "top_customer_downsell": (0.0, 1.0)}
 
 
-COLS = ["PERIOD", "FISCAL_YEAR", "BEGIN_ARR", "NEW_ARR", "EXPANSION_ARR", "CONTRACTION_ARR", "CHURN_ARR",
-        "END_ARR", "SUBSCRIPTION_REV", "OVERAGE_REV", "SERVICES_REV", "HARDWARE_REV", "TOTAL_REV",
-        "COMPUTE_COGS", "SERVICES_COGS", "HARDWARE_COGS", "TARIFF_COST", "TOTAL_COGS", "GROSS_PROFIT",
-        "PEOPLE_COST", "OTHER_OPEX", "TOTAL_OPEX", "EBITDA", "DA", "EBIT", "HEADCOUNT", "HW_UNITS", "CAPEX",
-        "DELTA_AR", "DELTA_INVENTORY", "FREE_CASH_FLOW", "ENDING_CASH"]
-
-
-def load_inputs(session, tariff_rate, price_change, headcount_change, churn_rate, sourcing_lane):
+def load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell):
     drivers = {r["DRIVER_NAME"]: r["DRIVER_VALUE"]
                for r in session.table("FPA_LAB.PLAN.DRIVERS").select("DRIVER_NAME", "DRIVER_VALUE").collect()}
     opening = {r["ITEM"]: r["AMOUNT"]
                for r in session.table("FPA_LAB.PLAN.OPENING_BALANCES").select("ITEM", "AMOUNT").collect()}
-    overrides = {"tariff_rate": tariff_rate, "price_change": price_change,
-                 "headcount_change": headcount_change, "churn_rate": churn_rate, "sourcing_lane": sourcing_lane}
-    for k, v in overrides.items():
+    opening["customers"] = [{k.lower(): v for k, v in r.as_dict().items()}
+                            for r in session.table("FPA_LAB.PLAN.OPENING_CUSTOMERS").collect()]
+    vals = (optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
+    for k, v in zip(SCENARIO_KEYS, vals):
         if v is not None:
             drivers[k] = float(v)
-    # guardrails on scenario inputs
-    drivers["tariff_rate"] = min(max(drivers["tariff_rate"], 0.0), 2.0)
-    drivers["price_change"] = min(max(drivers["price_change"], -0.5), 0.5)
-    drivers["headcount_change"] = min(max(drivers["headcount_change"], -50.0), 100.0)
-    drivers["churn_rate"] = min(max(drivers["churn_rate"], 0.0), 0.6)
+        lo, hi = BOUNDS[k]   # guardrails on scenario inputs
+        drivers[k] = min(max(float(drivers[k]), lo), hi)
     return drivers, opening
 
 
-def main(session, tariff_rate, price_change, headcount_change, churn_rate, sourcing_lane):
+
+def main(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell):
     import datetime
-    drivers, opening = load_inputs(session, tariff_rate, price_change, headcount_change, churn_rate, sourcing_lane)
-    rows = run(drivers, opening)
+    drivers, opening = load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
     data = []
-    for r in rows:
+    for r in run(drivers, opening):
         rec = [datetime.date.fromisoformat(r["PERIOD"]), int(r["FISCAL_YEAR"])]
-        rec += [float(r[c]) for c in COLS[2:]]
+        rec += [None if r[c] is None else float(r[c]) for c in COLS[2:]]
         data.append(rec)
     return session.create_dataframe(data, schema=COLS)
 $$;
 
 CREATE OR REPLACE PROCEDURE PLAN.SCENARIO_SUMMARY(
-    tariff_rate FLOAT, price_change FLOAT, headcount_change FLOAT, churn_rate FLOAT, sourcing_lane FLOAT)
+    optimization_pct FLOAT, price_change FLOAT, bc_mix_shift FLOAT, hosting_cost_change FLOAT, ai_ramp FLOAT,
+    top_customer_downsell FLOAT)
   RETURNS VARCHAR
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.11'
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'summary'
   EXECUTE AS CALLER
-  COMMENT = 'Annual FY2027-FY2029 summary + breakeven tariff as JSON. Agent tool. Read-only.'
+  COMMENT = 'Annual FY2027-FY2029 summary and KPIs as JSON. Agent tool. Read-only.'
 AS $$
-"""Driver-based operating plan for a fictional ~100-person simulation SaaS
-company that also sells some hardware (synthetic data only).
+"""Driver-based operating plan for "Snowflake Jr. (Demo)", a fictional ~100-person data platform company
+that runs a CONSUMPTION business model like the one Snowflake describes in its public filings.
+All numbers are synthetic.
 
-Pure Python (no third-party imports) so the same code runs:
-  * locally in tests (snowpark/test_fpa_model.py, scripts/verify_local.py), and
-  * inside Snowflake, embedded in the Snowpark procedure in sql/06_snowpark_forecast.sql.
+Pure Python (no third-party imports) so the same code runs locally (tests, verify script) and
+inside Snowflake, embedded in the Snowpark procedures in sql/06_snowpark_forecast.sql.
 
-Forecasting approach (carried over from the author's earlier planning model):
-  * Software: opening ARR by segment, new logos x ACV with quarterly booking weights,
-    expansion / contraction / churn rates, commit revenue plus overage at a multiple,
-    implementation services spread over the implementation window, compute COGS from
-    core-hours.
-  * Hardware: list price -> net selling price by channel; FOB backed into the target gross
-    margin at the tariff rate the supply contract was priced at; landed cost =
-    (FOB + freight) x (1 + tariff) + destination fees; an alternate sourcing lane with an FOB
-    premium, its own duty, one-time setup cost and longer lead time; algebraic breakeven
-    tariff between the lanes; extra working capital from the longer lead time.
-  * Opex: driver-sized headcount by department x loaded cost with merit, plus
-    revenue- and head-driven non-people costs; EBITDA, D&A and a simple cash bridge.
+Mechanics
+  * Customers sign prepaid capacity contracts (1-3 years, billed annually in advance) or use
+    on-demand (billed monthly in arrears). Product revenue is recognized as credits are consumed:
+    compute, storage, data transfer and AI services.
+  * Each existing customer is projected individually: consumption growth by size tier, churn as an
+    expected-value survival curve, optimization (usage cuts), price per credit and edition mix.
+  * New logos arrive by tier and quarter and follow a ramp curve to steady-state consumption.
+  * Capacity billing: annual commit invoiced at each contract anniversary; consumption draws down
+    deferred revenue; consumption above the prepaid balance is billed in arrears (overage).
+    Renewals sign a new total contract value (TCV), which feeds RPO.
+  * COGS: hyperscaler hosting per credit / TB by cloud, AI inference cost, support and services
+    people. Opex: S&M, R&D, G&A sized by headcount. SBC is shown separately (non-GAAP excludes it).
+  * Cash: collections of billings (one-month lag) minus cash costs and capex = free cash flow.
 """
 from __future__ import annotations
 
-import math
-
-MONTHS = 36  # Jan FY2027 .. Dec FY2029
+MONTHS = 36          # Jan FY2027 .. Dec FY2029 (calendar fiscal years for simplicity)
+LOOKAHEAD = 12       # extra months projected for cRPO and next-12-month commits
 FIRST_YEAR = 2027
-SEGMENTS = ("SMB", "MID", "ENT")
-PRODUCTS = ("EDGE_APPLIANCE", "SENSOR_KIT")
-DEPTS = ("SALES", "MARKETING", "RND", "CUSTOMER_SUCCESS", "OPERATIONS", "GA")
+TIERS = ("SMALL", "MID", "LARGE")
+DEPTS = ("SALES", "MARKETING", "RND", "GA", "SUPPORT", "PROSERV")   # SUPPORT and PROSERV sit in COGS
+OPEX_DEPTS = ("SALES", "MARKETING", "RND", "GA")
+
+# Illustrative list price per credit by edition (structure modeled on Snowflake's public Service
+# Consumption Table; Snowflake Jr. (Demo) is fictional) and region uplift.
+LIST_PRICE = {"STANDARD": 2.00, "ENTERPRISE": 3.00, "BUSINESS_CRITICAL": 4.00}
+REGION_UPLIFT = {"US": 1.00, "EU": 1.30, "APAC": 1.25}
+STORAGE_PRICE_TB = 23.00
+HOSTING_COST_PER_CREDIT = {"AWS": 0.50, "AZURE": 0.55, "GCP": 0.52}
+STORAGE_COST_TB = {"AWS": 9.0, "AZURE": 9.5, "GCP": 9.2}
+Q_WEIGHTS = (0.20, 0.25, 0.25, 0.30)
 
 DEFAULT_DRIVERS = {
-    # --- software subscriptions ---
-    "acv_smb": 27000.0, "acv_mid": 79000.0, "acv_ent": 203000.0,
-    "new_logos_smb": 36.0, "new_logos_mid": 14.0, "new_logos_ent": 5.0,
-    "new_logo_growth": 0.10,              # yearly growth in new logos after FY2027
-    "q1_weight": 0.20, "q2_weight": 0.25, "q3_weight": 0.25, "q4_weight": 0.30,
-    "expansion_rate": 0.14, "contraction_rate": 0.04, "churn_rate": 0.08,  # annual, on opening ARR
-    "price_change": 0.0,                  # scenario: % change to new ACV and hardware price
-    "price_churn_elasticity": 0.5,        # churn rises 0.5% per 1% price increase
-    "utilization": 1.05, "overage_multiple": 1.25,
-    "commit_rate_per_core_hour": 0.40, "cloud_cogs_per_core_hour": 0.10,
-    "impl_fee_pct": 0.20, "impl_months": 3.0, "impl_cogs_pct": 0.55,
-    # --- hardware ---
-    "list_edge_appliance": 24000.0, "list_sensor_kit": 2400.0,
-    "target_gm_edge_appliance": 0.38, "target_gm_sensor_kit": 0.45,
-    "units_edge_appliance": 160.0, "units_sensor_kit": 1400.0,
-    "hw_growth_y2": 0.12, "hw_growth_y3": 0.08,
-    "direct_share": 0.60, "direct_discount": 0.10,
-    "reseller_margin": 0.25, "reseller_mdf": 0.03,
-    "freight_edge_appliance": 180.0, "freight_sensor_kit": 12.0,
-    "dest_fees_edge_appliance": 45.0, "dest_fees_sensor_kit": 3.0,
-    "contract_tariff_rate": 0.25,         # tariff when supplier FOB was negotiated
-    "tariff_rate": 0.35,                  # scenario: current tariff on lane A
-    "sourcing_lane": 0.0,                 # 0 = lane A (current CM), 1 = lane B (alternate CM)
-    "lane_b_fob_premium": 0.07, "lane_b_duty": 0.0,
-    "lane_b_setup_usd": 250000.0, "lane_b_setup_years": 2.0,
-    "prod_days": 45.0, "boat_days": 30.0, "lane_b_extra_lead_days": 45.0,
-    "deposit_pct": 0.30, "warranty_pct": 0.02,
-    # --- people and opex ---
+    # consumption growth of existing customers (annual) and logo churn (annual), by tier
+    "growth_small": 0.30, "growth_mid": 0.26, "growth_large": 0.20,
+    "churn_small": 0.10, "churn_mid": 0.05, "churn_large": 0.02,
+    # new logos per year (FY2027) and growth in new logos per year
+    "new_logos_small": 40.0, "new_logos_mid": 10.0, "new_logos_large": 2.0,
+    "new_logo_growth": 0.10,
+    # steady-state monthly product revenue of a new logo after ramp, and ramp curve
+    "steady_rev_small": 2200.0, "steady_rev_mid": 14000.0, "steady_rev_large": 50000.0,
+    "ramp_start": 0.20, "ramp_months": 12.0,
+    "new_mix_compute": 0.86, "new_mix_storage": 0.11, "new_mix_transfer": 0.03,
+    # pricing
+    "capacity_discount": 0.15,               # blended platform-credit discount on capacity
+    "price_change": 0.0,                     # SCENARIO: % change in price per credit (phased in over renewals, 12 months)
+    "bc_mix_shift": 0.0,                     # SCENARIO: share of Enterprise consumption moving to Business Critical
+    # consumption optimization / slowdown
+    "optimization_pct": 0.0,                 # SCENARIO: % cut in compute credits by customers
+    "optimization_ramp_months": 3.0,
+    # AI product (AI services revenue as a share of compute revenue)
+    "ai_share_target": 0.08,                 # share of compute revenue reached in 24 months at ramp 1.0
+    "ai_ramp": 1.0,                          # SCENARIO: AI product ramp multiplier
+    "ai_cogs_pct": 0.55,
+    # hyperscaler cost
+    "hosting_cost_change": 0.0,              # SCENARIO: % change in hosting cost per credit / TB / inference
+    "transfer_cogs_pct": 0.70,
+    # large customer churn / downsell
+    "top_customer_downsell": 0.0,            # SCENARIO: 1.0 = top customer churns, 0.5 = halves consumption
+    "top_customer_downsell_month": 7.0,      # month of FY2027 it happens (1-12)
+    # contracts and billing
+    "commit_coverage": 0.95,                 # renewal commit as share of expected next-12-month consumption
+    "renewal_term_years": 3.0,
+    "services_pct": 0.04,                    # professional services revenue as % of product revenue
+    "services_cogs_markup": 0.10,            # non-people services cost as % of services revenue
+    # people and opex (headcount growth per year, loaded cost per head)
     "hc_growth_y1": 0.12, "hc_growth_y2": 0.10, "hc_growth_y3": 0.08,
-    "headcount_change": 0.0,              # scenario: extra heads vs plan from Jan FY2027
-    "loaded_cost_sales": 190000.0, "loaded_cost_marketing": 165000.0,
-    "loaded_cost_rnd": 210000.0, "loaded_cost_customer_success": 140000.0,
-    "loaded_cost_operations": 125000.0, "loaded_cost_ga": 160000.0,
+    "headcount_change": 0.0,
+    "loaded_cost_sales": 210000.0, "loaded_cost_marketing": 175000.0, "loaded_cost_rnd": 235000.0,
+    "loaded_cost_ga": 170000.0, "loaded_cost_support": 150000.0, "loaded_cost_proserv": 165000.0,
     "merit": 0.035,
-    "marketing_programs_pct": 0.06, "software_per_head": 4800.0, "rent_per_head": 9000.0,
-    "te_per_head_sales": 18000.0, "te_per_head_other": 3000.0,
-    "professional_fees": 600000.0, "commission_pct_new_arr": 0.08,
-    # --- capital and cash ---
-    "capex_pct": 0.015, "opening_ppe": 1200000.0, "dep_life_months": 48.0,
-    "collect_lag_months": 2.0,
+    "sbc_pct": 0.22,                         # stock-based comp as % of cash comp (optional, non-cash, labeled)
+    "marketing_programs_pct": 0.05, "commission_pct_billings": 0.04, "rnd_cloud_pct": 0.02,
+    "software_per_head": 6000.0, "rent_per_head": 9000.0, "te_per_head": 5000.0,
+    "professional_fees": 900000.0,
+    "capex_pct": 0.01, "opening_ppe": 1500000.0, "dep_life_months": 36.0,
+    "collect_lag_months": 1.0,
 }
 
-SEASONALITY = (0.065, 0.065, 0.075, 0.075, 0.080, 0.085, 0.080, 0.080, 0.090, 0.095, 0.105, 0.105)
+
+def ramp(k: int, d: dict) -> float:
+    """Share of steady-state consumption k months after go-live (k = 0 is the first month)."""
+    return min(1.0, d["ramp_start"] + (1 - d["ramp_start"]) * k / d["ramp_months"])
 
 
-def _lane_costs(d: dict) -> dict:
-    """Per-unit net price, FOB and landed cost by product for both sourcing lanes."""
-    out = {}
-    price_mult = 1 + d["price_change"]
-    for p in PRODUCTS:
-        k = p.lower()
-        lst = d["list_" + k] * price_mult
-        nsp_direct = lst * (1 - d["direct_discount"])
-        nsp_reseller = lst * (1 - d["reseller_margin"]) * (1 - d["reseller_mdf"])
-        nsp_blend = d["direct_share"] * nsp_direct + (1 - d["direct_share"]) * nsp_reseller
-        # FOB is backed into the target margin on the reseller (reference) price at the
-        # contract tariff, before any scenario price change, like a negotiated supply price.
-        ref = d["list_" + k] * (1 - d["reseller_margin"]) * (1 - d["reseller_mdf"])
-        fob_a = (ref * (1 - d["target_gm_" + k]) - d["dest_fees_" + k]) / (1 + d["contract_tariff_rate"]) - d["freight_" + k]
-        fob_b = fob_a * (1 + d["lane_b_fob_premium"])
-        fr, dest = d["freight_" + k], d["dest_fees_" + k]
-        landed_a = (fob_a + fr) * (1 + d["tariff_rate"]) + dest
-        landed_b = (fob_b + fr) * (1 + d["lane_b_duty"]) + dest
-        out[p] = dict(nsp=nsp_blend, fob_a=fob_a, fob_b=fob_b, landed_a=landed_a,
-                      landed_b=landed_b, tariff_a=(fob_a + fr) * d["tariff_rate"],
-                      duty_b=(fob_b + fr) * d["lane_b_duty"])
-    return out
+def _phase(m: int, months: float) -> float:
+    return min(1.0, (m + 1) / months) if months > 0 else 1.0
 
 
-def breakeven_tariff(d: dict) -> dict:
-    """Tariff on lane A at which lane B is equally expensive (unit-weighted), excluding and
-    including lane B's one-time setup cost amortized over year-1 units."""
-    lc = _lane_costs(d)
-    units = {p: d["units_" + p.lower()] for p in PRODUCTS}
-    total = sum(units.values())
-    if total == 0:
-        return {"breakeven_ex_setup": 0.0, "breakeven_full": 0.0}
-    a = sum(units[p] * (lc[p]["fob_a"] + d["freight_" + p.lower()]) for p in PRODUCTS) / total
-    b = sum(units[p] * lc[p]["fob_b"] for p in PRODUCTS) / total
-    fr = sum(units[p] * d["freight_" + p.lower()] for p in PRODUCTS) / total
-    duty = sum(units[p] * lc[p]["duty_b"] for p in PRODUCTS) / total
-    setup_per_unit = (d["lane_b_setup_usd"] / max(d["lane_b_setup_years"], 1)) / total
-    return {"breakeven_ex_setup": (b + fr + duty) / a - 1,
-            "breakeven_full": (b + fr + duty + setup_per_unit) / a - 1}
+def _project(d: dict, opening: dict, n: int):
+    """Project product revenue for n months. Returns (customers, vintages) with monthly lists."""
+    custs = opening["customers"]
+    top_id = max(custs, key=lambda c: c["dec_product_rev"])["customer_id"] if custs else None
+    out = []
+    for c in custs:
+        t = c["tier"].lower()
+        g, ch = d["growth_" + t], d["churn_" + t]
+        rows = []
+        for m in range(n):
+            surv = (1 - ch) ** ((m + 1) / 12)
+            grow = (1 + g) ** ((m + 1) / 12)
+            opt = 1 - d["optimization_pct"] * _phase(m, d["optimization_ramp_months"])
+            pm = 1 + d["price_change"] * _phase(m, 12)
+            if c["edition"] == "ENTERPRISE":
+                pm *= 1 + d["bc_mix_shift"] * (LIST_PRICE["BUSINESS_CRITICAL"] / LIST_PRICE["ENTERPRISE"] - 1) * _phase(m, 12)
+            down = 1.0
+            if c["customer_id"] == top_id and m + 1 >= d["top_customer_downsell_month"]:
+                down = 1 - d["top_customer_downsell"]
+            k = surv * down
+            credits = c["dec_compute_credits"] * grow * opt * k
+            compute = c["dec_compute_rev"] * grow * opt * pm * k
+            ai_share = c["ai_share"] + max(0.0, d["ai_share_target"] - c["ai_share"]) * d["ai_ramp"] * _phase(m, 24)
+            storage_tb = c["dec_storage_tb"] * grow * k
+            rows.append({
+                "credits": credits, "compute": compute, "ai": compute * ai_share,
+                "storage": c["dec_storage_rev"] * grow * k, "storage_tb": storage_tb,
+                "transfer": c["dec_transfer_rev"] * grow * opt * k, "surv": k,
+            })
+        out.append((c, rows))
+    vint = []  # one pseudo-customer per (tier, start month) carrying a fractional logo count
+    base_price = sum(LIST_PRICE.values()) / 3 * (1 - d["capacity_discount"])
+    for t in TIERS:
+        lt = t.lower()
+        for s in range(n):
+            y = s // 12
+            cnt = d["new_logos_" + lt] * (1 + d["new_logo_growth"]) ** y * Q_WEIGHTS[(s % 12) // 3] / 3
+            rows = []
+            for m in range(n):
+                if m < s:
+                    rows.append(None)
+                    continue
+                age = m - s
+                surv = (1 - d["churn_" + lt]) ** (age / 12)
+                grow = (1 + d["growth_" + lt]) ** (age / 12)
+                opt = 1 - d["optimization_pct"] * _phase(m, d["optimization_ramp_months"])
+                pm = 1 + d["price_change"] * _phase(m, 12)
+                rev = d["steady_rev_" + lt] * ramp(age, d) * grow * surv
+                compute = rev * d["new_mix_compute"] * opt * pm
+                ai_share = 0.03 + max(0.0, d["ai_share_target"] - 0.03) * d["ai_ramp"] * _phase(m, 24)
+                rows.append({
+                    "credits": rev * d["new_mix_compute"] * opt / base_price, "compute": compute,
+                    "ai": compute * ai_share, "storage": rev * d["new_mix_storage"],
+                    "storage_tb": rev * d["new_mix_storage"] / STORAGE_PRICE_TB,
+                    "transfer": rev * d["new_mix_transfer"] * opt, "surv": surv,
+                })
+            vint.append(({"tier": t, "start": s, "count": cnt}, rows))
+    return out, vint
+
+
+def _prod(r: dict) -> float:
+    return r["compute"] + r["ai"] + r["storage"] + r["transfer"]
 
 
 def run(drivers: dict, opening: dict) -> list[dict]:
-    """Return 36 monthly rows. `opening` holds actuals at Dec FY2026:
-    arr_<seg>, logos_<seg>, hc_<dept>, cash, ar, inventory."""
+    """36 monthly rows. `opening` = {"customers": [...], "hc_<dept>": n, "cash": x, "ar": x}.
+    Each customer: customer_id, tier, edition, cloud, region, g2000, on_demand, dec_compute_rev,
+    dec_compute_credits, dec_storage_rev, dec_storage_tb, dec_transfer_rev, ai_share,
+    dec_product_rev, rev_2026, deferred_rev, rpo, annual_commit, months_to_anniversary,
+    months_to_renewal."""
     d = dict(DEFAULT_DRIVERS)
     d.update({k: float(v) for k, v in drivers.items() if v is not None})
-    lane_b = d["sourcing_lane"] >= 0.5
-    lc = _lane_costs(d)
-    qw = (d["q1_weight"], d["q2_weight"], d["q3_weight"], d["q4_weight"])
-    churn = d["churn_rate"] * (1 + d["price_churn_elasticity"] * d["price_change"])
-    churn = min(max(churn, 0.0), 1.0)
-    lead_days = d["prod_days"] + d["boat_days"] + (d["lane_b_extra_lead_days"] if lane_b else 0)
-    lead_months = int(round(lead_days / 30.0))
-    setup_month = (d["lane_b_setup_usd"] / max(d["lane_b_setup_years"], 1) / 12) if lane_b else 0.0
+    n = MONTHS + LOOKAHEAD
+    custs, vints = _project(d, opening, n)
+    cost_mult = 1 + d["hosting_cost_change"]
 
-    arr = {s: float(opening["arr_" + s.lower()]) for s in SEGMENTS}
+    # ---- billing, deferred revenue, RPO per existing customer -------------------------------
+    billings = [0.0] * n; cap_rec = [0.0] * n; arrears = [0.0] * n; bookings = [0.0] * n
+    dr_tot = [0.0] * n; rpo_tot = [0.0] * n; crpo_tot = [0.0] * n
+    for c, rows in custs:
+        prod = [_prod(r) for r in rows]
+        if c["on_demand"]:
+            for m in range(n):
+                arrears[m] += prod[m]
+            continue
+        dr, rpo, annual = c["deferred_rev"], c["rpo"], c["annual_commit"]
+        anniv, renew = int(c["months_to_anniversary"]), int(c["months_to_renewal"])
+        term_m = int(d["renewal_term_years"] * 12)
+        for m in range(n):
+            if m == renew:
+                annual = d["commit_coverage"] * sum(prod[m:m + 12]) * (12 / max(1, len(prod[m:m + 12])))
+                tcv = annual * d["renewal_term_years"]
+                rpo += tcv; bookings[m] += tcv
+                renew += term_m
+                anniv = m
+            if m == anniv:
+                billings[m] += annual; dr += annual
+                anniv += 12
+            rec = min(dr, prod[m])
+            dr -= rec; rpo = max(0.0, rpo - prod[m])
+            cap_rec[m] += rec; arrears[m] += prod[m] - rec
+            dr_tot[m] += dr; rpo_tot[m] += rpo
+            crpo_tot[m] += min(rpo, sum(prod[m + 1:m + 13]))
+    for v, rows in vints:  # new logos sign a 1-year capacity contract at go-live, then renew annually
+        cnt, s = v["count"], v["start"]
+        dr = rpo = 0.0
+        for m in range(s, n):
+            age = m - s
+            prod = _prod(rows[m]) * cnt
+            if age % 12 == 0:
+                nxt = sum(_prod(rows[j]) * cnt for j in range(m, min(n, m + 12)))
+                commit = d["commit_coverage"] * nxt
+                billings[m] += commit; bookings[m] += commit; dr += commit; rpo += commit
+            rec = min(dr, prod)
+            dr -= rec; rpo = max(0.0, rpo - prod)
+            cap_rec[m] += rec; arrears[m] += prod - rec
+            dr_tot[m] += dr; rpo_tot[m] += rpo
+            crpo_tot[m] += min(rpo, sum(_prod(rows[j]) * cnt for j in range(m + 1, min(n, m + 13))))
+
+    # ---- headcount ----------------------------------------------------------------------------
     hc0 = {dp: float(opening["hc_" + dp.lower()]) for dp in DEPTS}
-    total_hc0 = sum(hc0.values()) or 1.0
-    extra = {dp: d["headcount_change"] * hc0[dp] / total_hc0 for dp in DEPTS}
-    hc_growth = (d["hc_growth_y1"], d["hc_growth_y2"], d["hc_growth_y3"])
-    hw_growth = (1.0, 1 + d["hw_growth_y2"], (1 + d["hw_growth_y2"]) * (1 + d["hw_growth_y3"]))
+    tot0 = sum(hc0.values()) or 1.0
+    extra = {dp: d["headcount_change"] * hc0[dp] / tot0 for dp in DEPTS}
+    hcg = (d["hc_growth_y1"], d["hc_growth_y2"], d["hc_growth_y3"])
 
-    new_arr_hist = []  # for implementation revenue spreading
-    lag = int(d["collect_lag_months"])
-    rev_hist = [float(opening["ar"]) / lag] * lag if lag > 0 else []
-    cash, inv_prev, ar_prev = float(opening["cash"]), float(opening["inventory"]), float(opening["ar"])
-    ppe_capex = []
-    hw_cogs_by_month = []
-    # pre-compute hardware so inventory can look ahead
-    for m in range(MONTHS + 12):
-        y = min(m // 12, 2)
-        units = {p: d["units_" + p.lower()] * hw_growth[y] * SEASONALITY[m % 12] for p in PRODUCTS}
-        landed = {p: (lc[p]["landed_b"] if lane_b else lc[p]["landed_a"]) for p in PRODUCTS}
-        hw_cogs_by_month.append((units, sum(units[p] * landed[p] for p in PRODUCTS)))
-
-    rows = []
+    rows_out = []
+    cash = float(opening["cash"]); ar_prev = float(opening["ar"]); dr_prev = sum(c["deferred_rev"] for c in opening["customers"])
+    lag = int(d["collect_lag_months"]); capex_hist = []
+    bill_hist = [float(opening["ar"]) / max(lag, 1)] * lag
     for m in range(MONTHS):
         y = m // 12
-        q = (m % 12) // 3
-        fy = FIRST_YEAR + y
-        logo_growth = (1 + d["new_logo_growth"]) ** y
-        begin_arr = sum(arr.values())
-        new_arr = 0.0
-        exp = con = chn = 0.0
-        for s in SEGMENTS:
-            k = s.lower()
-            new = d["new_logos_" + k] * logo_growth * qw[q] / 3 * d["acv_" + k] * (1 + d["price_change"])
-            e, c, x = arr[s] * d["expansion_rate"] / 12, arr[s] * d["contraction_rate"] / 12, arr[s] * churn / 12
-            arr[s] = arr[s] + new + e - c - x
-            new_arr += new; exp += e; con += c; chn += x
-        end_arr = sum(arr.values())
-        basis = (begin_arr + end_arr) / 2
-        sub_rev = basis / 12
-        ovg_rev = max(d["utilization"] - 1, 0) * basis * d["overage_multiple"] / 12
-        compute_cogs = basis / d["commit_rate_per_core_hour"] / 12 * d["utilization"] * d["cloud_cogs_per_core_hour"]
-        new_arr_hist.append(new_arr)
-        im = int(d["impl_months"])
-        svc_rev = sum(new_arr_hist[j] * d["impl_fee_pct"] / im for j in range(max(0, m - im + 1), m + 1)) if im > 0 else 0.0
-        svc_cogs = svc_rev * d["impl_cogs_pct"]
+        compute = ai = storage = transfer = credits = storage_tb = 0.0
+        hosting = storage_cogs = 0.0
+        for c, rows in custs:
+            r = rows[m]
+            compute += r["compute"]; ai += r["ai"]; storage += r["storage"]; transfer += r["transfer"]
+            hosting += r["credits"] * HOSTING_COST_PER_CREDIT[c["cloud"]] * cost_mult
+            storage_cogs += r["storage_tb"] * STORAGE_COST_TB[c["cloud"]] * cost_mult
+            credits += r["credits"]; storage_tb += r["storage_tb"]
+        for v, rows in vints:
+            r = rows[m]
+            if r is None:
+                continue
+            k = v["count"]
+            compute += r["compute"] * k; ai += r["ai"] * k; storage += r["storage"] * k; transfer += r["transfer"] * k
+            hosting += r["credits"] * k * HOSTING_COST_PER_CREDIT["AWS"] * cost_mult
+            storage_cogs += r["storage_tb"] * k * STORAGE_COST_TB["AWS"] * cost_mult
+            credits += r["credits"] * k; storage_tb += r["storage_tb"] * k
+        product = compute + ai + storage + transfer
+        services = product * d["services_pct"]
+        ai_cogs = ai * d["ai_cogs_pct"] * cost_mult
+        transfer_cogs = transfer * d["transfer_cogs_pct"]
 
-        units, hw_cogs = hw_cogs_by_month[m]
-        hw_rev = sum(units[p] * lc[p]["nsp"] for p in PRODUCTS)
-        tariff = 0.0 if lane_b else sum(units[p] * lc[p]["tariff_a"] for p in PRODUCTS)
-        warranty = hw_rev * d["warranty_pct"]
-        hw_cogs_total = hw_cogs + warranty + setup_month * (1 if (lane_b and y < d["lane_b_setup_years"]) else 0)
-
-        total_rev = sub_rev + ovg_rev + svc_rev + hw_rev
-        total_cogs = compute_cogs + svc_cogs + hw_cogs_total
-        gp = total_rev - total_cogs
-
-        # headcount: linear ramp to year-end target within each year
-        people = 0.0
-        hc_total = 0.0
+        hc, cash_comp, total_hc = {}, {}, 0.0
         for dp in DEPTS:
             start = hc0[dp]
             for yy in range(y):
-                start *= 1 + hc_growth[yy]
-            target = start * (1 + hc_growth[y])
-            hc = start + (target - start) * ((m % 12) + 1) / 12 + extra[dp]
-            hc_total += hc
-            people += hc * d["loaded_cost_" + dp.lower()] * (1 + d["merit"]) ** (y + 1) / 12
-        sales_hc_share = hc0["SALES"] / total_hc0
-        te = hc_total * sales_hc_share * d["te_per_head_sales"] / 12 + hc_total * (1 - sales_hc_share) * d["te_per_head_other"] / 12
-        other_opex = (total_rev * d["marketing_programs_pct"]
-                      + hc_total * (d["software_per_head"] + d["rent_per_head"]) / 12
-                      + te + d["professional_fees"] / 12
-                      + new_arr * d["commission_pct_new_arr"])
-        opex = people + other_opex
-        ebitda = gp - opex
+                start *= 1 + hcg[yy]
+            target = start * (1 + hcg[y])
+            hc[dp] = start + (target - start) * ((m % 12) + 1) / 12 + extra[dp]
+            cash_comp[dp] = hc[dp] * d["loaded_cost_" + dp.lower()] * (1 + d["merit"]) ** (y + 1) / 12
+            total_hc += hc[dp]
+        sbc = sum(cash_comp.values()) * d["sbc_pct"]
+        per_head = (d["software_per_head"] + d["rent_per_head"] + d["te_per_head"]) / 12
+        support = cash_comp["SUPPORT"] + hc["SUPPORT"] * per_head
+        proserv = cash_comp["PROSERV"] + hc["PROSERV"] * per_head + services * d["services_cogs_markup"]
+        product_cogs = hosting + storage_cogs + transfer_cogs + ai_cogs + support
+        revenue = product + services
+        gross_profit = revenue - product_cogs - proserv
+        sm = cash_comp["SALES"] + cash_comp["MARKETING"] + (hc["SALES"] + hc["MARKETING"]) * per_head \
+            + revenue * d["marketing_programs_pct"] + billings[m] * d["commission_pct_billings"]
+        rnd = cash_comp["RND"] + hc["RND"] * per_head + revenue * d["rnd_cloud_pct"]
+        ga = cash_comp["GA"] + hc["GA"] * per_head + d["professional_fees"] / 12
+        opex = sm + rnd + ga
+        capex = revenue * d["capex_pct"]; capex_hist.append(capex)
+        da = d["opening_ppe"] / d["dep_life_months"] + sum(capex_hist) / d["dep_life_months"]
+        nongaap_oi = gross_profit - opex - da
+        gaap_oi = nongaap_oi - sbc
 
-        capex = total_rev * d["capex_pct"]
-        ppe_capex.append(capex)
-        da = d["opening_ppe"] / d["dep_life_months"] + sum(ppe_capex) / d["dep_life_months"]
-        ebit = ebitda - da
-
-        rev_hist.append(total_rev)
-        # AR = the last `lag` months of revenue (opening AR spread evenly over the lag window)
-        ar = sum(rev_hist[-lag:]) if lag > 0 else 0.0
-        # inventory on hand / in transit covers the next `lead_months` of hardware COGS
-        inv = sum(hw_cogs_by_month[j][1] for j in range(m + 1, m + 1 + lead_months))
-        d_ar, d_inv = ar - ar_prev, inv - inv_prev
-        fcf = ebitda - capex - d_ar - d_inv
+        bill_total = billings[m] + arrears[m] + services
+        bill_hist.append(bill_total)
+        collections = bill_hist[-1 - lag] if lag > 0 else bill_total
+        ar = sum(bill_hist[-lag:]) if lag > 0 else 0.0
+        cash_costs = product_cogs + proserv + opex
+        fcf = collections - cash_costs - capex
         cash += fcf
-        ar_prev, inv_prev = ar, inv
-
-        rows.append({
-            "PERIOD": "%d-%02d-01" % (fy, m % 12 + 1), "FISCAL_YEAR": fy,
-            "BEGIN_ARR": begin_arr, "NEW_ARR": new_arr, "EXPANSION_ARR": exp,
-            "CONTRACTION_ARR": con, "CHURN_ARR": chn, "END_ARR": end_arr,
-            "SUBSCRIPTION_REV": sub_rev, "OVERAGE_REV": ovg_rev, "SERVICES_REV": svc_rev,
-            "HARDWARE_REV": hw_rev, "TOTAL_REV": total_rev,
-            "COMPUTE_COGS": compute_cogs, "SERVICES_COGS": svc_cogs, "HARDWARE_COGS": hw_cogs_total,
-            "TARIFF_COST": tariff, "TOTAL_COGS": total_cogs, "GROSS_PROFIT": gp,
-            "PEOPLE_COST": people, "OTHER_OPEX": other_opex, "TOTAL_OPEX": opex,
-            "EBITDA": ebitda, "DA": da, "EBIT": ebit, "HEADCOUNT": hc_total,
-            "HW_UNITS": sum(units.values()), "CAPEX": capex, "DELTA_AR": d_ar,
-            "DELTA_INVENTORY": d_inv, "FREE_CASH_FLOW": fcf, "ENDING_CASH": cash,
+        rows_out.append({
+            "PERIOD": "%d-%02d-01" % (FIRST_YEAR + y, m % 12 + 1), "FISCAL_YEAR": FIRST_YEAR + y,
+            "COMPUTE_REV": compute, "STORAGE_REV": storage, "TRANSFER_REV": transfer, "AI_REV": ai,
+            "PRODUCT_REV": product, "SERVICES_REV": services, "TOTAL_REV": revenue,
+            "CREDITS": credits, "STORAGE_TB": storage_tb,
+            "HOSTING_COGS": hosting + storage_cogs + transfer_cogs, "AI_COGS": ai_cogs,
+            "SUPPORT_COGS": support, "PRODUCT_COGS": product_cogs, "SERVICES_COGS": proserv,
+            "GROSS_PROFIT": gross_profit, "SM_OPEX": sm, "RND_OPEX": rnd, "GA_OPEX": ga, "TOTAL_OPEX": opex,
+            "DA": da, "NONGAAP_OP_INCOME": nongaap_oi, "SBC": sbc, "GAAP_OP_INCOME": gaap_oi,
+            "HEADCOUNT": total_hc, "BILLINGS": bill_total, "CAPACITY_BILLINGS": billings[m],
+            "BOOKINGS": bookings[m], "DEFERRED_REV": dr_tot[m], "RPO": rpo_tot[m], "CRPO": crpo_tot[m],
+            "COLLECTIONS": collections, "CAPEX": capex, "FREE_CASH_FLOW": fcf, "ENDING_CASH": cash,
+            "DELTA_DEFERRED_REV": dr_tot[m] - dr_prev,
         })
-    return rows
+        dr_prev = dr_tot[m]
+    # KPIs computed per fiscal year end (expected values; fractional logos for new vintages)
+    kpi = kpis(d, opening, custs, vints)
+    for r in rows_out:
+        k = kpi.get(r["FISCAL_YEAR"], {})
+        is_ye = r["PERIOD"].endswith("-12-01")
+        r["NRR"] = k.get("NRR") if is_ye else None
+        r["CUSTOMERS_1M"] = k.get("CUSTOMERS_1M") if is_ye else None
+        r["G2000_CUSTOMERS"] = k.get("G2000") if is_ye else None
+        r["CAPACITY_CUSTOMERS"] = k.get("CAPACITY_CUSTOMERS") if is_ye else None
+    return rows_out
+
+
+def kpis(d, opening, custs, vints) -> dict:
+    """NRR (10-K style: cohort product revenue in year 2 / year 1), customers with trailing-12-month
+    product revenue > $1M, fictional Forbes Global 2000 customers, capacity customers. Year-end, expected values."""
+    out = {}
+    for y in range(3):
+        fy = FIRST_YEAR + y
+        m0, m1 = 12 * y, 12 * y + 12
+        num = den = c1m = g2k = capn = 0.0
+        for c, rows in custs:
+            cur = sum(_prod(r) for r in rows[m0:m1])
+            prev = c["rev_2026"] if y == 0 else sum(_prod(r) for r in rows[m0 - 12:m0])
+            if not c["on_demand"]:
+                num += cur; den += prev
+                surv = rows[m1 - 1]["surv"]
+                capn += surv
+                if cur > 1_000_000:
+                    c1m += surv if surv >= 0.5 else 0.0
+                if c["g2000"]:
+                    g2k += surv
+        for v, rows in vints:
+            if v["start"] >= m1:
+                continue
+            k = v["count"]
+            cur = sum(_prod(rows[j]) for j in range(max(m0, v["start"]), m1)) * k
+            if v["start"] < m0:
+                num += cur
+                den += sum(_prod(rows[j]) for j in range(max(m0 - 12, v["start"]), m0)) * k
+            surv = rows[m1 - 1]["surv"] * k
+            capn += surv
+            if cur / k > 1_000_000:
+                c1m += surv
+            if v["tier"] == "LARGE":
+                g2k += surv * 0.4
+        out[fy] = {"NRR": num / den if den else None, "CUSTOMERS_1M": c1m, "G2000": g2k, "CAPACITY_CUSTOMERS": capn}
+    return out
 
 
 def annual_summary(rows: list[dict]) -> list[dict]:
     out = []
     for fy in sorted({r["FISCAL_YEAR"] for r in rows}):
         yr = [r for r in rows if r["FISCAL_YEAR"] == fy]
-        s = {k: sum(r[k] for r in yr) for k in ("TOTAL_REV", "HARDWARE_REV", "SUBSCRIPTION_REV", "OVERAGE_REV",
-                                                "SERVICES_REV", "GROSS_PROFIT", "TOTAL_OPEX", "EBITDA",
-                                                "TARIFF_COST", "FREE_CASH_FLOW")}
-        s.update(FISCAL_YEAR=fy, END_ARR=yr[-1]["END_ARR"], ENDING_CASH=yr[-1]["ENDING_CASH"],
-                 HEADCOUNT=yr[-1]["HEADCOUNT"],
-                 GROSS_MARGIN=s["GROSS_PROFIT"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0)
+        s = {k: sum(r[k] for r in yr) for k in ("PRODUCT_REV", "AI_REV", "SERVICES_REV", "TOTAL_REV", "PRODUCT_COGS",
+                                                "GROSS_PROFIT", "TOTAL_OPEX", "NONGAAP_OP_INCOME", "SBC",
+                                                "GAAP_OP_INCOME", "BILLINGS", "FREE_CASH_FLOW")}
+        last = yr[-1]
+        s.update(FISCAL_YEAR=fy, RPO=last["RPO"], CRPO=last["CRPO"], DEFERRED_REV=last["DEFERRED_REV"],
+                 ENDING_CASH=last["ENDING_CASH"], HEADCOUNT=last["HEADCOUNT"], NRR=last["NRR"],
+                 CUSTOMERS_1M=last["CUSTOMERS_1M"], G2000_CUSTOMERS=last["G2000_CUSTOMERS"],
+                 PRODUCT_GROSS_MARGIN=(s["PRODUCT_REV"] - s["PRODUCT_COGS"]) / s["PRODUCT_REV"] if s["PRODUCT_REV"] else 0.0,
+                 NONGAAP_OP_MARGIN=s["NONGAAP_OP_INCOME"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0,
+                 FCF_MARGIN=s["FREE_CASH_FLOW"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0)
         out.append(s)
     return out
 
 
-def extra_lead_cash(drivers: dict) -> float:
-    """Extra working capital tied up if all FY2027 hardware moves to lane B (source-model formula)."""
-    d = dict(DEFAULT_DRIVERS); d.update(drivers)
-    lc = _lane_costs(d)
-    cogs_a = sum(d["units_" + p.lower()] * lc[p]["landed_a"] for p in PRODUCTS)
-    cogs_b = sum(d["units_" + p.lower()] * lc[p]["landed_b"] for p in PRODUCTS)
-    lead_a = d["prod_days"] + d["boat_days"]
-    lead_b = lead_a + d["lane_b_extra_lead_days"]
-    extra = cogs_b / 365 * lead_b - cogs_a / 365 * lead_a
-    return extra * (1 + d["deposit_pct"])
+COLS = ["PERIOD", "FISCAL_YEAR", "COMPUTE_REV", "STORAGE_REV", "TRANSFER_REV", "AI_REV", "PRODUCT_REV",
+        "SERVICES_REV", "TOTAL_REV", "CREDITS", "STORAGE_TB", "HOSTING_COGS", "AI_COGS", "SUPPORT_COGS",
+        "PRODUCT_COGS", "SERVICES_COGS", "GROSS_PROFIT", "SM_OPEX", "RND_OPEX", "GA_OPEX", "TOTAL_OPEX", "DA",
+        "NONGAAP_OP_INCOME", "SBC", "GAAP_OP_INCOME", "HEADCOUNT", "BILLINGS", "CAPACITY_BILLINGS",
+        "BOOKINGS", "DEFERRED_REV", "RPO", "CRPO", "COLLECTIONS", "CAPEX", "FREE_CASH_FLOW", "ENDING_CASH",
+        "DELTA_DEFERRED_REV", "NRR", "CUSTOMERS_1M", "G2000_CUSTOMERS", "CAPACITY_CUSTOMERS"]
+SCENARIO_KEYS = ("optimization_pct", "price_change", "bc_mix_shift", "hosting_cost_change", "ai_ramp",
+                 "top_customer_downsell")
+BOUNDS = {"optimization_pct": (-0.5, 0.6), "price_change": (-0.3, 0.3), "bc_mix_shift": (0.0, 1.0),
+          "hosting_cost_change": (-0.5, 0.5), "ai_ramp": (0.0, 4.0), "top_customer_downsell": (0.0, 1.0)}
+
+
+def load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell):
+    drivers = {r["DRIVER_NAME"]: r["DRIVER_VALUE"]
+               for r in session.table("FPA_LAB.PLAN.DRIVERS").select("DRIVER_NAME", "DRIVER_VALUE").collect()}
+    opening = {r["ITEM"]: r["AMOUNT"]
+               for r in session.table("FPA_LAB.PLAN.OPENING_BALANCES").select("ITEM", "AMOUNT").collect()}
+    opening["customers"] = [{k.lower(): v for k, v in r.as_dict().items()}
+                            for r in session.table("FPA_LAB.PLAN.OPENING_CUSTOMERS").collect()]
+    vals = (optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
+    for k, v in zip(SCENARIO_KEYS, vals):
+        if v is not None:
+            drivers[k] = float(v)
+        lo, hi = BOUNDS[k]   # guardrails on scenario inputs
+        drivers[k] = min(max(float(drivers[k]), lo), hi)
+    return drivers, opening
 
 
 import json
 
 
-def summary(session, tariff_rate, price_change, headcount_change, churn_rate, sourcing_lane):
-    drivers = {r["DRIVER_NAME"]: r["DRIVER_VALUE"]
-               for r in session.table("FPA_LAB.PLAN.DRIVERS").select("DRIVER_NAME", "DRIVER_VALUE").collect()}
-    opening = {r["ITEM"]: r["AMOUNT"]
-               for r in session.table("FPA_LAB.PLAN.OPENING_BALANCES").select("ITEM", "AMOUNT").collect()}
-    for k, v in (("tariff_rate", tariff_rate), ("price_change", price_change),
-                 ("headcount_change", headcount_change), ("churn_rate", churn_rate),
-                 ("sourcing_lane", sourcing_lane)):
-        if v is not None:
-            drivers[k] = float(v)
-    drivers["tariff_rate"] = min(max(drivers["tariff_rate"], 0.0), 2.0)
+def summary(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell):
+    drivers, opening = load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
     years = annual_summary(run(drivers, opening))
-    be = breakeven_tariff(drivers)
+    ratio = ("PRODUCT_GROSS_MARGIN", "NONGAAP_OP_MARGIN", "FCF_MARGIN", "NRR")
     out = {
-        "inputs": {k: drivers[k] for k in ("tariff_rate", "price_change", "headcount_change", "churn_rate", "sourcing_lane")},
-        "units": "USD; rates as decimals; sourcing_lane 0 = lane A (current), 1 = lane B (alternate)",
-        "years": [{k: round(v, 4 if k == "GROSS_MARGIN" else 0) for k, v in y.items()} for y in years],
-        "breakeven_tariff_ex_setup": round(be["breakeven_ex_setup"], 4),
-        "breakeven_tariff_incl_setup": round(be["breakeven_full"], 4),
-        "extra_working_capital_lane_b": round(extra_lead_cash(drivers), 0),
-        "note": "Synthetic demo company. Driver-based model; not a forecast of any real business.",
+        "inputs": {k: drivers[k] for k in SCENARIO_KEYS},
+        "units": "USD; rates and margins as decimals; NRR as a ratio (1.25 = 125%)",
+        "years": [{k: (None if v is None else round(v, 4 if k in ratio else 1)) for k, v in y.items()} for y in years],
+        "note": "Synthetic demo company modeled on a public consumption business model; not a forecast of any real business.",
     }
     return json.dumps(out)
 $$;
 
-GRANT USAGE ON FUNCTION  PLAN.LANDED_COST(FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
-GRANT USAGE ON PROCEDURE PLAN.FORECAST_SCENARIO(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
-GRANT USAGE ON PROCEDURE PLAN.SCENARIO_SUMMARY(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
+GRANT USAGE ON FUNCTION  PLAN.PRICE_PER_CREDIT(VARCHAR, VARCHAR, FLOAT) TO ROLE FPA_VIEWER;
+GRANT USAGE ON PROCEDURE PLAN.FORECAST_SCENARIO(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
+GRANT USAGE ON PROCEDURE PLAN.SCENARIO_SUMMARY(FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT) TO ROLE FPA_VIEWER;
 
--- Base plan (NULL = keep plan drivers): tariff 35%, lane A
-CALL PLAN.FORECAST_SCENARIO(NULL, NULL, NULL, NULL, NULL);
+-- Base plan (NULL = keep plan drivers)
+CALL PLAN.FORECAST_SCENARIO(NULL, NULL, NULL, NULL, NULL, NULL);
 
 -- Persist the base plan for comparisons (admin only writes)
 CREATE OR REPLACE TABLE PLAN.FORECAST_BASE AS
 SELECT 'BASE' AS scenario, * FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()));
 
-SELECT fiscal_year, ROUND(SUM(total_rev), 0) AS revenue, ROUND(SUM(ebitda), 0) AS ebitda,
-       ROUND(MAX_BY(end_arr, period), 0) AS ending_arr, ROUND(MAX_BY(ending_cash, period), 0) AS ending_cash
+SELECT fiscal_year, ROUND(SUM(product_rev), 0) AS product_revenue, ROUND(SUM(total_rev), 0) AS revenue,
+       ROUND(SUM(nongaap_op_income) / SUM(total_rev), 4) AS nongaap_op_margin,
+       ROUND(SUM(free_cash_flow), 0) AS fcf, ROUND(MAX_BY(rpo, period), 0) AS rpo,
+       ROUND(MAX(nrr), 4) AS nrr
 FROM PLAN.FORECAST_BASE GROUP BY fiscal_year ORDER BY fiscal_year;
 
--- What if the tariff goes to 50%?  And what does moving to lane B do?
-CALL PLAN.SCENARIO_SUMMARY(0.50, NULL, NULL, NULL, NULL);
-CALL PLAN.SCENARIO_SUMMARY(NULL, NULL, NULL, NULL, 1);
+-- What if customers optimize 15% of compute?  What if AI usage ramps twice as fast?
+CALL PLAN.SCENARIO_SUMMARY(0.15, NULL, NULL, NULL, NULL, NULL);
+CALL PLAN.SCENARIO_SUMMARY(NULL, NULL, NULL, NULL, 2, NULL);

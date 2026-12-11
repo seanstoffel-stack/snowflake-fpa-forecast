@@ -62,5 +62,5 @@ USE ROLE FPA_EMEA_OWNER;
 SELECT region, COUNT(*) AS n, MIN(base_salary_usd) AS min_band FROM CORE.V_ROSTER GROUP BY region;  -- EMEA only, banded
 USE ROLE FPA_VIEWER;
 -- Viewer cannot change data (expected: "Insufficient privileges"):
--- UPDATE FPA_LAB.PLAN.DRIVERS SET driver_value = 0 WHERE driver_name = 'tariff_rate';
+-- UPDATE FPA_LAB.PLAN.DRIVERS SET driver_value = 0 WHERE driver_name = 'price_change';
 USE ROLE FPA_ADMIN;

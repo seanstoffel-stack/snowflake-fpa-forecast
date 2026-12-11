@@ -1,9 +1,12 @@
 """FP&A Copilot - Streamlit in Snowflake app for the FPA_LAB demo (synthetic data).
 
+Snowflake Jr. (Demo) is a consumption-priced cloud data platform: customers prepay capacity
+or pay on demand, and product revenue is recognized as credits, storage and transfer are consumed.
+
 Tabs:
-  1. Scenario controls  - tariff rate, price, headcount, churn, sourcing lane
-  2. P&L / cash forecast - 36-month driver forecast from PLAN.FORECAST_SCENARIO
-  3. ML forecast vs plan - SNOWFLAKE.ML.FORECAST band vs the driver plan, spend anomalies
+  1. Scenario controls   - optimization, price per credit, edition mix, hosting cost, AI ramp, top-customer downsell
+  2. P&L / cash forecast - 36-month forecast from PLAN.FORECAST_SCENARIO (revenue, margins, RPO, FCF)
+  3. ML forecast vs plan - SNOWFLAKE.ML.FORECAST band vs the driver plan, hosting-spend anomalies
   4. Ask the agent       - Cortex Agent (Analyst + Search + scenario procedure)
 
 Security:
@@ -20,7 +23,8 @@ import streamlit as st
 from snowflake.snowpark.context import get_active_session
 
 AGENT = "FPA_LAB.AI.FPA_AGENT"
-PLAN = {"tariff_rate": 0.35, "price_change": 0.0, "headcount_change": 0.0, "churn_rate": 0.08, "sourcing_lane": 0.0}
+PLAN = {"optimization_pct": 0.0, "price_change": 0.0, "bc_mix_shift": 0.0, "hosting_cost_change": 0.0,
+        "ai_ramp": 1.0, "top_customer_downsell": 0.0}
 
 st.set_page_config(page_title="FP&A Copilot", layout="wide")
 session = get_active_session()
@@ -37,74 +41,79 @@ def query(sql: str, params: Optional[Sequence] = None) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=300)
-def scenario(tariff: float, price: float, heads: float, churn: float, lane: float) -> pd.DataFrame:
+def scenario(opt: float, price: float, bc_mix: float, hosting: float, ai_ramp: float, downsell: float) -> pd.DataFrame:
     return session.sql(
-        "CALL FPA_LAB.PLAN.FORECAST_SCENARIO(?, ?, ?, ?, ?)",
-        params=[float(tariff), float(price), float(heads), float(churn), float(lane)],
+        "CALL FPA_LAB.PLAN.FORECAST_SCENARIO(?, ?, ?, ?, ?, ?)",
+        params=[float(opt), float(price), float(bc_mix), float(hosting), float(ai_ramp), float(downsell)],
     ).to_pandas()
 
 
 def annual(df: pd.DataFrame) -> pd.DataFrame:
     g = df.groupby("FISCAL_YEAR").agg(
-        revenue=("TOTAL_REV", "sum"), gross_profit=("GROSS_PROFIT", "sum"), tariff_cost=("TARIFF_COST", "sum"),
-        opex=("TOTAL_OPEX", "sum"), ebitda=("EBITDA", "sum"), free_cash_flow=("FREE_CASH_FLOW", "sum"),
-        ending_arr=("END_ARR", "last"), ending_cash=("ENDING_CASH", "last"), headcount=("HEADCOUNT", "last"))
-    g["gross_margin_pct"] = (100 * g["gross_profit"] / g["revenue"]).round(1)
-    return g.round(0)
+        product_revenue=("PRODUCT_REV", "sum"), ai_revenue=("AI_REV", "sum"), revenue=("TOTAL_REV", "sum"),
+        product_cogs=("PRODUCT_COGS", "sum"), nongaap_op_income=("NONGAAP_OP_INCOME", "sum"),
+        free_cash_flow=("FREE_CASH_FLOW", "sum"), rpo=("RPO", "last"), crpo=("CRPO", "last"),
+        nrr=("NRR", "max"), customers_1m=("CUSTOMERS_1M", "max"), ending_cash=("ENDING_CASH", "last"),
+        headcount=("HEADCOUNT", "last"))
+    g["product_gm_pct"] = (100 * (g["product_revenue"] - g["product_cogs"]) / g["product_revenue"]).round(1)
+    g["nongaap_op_margin_pct"] = (100 * g["nongaap_op_income"] / g["revenue"]).round(1)
+    g["nrr_pct"] = (100 * g["nrr"]).round(1)
+    return g.drop(columns=["nrr"]).round(1)
 
 
-st.title("FP&A Copilot - Fabrikam Simulation (fictional)")
-st.caption("Synthetic data for a demo. Driver-based plan + Snowflake ML + Cortex AI, all inside Snowflake.")
+st.title("FP&A Copilot - Snowflake Jr. (Demo)")
+st.caption("Synthetic data for a demo, modeled on a public consumption business model. "
+           "Driver-based plan + Snowflake ML + Cortex AI, all inside Snowflake.")
 
 tab_ctl, tab_pnl, tab_ml, tab_chat = st.tabs(["Scenario controls", "P&L / cash forecast", "ML forecast vs plan", "Ask the agent"])
 
 with tab_ctl:
     c1, c2 = st.columns(2)
-    tariff = c1.slider("Lane A tariff rate", 0.0, 1.0, PLAN["tariff_rate"], 0.05, format="%.2f")
-    price = c1.slider("Price change (new subscriptions and hardware)", -0.20, 0.20, PLAN["price_change"], 0.01, format="%.2f")
-    heads = c2.slider("Headcount vs plan (heads)", -20, 40, int(PLAN["headcount_change"]), 1)
-    churn = c2.slider("Annual logo churn", 0.0, 0.30, PLAN["churn_rate"], 0.01, format="%.2f")
-    lane = st.radio("Hardware sourcing lane", ["Lane A (current)", "Lane B (alternate)"], horizontal=True)
-    lane_val = 1.0 if lane.startswith("Lane B") else 0.0
-    base = annual(scenario(**{k: v for k, v in zip(("tariff", "price", "heads", "churn", "lane"), PLAN.values())}))
-    scen = annual(scenario(tariff, price, heads, churn, lane_val))
+    opt = c1.slider("Consumption optimization / slowdown (cut to compute)", -0.20, 0.40, PLAN["optimization_pct"], 0.01, format="%.2f")
+    price = c1.slider("Price per credit change at renewal", -0.20, 0.20, PLAN["price_change"], 0.01, format="%.2f")
+    bc_mix = c1.slider("Enterprise consumption moving to Business Critical", 0.0, 1.0, PLAN["bc_mix_shift"], 0.05, format="%.2f")
+    hosting = c2.slider("Hyperscaler hosting cost change", -0.30, 0.30, PLAN["hosting_cost_change"], 0.01, format="%.2f")
+    ai_ramp = c2.slider("AI services usage ramp (1 = plan)", 0.0, 3.0, PLAN["ai_ramp"], 0.25, format="%.2f")
+    downsell = c2.slider("Largest customer downsell from month 7 (1 = churn)", 0.0, 1.0, PLAN["top_customer_downsell"], 0.05, format="%.2f")
+    inputs = (opt, price, bc_mix, hosting, ai_ramp, downsell)
+    base = annual(scenario(*PLAN.values()))
+    scen = annual(scenario(*inputs))
     fy = 2027
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("FY2027 revenue", f"{scen.loc[fy, 'revenue']:,.0f}", f"{scen.loc[fy, 'revenue'] - base.loc[fy, 'revenue']:,.0f}")
-    m2.metric("FY2027 gross margin %", f"{scen.loc[fy, 'gross_margin_pct']:.1f}", f"{scen.loc[fy, 'gross_margin_pct'] - base.loc[fy, 'gross_margin_pct']:.1f}")
-    m3.metric("FY2027 EBITDA", f"{scen.loc[fy, 'ebitda']:,.0f}", f"{scen.loc[fy, 'ebitda'] - base.loc[fy, 'ebitda']:,.0f}")
-    m4.metric("FY2029 ending cash", f"{scen.loc[2029, 'ending_cash']:,.0f}", f"{scen.loc[2029, 'ending_cash'] - base.loc[2029, 'ending_cash']:,.0f}")
-    st.subheader("Scenario vs plan by year (USD)")
+    m1.metric("FY2027 product revenue", f"{scen.loc[fy, 'product_revenue']:,.0f}", f"{scen.loc[fy, 'product_revenue'] - base.loc[fy, 'product_revenue']:,.0f}")
+    m2.metric("FY2027 NRR %", f"{scen.loc[fy, 'nrr_pct']:.1f}", f"{scen.loc[fy, 'nrr_pct'] - base.loc[fy, 'nrr_pct']:.1f}")
+    m3.metric("FY2027 product GM %", f"{scen.loc[fy, 'product_gm_pct']:.1f}", f"{scen.loc[fy, 'product_gm_pct'] - base.loc[fy, 'product_gm_pct']:.1f}")
+    m4.metric("FY2027 non-GAAP op margin %", f"{scen.loc[fy, 'nongaap_op_margin_pct']:.1f}", f"{scen.loc[fy, 'nongaap_op_margin_pct'] - base.loc[fy, 'nongaap_op_margin_pct']:.1f}")
+    m5, m6, m7, m8 = st.columns(4)
+    m5.metric("FY2027 RPO", f"{scen.loc[fy, 'rpo']:,.0f}", f"{scen.loc[fy, 'rpo'] - base.loc[fy, 'rpo']:,.0f}")
+    m6.metric("FY2027 cRPO", f"{scen.loc[fy, 'crpo']:,.0f}", f"{scen.loc[fy, 'crpo'] - base.loc[fy, 'crpo']:,.0f}")
+    m7.metric("FY2027 FCF", f"{scen.loc[fy, 'free_cash_flow']:,.0f}", f"{scen.loc[fy, 'free_cash_flow'] - base.loc[fy, 'free_cash_flow']:,.0f}")
+    m8.metric("Customers > 1M (FY2027)", f"{scen.loc[fy, 'customers_1m']:.1f}", f"{scen.loc[fy, 'customers_1m'] - base.loc[fy, 'customers_1m']:.1f}")
+    st.subheader("Scenario vs plan by year")
     st.dataframe((scen - base).add_suffix("_vs_plan").join(scen), use_container_width=True)
-    be = json.loads(session.sql(
-        "CALL FPA_LAB.PLAN.SCENARIO_SUMMARY(?, ?, ?, ?, ?)",
-        params=[float(tariff), float(price), float(heads), float(churn), float(lane_val)]).collect()[0][0])
-    st.info(md_safe(
-        f"Breakeven tariff for lane B: {be['breakeven_tariff_ex_setup']:.1%} excluding setup, "
-        f"{be['breakeven_tariff_incl_setup']:.1%} including setup. Extra working capital in lane B: "
-        f"${be['extra_working_capital_lane_b']:,.0f}."))
 
 with tab_pnl:
-    df = scenario(tariff, price, heads, churn, lane_val)
-    st.subheader("Annual P&L and cash")
+    df = scenario(*inputs)
+    st.subheader("Annual P&L, KPIs and cash")
     st.dataframe(annual(df), use_container_width=True)
-    st.subheader("Monthly revenue, EBITDA and cash")
-    st.line_chart(df.set_index("PERIOD")[["TOTAL_REV", "EBITDA"]])
-    st.line_chart(df.set_index("PERIOD")[["ENDING_CASH"]])
+    st.subheader("Monthly product revenue, non-GAAP operating income and billings")
+    st.line_chart(df.set_index("PERIOD")[["PRODUCT_REV", "NONGAAP_OP_INCOME", "BILLINGS"]])
+    st.subheader("Deferred revenue, RPO and cash")
+    st.line_chart(df.set_index("PERIOD")[["DEFERRED_REV", "RPO", "CRPO", "ENDING_CASH"]])
     with st.expander("Monthly detail"):
         st.dataframe(df, use_container_width=True, hide_index=True)
 
 with tab_ml:
-    ml = query("SELECT period, plan_subscription_rev, ml_forecast, ml_lower_90, ml_upper_90, check_flag "
+    ml = query("SELECT period, plan_product_rev, ml_forecast, ml_lower_90, ml_upper_90, check_flag "
                "FROM FPA_LAB.ML.V_ML_VS_PLAN ORDER BY period")
-    st.subheader("FY2027 subscription revenue: driver plan vs ML forecast (90% band)")
+    st.subheader("FY2027 product revenue: driver plan vs ML forecast (90% band)")
     if ml.empty:
         st.warning("Run sql/08_ml_forecast_anomaly.sql first.")
     else:
-        st.line_chart(ml.set_index("PERIOD")[["PLAN_SUBSCRIPTION_REV", "ML_FORECAST", "ML_LOWER_90", "ML_UPPER_90"]])
+        st.line_chart(ml.set_index("PERIOD")[["PLAN_PRODUCT_REV", "ML_FORECAST", "ML_LOWER_90", "ML_UPPER_90"]])
         st.dataframe(ml, use_container_width=True, hide_index=True)
-    st.subheader("Spend anomalies flagged in 2026")
-    an = query("SELECT category, spend_date, amount_usd, upper_bound, distance FROM FPA_LAB.ML.SPEND_ANOMALIES "
+    st.subheader("Hyperscaler hosting-spend anomalies flagged in 2026")
+    an = query("SELECT cloud, spend_date, amount_usd, upper_bound, distance FROM FPA_LAB.ML.HOSTING_ANOMALIES "
                "WHERE is_anomaly AND amount_usd > upper_bound ORDER BY distance DESC LIMIT ?", (10,))
     st.dataframe(an, use_container_width=True, hide_index=True)
 
@@ -136,7 +145,7 @@ with tab_chat:
             st.markdown(md_safe(m["content"]))
             if m.get("sql"):
                 st.code(m["sql"], language="sql")
-    q = st.chat_input("e.g. If the tariff goes to 50%, what happens to FY2027 EBITDA?")
+    q = st.chat_input("e.g. If customers optimize 15% of compute, what happens to FY2027 product revenue and NRR?")
     if q:
         q = q[:2000]
         with st.chat_message("user"):

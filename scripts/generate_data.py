@@ -1,40 +1,43 @@
-"""Generate the synthetic data set for this demo (deterministic, seed 2027).
+"""Generate the synthetic data set (deterministic, seed 2027).
 
-ALL DATA IS SYNTHETIC. The company ("Fabrikam Simulation") and every customer, supplier
-and reseller are fictional, using Microsoft-style sample names. No real people, salaries,
-customers or contracts are represented.
+ALL DATA IS SYNTHETIC. "Snowflake Jr. (Demo)" and every customer, contract and employee are fictional
+(Microsoft-style sample names). The business model is modeled on the consumption model Snowflake
+describes in its public filings; no Snowflake data is used.
 
-Usage:  python3 scripts/generate_data.py      (writes ./data, ~4 MB total)
+Usage: python3 scripts/generate_data.py      (writes ./data, ~1.5 MB)
 """
 from __future__ import annotations
 
 import csv
 import datetime as dt
-import math
 import os
 import random
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "snowpark"))
-sys.path.insert(0, os.path.dirname(__file__))
+HERE = os.path.dirname(__file__)
+sys.path.insert(0, os.path.join(HERE, "..", "snowpark"))
+sys.path.insert(0, HERE)
 import fpa_model as fm  # noqa: E402
 import docs_text  # noqa: E402
 
-ROOT = os.path.join(os.path.dirname(__file__), "..", "data")
+ROOT = os.path.join(HERE, "..", "data")
 rng = random.Random(2027)
-MONTHS = [dt.date(2023 + i // 12, i % 12 + 1, 1) for i in range(48)]  # Jan 2023 .. Dec 2026
-SEG = {"SMB": (24000, 80, 3.0), "MID": (70000, 38, 1.3), "ENT": (180000, 15, 0.45)}
-REGIONS = (("AMER", 0.65), ("EMEA", 0.25), ("APAC", 0.10))
-SEASON = fm.SEASONALITY
+MONTHS = [dt.date(2023 + i // 12, i % 12 + 1, 1) for i in range(48)]   # Jan 2023 .. Dec 2026
+# tier: (opening count Jan 2023, new logos per month, steady monthly revenue, annual growth, annual churn)
+TIER = {"SMALL": (70, 3.0, 2200, 0.30, 0.10), "MID": (28, 0.8, 14000, 0.26, 0.05), "LARGE": (6, 0.14, 50000, 0.20, 0.02)}
+EDITION_MIX = (("STANDARD", 0.30), ("ENTERPRISE", 0.50), ("BUSINESS_CRITICAL", 0.20))
+CLOUD_MIX = (("AWS", 0.70), ("AZURE", 0.20), ("GCP", 0.10))
+REGION_MIX = (("US", 0.65), ("EU", 0.25), ("APAC", 0.10))
+ON_DEMAND = 60          # small on-demand-only accounts (billed monthly in arrears)
 
 
-def pick_region():
-    x, acc = rng.random(), 0.0
-    for r, w in REGIONS:
-        acc += w
-        if x <= acc:
-            return r
-    return "AMER"
+def pick(mix):
+    x, a = rng.random(), 0.0
+    for k, w in mix:
+        a += w
+        if x <= a:
+            return k
+    return mix[-1][0]
 
 
 def write(name, header, rows):
@@ -44,10 +47,15 @@ def write(name, header, rows):
         w = csv.writer(f, lineterminator="\n")
         w.writerow(header)
         w.writerows(rows)
-    return len(rows)
+
+
+def add_months(d, n):
+    y, m = divmod(d.month - 1 + n, 12)
+    return dt.date(d.year + y, m + 1, 1)
 
 
 def poisson(lam):
+    import math
     l, k, p = math.exp(-lam), 0, 1.0
     while True:
         p *= rng.random()
@@ -56,187 +64,203 @@ def poisson(lam):
         k += 1
 
 
-def tariff_rate(m: dt.date) -> float:
-    if m < dt.date(2025, 4, 1):
-        return 0.075
-    if m < dt.date(2026, 7, 1):
-        return 0.25
-    return 0.35
-
-
 # ------------------------------------------------------------------ customers
-customers, cid = [], 0
+customers = []
 
 
-def new_customer(seg, start):
-    global cid
-    cid += 1
-    base, _, _ = SEG[seg]
-    yrs = (start.year - 2023)
-    acv = round(base * (1.03 ** yrs) * rng.uniform(0.75, 1.25), -2)
-    customers.append({"id": "CUST-%04d" % cid, "seg": seg, "region": pick_region(), "start": start,
-                      "acv": acv, "end": None})
+def new_customer(tier, start, age0=0, on_demand=False):
+    i = len(customers) + 1
+    _, _, steady, g, ch = TIER[tier]
+    customers.append({
+        "id": "CUST-%04d" % i, "tier": tier, "start": start, "age0": age0,
+        "steady": steady * rng.uniform(0.6, 1.5) * (0.15 if on_demand else 1.0),
+        "edition": "STANDARD" if on_demand else pick(EDITION_MIX), "cloud": pick(CLOUD_MIX), "region": pick(REGION_MIX),
+        "g2000": (tier == "LARGE" and rng.random() < 0.5) or (tier == "MID" and rng.random() < 0.08),
+        "on_demand": on_demand, "end": None, "contracts": [], "dr": 0.0, "rpo": 0.0,
+        "growth": g * rng.uniform(0.6, 1.4), "churn": ch, "ai_adopt": rng.random() < 0.45,
+    })
 
 
-for seg, (_, n0, _) in SEG.items():
+for t, (n0, *_r) in TIER.items():
     for _ in range(n0):
-        new_customer(seg, dt.date(2022, rng.randint(1, 12), 1))
+        new_customer(t, dt.date(2023, 1, 1), age0=rng.randint(6, 30))
+OPT_ID = max((c for c in customers if c["tier"] == "LARGE"), key=lambda c: c["steady"])["id"]
+for _ in range(ON_DEMAND):
+    new_customer("SMALL", MONTHS[rng.randint(0, 40)], on_demand=True)
 
-sub_rows = []
+cons_rows, contract_rows = [], []
+OPT_EVENT = ("2026-07-01", 0.25)   # one large customer optimizes compute by 25% (see doc CON-OPT-002)
+cid_counter = [0]
+
+
+def sign(c, m, annual, term, rollover_in):
+    cid_counter[0] += 1
+    k = {"contract_id": "CAP-%05d" % cid_counter[0], "start": m, "term": term, "annual": round(annual, -2),
+         "rollover_in": round(rollover_in, 2), "discount": round(rng.choice([0.10, 0.15, 0.15, 0.20, 0.25]), 2),
+         "rollover_allowed": rng.random() < 0.9}
+    c["contracts"].append(k)
+    c["rpo"] += k["annual"] * term + rollover_in
+    return k
+
+
+monthly = {}
 for i, m in enumerate(MONTHS):
-    for seg, (_, _, lam) in SEG.items():
-        for _ in range(poisson(lam * (1 + 0.01 * i))):
-            new_customer(seg, m)
+    for t, (_, lam, *_r) in TIER.items():
+        for _ in range(poisson(lam * (1 + 0.012 * i))):
+            new_customer(t, m)
     for c in customers:
-        if c["start"] > m or c["end"] is not None:
+        if c["start"] > m or c["end"]:
             continue
-        if c["start"] < m and rng.random() < 0.08 / 12:
+        age = c["age0"] + (m.year - c["start"].year) * 12 + m.month - c["start"].month
+        if age > c["age0"] and rng.random() < c["churn"] / 12:
             c["end"] = m
             continue
-        if c["start"] < m and c["start"].month == m.month:  # anniversary: expansion / contraction
-            c["acv"] = round(c["acv"] * (1 + max(-0.3, rng.gauss(0.10, 0.10))), -2)
-        sub_rows.append((m.isoformat(), c["id"], c["seg"], c["region"], round(c["acv"] / 12, 2)))
-write("subscriptions_monthly.csv", ["MONTH", "CUSTOMER_ID", "SEGMENT", "REGION", "MRR_USD"], sub_rows)
-mrr_by_month = {}
-for r in sub_rows:
-    mrr_by_month[r[0]] = mrr_by_month.get(r[0], 0) + r[4]
+        r = min(1.0, 0.2 + 0.8 * age / 12)
+        lvl = c["steady"] * r * (1 + c["growth"]) ** (age / 12) * rng.uniform(0.92, 1.08)
+        if m.month == 12:
+            lvl *= 0.94      # holiday consumption dip (the 10-K notes Q4 is hit by reduced holiday consumption)
+        if m.isoformat() >= OPT_EVENT[0] and c["id"] == OPT_ID:
+            lvl *= 1 - OPT_EVENT[1]
+        price = fm.LIST_PRICE[c["edition"]] * fm.REGION_UPLIFT[c["region"]]
+        disc = 0.0 if c["on_demand"] else (c["contracts"][-1]["discount"] if c["contracts"] else 0.15)
+        net = price * (1 - disc)
+        compute = lvl * 0.84
+        ai_share = (0.0 if m < dt.date(2025, 1, 1) or not c["ai_adopt"] else min(0.06, 0.004 * (i - 23)))
+        ai = compute * ai_share
+        storage = lvl * 0.12
+        transfer = lvl * 0.04
+        credits = compute / net
+        tb = storage / fm.STORAGE_PRICE_TB
+        prod = compute + ai + storage + transfer
+        # capacity contracts: sign at go-live, bill annually in advance, renew at term end
+        if not c["on_demand"]:
+            k = c["contracts"][-1] if c["contracts"] else None
+            months_in = None if k is None else (m.year - k["start"].year) * 12 + m.month - k["start"].month
+            if k is None or months_in >= k["term"] * 12:
+                left = c["dr"]
+                roll = left if (k and k["rollover_allowed"]) else 0.0
+                c["dr"] = roll
+                c["rpo"] = roll
+                expected = prod * 12 * (1.15 if k is None else 1.20)
+                k = sign(c, m, 0.95 * expected, rng.choice([1, 2, 3, 3, 4]), roll)
+                months_in = 0
+            if months_in % 12 == 0:
+                c["dr"] += k["annual"]
+            rec = min(c["dr"], prod)
+            c["dr"] -= rec
+            c["rpo"] = max(0.0, c["rpo"] - prod)
+        cons_rows.append((m.isoformat(), c["id"], round(credits, 1), round(tb, 2), round(compute, 2), round(ai, 2),
+                          round(storage, 2), round(transfer, 2), round(prod, 2)))
+        monthly.setdefault(m.isoformat(), []).append((c, compute, ai, storage, transfer, credits, tb, prod))
 
-# ------------------------------------------------------------------ usage (weekly)
-usage_rows = []
-week = dt.date(2023, 1, 2)
-active_by_month = {}
-for r in sub_rows:
-    active_by_month.setdefault(r[0], []).append(r)
-while week <= dt.date(2026, 12, 28):
-    mkey = week.replace(day=1).isoformat()
-    for _, cust, seg, _, mrr in active_by_month.get(mkey, []):
-        hrs = mrr * 12 / 0.40 / 52 * max(0.5, rng.gauss(1.05, 0.08))
-        usage_rows.append((week.isoformat(), cust, round(hrs, 1)))
-    week += dt.timedelta(days=7)
-write("usage_weekly.csv", ["WEEK_START", "CUSTOMER_ID", "COMPUTE_HOURS"], usage_rows)
-usage_by_month = {}
-for w, _, h in usage_rows:
-    k = w[:7] + "-01"
-    usage_by_month[k] = usage_by_month.get(k, 0) + h
+write("consumption_monthly.csv", ["MONTH", "CUSTOMER_ID", "COMPUTE_CREDITS", "STORAGE_TB", "COMPUTE_REV_USD",
+                                  "AI_REV_USD", "STORAGE_REV_USD", "TRANSFER_REV_USD", "PRODUCT_REV_USD"], cons_rows)
+write("customers.csv", ["CUSTOMER_ID", "SIZE_TIER", "EDITION", "CLOUD", "REGION", "G2000_FICTIONAL", "BILLING_MODEL",
+                        "FIRST_MONTH", "CHURN_MONTH"],
+      [(c["id"], c["tier"], c["edition"], c["cloud"], c["region"], c["g2000"], "ON_DEMAND" if c["on_demand"] else "CAPACITY",
+        c["start"].isoformat(), c["end"].isoformat() if c["end"] else "") for c in customers])
+for c in customers:
+    for k in c["contracts"]:
+        end = add_months(k["start"], k["term"] * 12)
+        contract_rows.append((k["contract_id"], c["id"], k["start"].isoformat(), end.isoformat(), k["term"],
+                              k["annual"], k["annual"] * k["term"], k["rollover_in"], c["edition"],
+                              k["discount"], "ANNUAL_IN_ADVANCE", k["rollover_allowed"]))
+write("capacity_contracts.csv", ["CONTRACT_ID", "CUSTOMER_ID", "START_MONTH", "END_MONTH", "TERM_YEARS",
+                                 "ANNUAL_COMMIT_USD", "TOTAL_COMMIT_USD", "ROLLOVER_IN_USD", "EDITION",
+                                 "CREDIT_DISCOUNT_PCT", "BILLING_TERMS", "ROLLOVER_ALLOWED"], contract_rows)
+write("price_list.csv", ["EDITION", "REGION", "LIST_PRICE_PER_CREDIT_USD"],
+      [(e, r, round(p * u, 2)) for e, p in fm.LIST_PRICE.items() for r, u in fm.REGION_UPLIFT.items()])
 
-# ------------------------------------------------------------------ employees (100 active at Dec 2026)
-DEPT_HC = {"SALES": 16, "MARKETING": 8, "RND": 40, "CUSTOMER_SUCCESS": 14, "OPERATIONS": 10, "GA": 12}
-TITLES = {"SALES": ["Account Executive", "Sales Engineer", "Sales Development Rep", "Sales Manager"],
-          "MARKETING": ["Product Marketing Manager", "Demand Gen Manager", "Content Lead"],
-          "RND": ["Software Engineer", "Senior Software Engineer", "Simulation Scientist", "Engineering Manager", "QA Engineer"],
-          "CUSTOMER_SUCCESS": ["Customer Success Manager", "Support Engineer", "Implementation Consultant"],
-          "OPERATIONS": ["Supply Chain Planner", "Hardware Test Technician", "Logistics Coordinator"],
-          "GA": ["Accountant", "FP&A Analyst", "People Partner", "IT Administrator", "Controller"]}
-BASE = {"SALES": 130000, "MARKETING": 125000, "RND": 165000, "CUSTOMER_SUCCESS": 105000, "OPERATIONS": 95000, "GA": 120000}
-emp_rows, eid = [], 0
+# ------------------------------------------------------------------ employees (100 at Dec 2026)
+DEPT_HC = {"SALES": 22, "MARKETING": 8, "RND": 38, "GA": 16, "SUPPORT": 10, "PROSERV": 6}
+TITLES = {"SALES": ["Account Executive", "Solutions Engineer", "Sales Development Rep", "Sales Manager"],
+          "MARKETING": ["Product Marketing Manager", "Demand Gen Manager", "Developer Relations"],
+          "RND": ["Software Engineer", "Senior Software Engineer", "Database Engineer", "Engineering Manager", "ML Engineer"],
+          "GA": ["Accountant", "FP&A Analyst", "People Partner", "IT Administrator", "Controller", "Counsel"],
+          "SUPPORT": ["Support Engineer", "Site Reliability Engineer"],
+          "PROSERV": ["Solutions Architect", "Implementation Consultant"]}
+BASE = {"SALES": 140000, "MARKETING": 130000, "RND": 180000, "GA": 125000, "SUPPORT": 115000, "PROSERV": 130000}
+emp = []
 for dept, n in DEPT_HC.items():
     for _ in range(n):
-        eid += 1
-        if rng.random() < 0.70:
-            hire = dt.date(rng.randint(2018, 2022), rng.randint(1, 12), 1)
-        else:
-            hire = MONTHS[rng.randint(0, 47)]
-        hire = hire.replace(day=rng.randint(1, 28))
-        sal = round(BASE[dept] * rng.uniform(0.8, 1.3), -3)
-        bonus = 0.5 if dept == "SALES" else rng.choice([0.0, 0.10, 0.15])
-        emp_rows.append(("EMP-%03d" % eid, rng.choice(TITLES[dept]), dept, pick_region(), hire.isoformat(), sal, bonus))
-write("employees.csv", ["EMPLOYEE_ID", "JOB_TITLE", "DEPT_ID", "REGION", "HIRE_DATE", "BASE_SALARY_USD", "BONUS_TARGET_PCT"], emp_rows)
+        hire = dt.date(rng.randint(2018, 2022), rng.randint(1, 12), 1) if rng.random() < 0.65 else MONTHS[rng.randint(0, 47)]
+        emp.append(("EMP-%03d" % (len(emp) + 1), rng.choice(TITLES[dept]), dept, {"US": "AMER", "EU": "EMEA", "APAC": "APAC"}[pick(REGION_MIX)],
+                    hire.replace(day=rng.randint(1, 28)).isoformat(), round(BASE[dept] * rng.uniform(0.8, 1.3), -3),
+                    0.5 if dept == "SALES" else rng.choice([0.0, 0.10, 0.15])))
+write("employees.csv", ["EMPLOYEE_ID", "JOB_TITLE", "DEPT_ID", "REGION", "HIRE_DATE", "BASE_SALARY_USD", "BONUS_TARGET_PCT"], emp)
 
-# ------------------------------------------------------------------ hardware + GL
-D = fm.DEFAULT_DRIVERS
-lc_base = None
-gl_rows, gl_dec = [], []
-hw_rows = []
-for i, m in enumerate(MONTHS):
+# ------------------------------------------------------------------ GL
+def cloud_cost_mult(cloud, m):
+    return 1.08 if (cloud == "AZURE" and m >= "2026-04-01") else 1.0   # see doc CON-OPT-003
+
+
+gl, gl_dec, daily = [], [], []
+for m in MONTHS:
     key = m.isoformat()
-    yr = m.year - 2023
-    rows = []
-    sub = mrr_by_month.get(key, 0.0)
-    committed_hrs = sub / 0.40
-    ovg_hrs = max(0.0, usage_by_month.get(key, 0.0) - committed_hrs)
-    ovg = ovg_hrs * 0.40 * 1.25
-    new_mrr = sum(r[4] for r in active_by_month.get(key, []) if any(c["id"] == r[1] and c["start"] == m for c in customers[-400:]))
-    svc = new_mrr * 12 * 0.20 * rng.uniform(0.85, 1.15)
-    rows += [(key, "4000", "CORP", sub), (key, "4010", "CORP", ovg), (key, "4200", "CORP", svc)]
-    rows += [(key, "5000", "CORP", usage_by_month.get(key, 0.0) * 0.10 * rng.uniform(0.97, 1.05)),
-             (key, "5200", "CORP", svc * 0.55 * rng.uniform(0.9, 1.1))]
-    hw_rev = hw_cost = tariff = 0.0
-    d = dict(D); d["tariff_rate"] = tariff_rate(m)
-    lc = fm._lane_costs(d)
-    for p, units_2026 in (("EDGE_APPLIANCE", 145), ("SENSOR_KIT", 1300)):
-        units = round(units_2026 * (0.80 + 0.0667 * yr) * SEASON[m.month - 1] * rng.uniform(0.85, 1.15))
-        hw_rows.append((key, p, units))
-        hw_rev += units * lc[p]["nsp"]
-        hw_cost += units * (lc[p]["fob_a"] + d["freight_" + p.lower()] + d["dest_fees_" + p.lower()])
-        tariff += units * lc[p]["tariff_a"]
-    rows += [(key, "4100", "CORP", hw_rev), (key, "5100", "CORP", hw_cost), (key, "5110", "CORP", tariff),
-             (key, "5120", "CORP", hw_rev * 0.02)]
-    total_rev = sub + ovg + svc + hw_rev
-    month_end = (m.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+    rows = monthly.get(key, [])
+    comp = sum(r[1] for r in rows); ai = sum(r[2] for r in rows); sto = sum(r[3] for r in rows); tra = sum(r[4] for r in rows)
+    host = sum(r[5] * fm.HOSTING_COST_PER_CREDIT[r[0]["cloud"]] * cloud_cost_mult(r[0]["cloud"], key) for r in rows)
+    scost = sum(r[6] * fm.STORAGE_COST_TB[r[0]["cloud"]] * cloud_cost_mult(r[0]["cloud"], key) for r in rows)
+    prod = comp + ai + sto + tra
+    svc = prod * 0.04 * rng.uniform(0.8, 1.2)
+    out = [(key, "4000", "CORP", comp), (key, "4010", "CORP", sto), (key, "4020", "CORP", tra), (key, "4030", "CORP", ai),
+           (key, "4100", "CORP", svc), (key, "5000", "CORP", host), (key, "5010", "CORP", scost),
+           (key, "5020", "CORP", tra * 0.70), (key, "5030", "CORP", ai * 0.55 * rng.uniform(0.95, 1.05))]
+    month_end = add_months(m, 1) - dt.timedelta(days=1)
     for dept in DEPT_HC:
-        active = [e for e in emp_rows if e[2] == dept and e[4] <= month_end.isoformat()]
+        active = [e for e in emp if e[2] == dept and e[4] <= month_end.isoformat()]
         pay = sum(e[5] * (1 + e[6]) for e in active) * 1.22 / 12 / (1.035 ** (2026 - m.year))
-        rows.append((key, "6000", dept, pay * rng.uniform(0.98, 1.02)))
-        rows.append((key, "6100", dept, len(active) * 400 * rng.uniform(0.9, 1.1)))
-        rows.append((key, "6300", dept, len(active) * (1500 if dept == "SALES" else 250) * rng.uniform(0.6, 1.4)))
-        rows.append((key, "6400", dept, len(active) * 750))
-    rows += [(key, "6200", "MARKETING", total_rev * 0.06 * rng.uniform(0.8, 1.2)),
-             (key, "6500", "GA", 50000 * rng.uniform(0.7, 1.5)),
-             (key, "6600", "SALES", new_mrr * 12 * 0.08)]
-    rows = [(a, b, c, round(v, 2)) for a, b, c, v in rows]
-    (gl_dec if key == "2026-12-01" else gl_rows).extend(rows)
-GL_HDR = ["PERIOD", "ACCOUNT_ID", "DEPT_ID", "AMOUNT_USD"]
-write("gl_actuals.csv", GL_HDR, gl_rows)
-write("incoming/gl_actuals_2026_12.csv", GL_HDR, gl_dec)
-write("hardware_units_monthly.csv", ["MONTH", "PRODUCT_ID", "UNITS"], hw_rows)
+        acct = {"SUPPORT": "5100", "PROSERV": "5200"}.get(dept, "6000")
+        out += [(key, acct, dept, pay * rng.uniform(0.98, 1.02)),
+                (key, "6050", dept, pay * 0.22),
+                (key, "6100", dept, len(active) * 500 * rng.uniform(0.9, 1.1)),
+                (key, "6300", dept, len(active) * 420 * rng.uniform(0.6, 1.4)),
+                (key, "6400", dept, len(active) * 750)]
+    out += [(key, "6200", "MARKETING", (prod + svc) * 0.05 * rng.uniform(0.8, 1.2)),
+            (key, "6500", "GA", 75000 * rng.uniform(0.7, 1.5)),
+            (key, "6600", "SALES", prod * 0.045 * rng.uniform(0.7, 1.3)),
+            (key, "6700", "RND", (prod + svc) * 0.02 * rng.uniform(0.9, 1.1))]
+    out = [(a, b, c_, round(v, 2)) for a, b, c_, v in out]
+    (gl_dec if key == "2026-12-01" else gl).extend(out)
+    # daily hosting spend by cloud for anomaly detection
+    for day_i in range((add_months(m, 1) - m).days):
+        day = m + dt.timedelta(days=day_i)
+        for cl in ("AWS", "AZURE", "GCP"):
+            share = sum(r[5] * fm.HOSTING_COST_PER_CREDIT[cl] for r in rows if r[0]["cloud"] == cl) / (add_months(m, 1) - m).days
+            v = share * (0.75 if day.weekday() >= 5 else 1.1) * rng.uniform(0.9, 1.1)
+            v *= {("2026-08-14", "AWS"): 3.0, ("2026-10-02", "AZURE"): 3.5, ("2026-11-20", "GCP"): 4.0}.get((day.isoformat(), cl), 1.0)
+            daily.append((day.isoformat(), cl, round(v, 2)))
+HDR = ["PERIOD", "ACCOUNT_ID", "DEPT_ID", "AMOUNT_USD"]
+write("gl_actuals.csv", HDR, gl)
+write("incoming/gl_actuals_2026_12.csv", HDR, gl_dec)
+write("daily_hosting_spend.csv", ["SPEND_DATE", "CLOUD", "AMOUNT_USD"], daily)
 
-# ------------------------------------------------------------------ FY2026 budget (set in Dec 2025)
+# FY2026 budget (set Dec 2025): assumed no optimization event, no Azure price increase, faster R&D hiring
 bud = []
-for p_, a, dpt, v in gl_rows:
+for p_, a, dp, v in gl + gl_dec:
     if not p_.startswith("2026"):
         continue
-    f = 1.0
-    if a == "5110" and p_ >= "2026-07-01":
-        f = 0.25 / 0.35            # budget assumed the 25% tariff would hold
-    elif a == "4000":
-        f = 1.035                  # budget assumed stronger SMB bookings
-    elif a == "6000" and dpt == "RND":
-        f = 1.07                   # R&D hiring slower than budget
-    elif a == "6200":
-        f = 0.92                   # marketing programs overspent vs budget
-    elif a == "4100":
-        f = 0.97
-    bud.append((p_, a, dpt, round(v * f, 2)))
-for p_, a, dpt, v in gl_dec:
-    bud.append((p_, a, dpt, round(v * (0.25 / 0.35 if a == "5110" else 1.035 if a == "4000" else 1.0), 2)))
-write("budget_fy2026.csv", GL_HDR, bud)
+    f = {"4000": 1.03, "4030": 1.10, "5000": 0.95, "5010": 0.95, "6200": 0.85}.get(a, 1.0)
+    if a == "6000" and dp == "RND":
+        f = 1.07
+    bud.append((p_, a, dp, round(v * f, 2)))
+write("budget_fy2026.csv", HDR, bud)
 
-# ------------------------------------------------------------------ daily spend (anomaly detection)
-spend = []
-day = dt.date(2023, 1, 1)
-SPIKES = {("2026-08-14", "CLOUD_COMPUTE"): 3.2, ("2026-10-02", "SAAS_TOOLS"): 4.0, ("2026-11-20", "CONTRACTORS"): 3.5}
-while day <= dt.date(2026, 12, 31):
-    g = 1.25 ** ((day - dt.date(2023, 1, 1)).days / 365)
-    wk = 0.6 if day.weekday() >= 5 else 1.0
-    for cat, base in (("CLOUD_COMPUTE", 4200), ("SAAS_TOOLS", 900), ("CONTRACTORS", 1500)):
-        v = base * g * (wk if cat != "SAAS_TOOLS" else 1.0) * rng.uniform(0.9, 1.1)
-        v *= SPIKES.get((day.isoformat(), cat), 1.0)
-        spend.append((day.isoformat(), cat, round(v, 2)))
-    day += dt.timedelta(days=1)
-write("daily_spend.csv", ["SPEND_DATE", "CATEGORY", "AMOUNT_USD"], spend)
-
-# ------------------------------------------------------------------ drivers + opening balances
-write("drivers.csv", ["DRIVER_NAME", "DRIVER_VALUE"], [(k, v) for k, v in D.items()])
-dec = "2026-12-01"
-dec_rows = [r for r in sub_rows if r[0] == dec]
-dec_rev = sum(v for p_, a, _, v in gl_dec if a.startswith("4"))
-nov_rev = sum(v for p_, a, _, v in gl_rows if p_ == "2026-11-01" and a.startswith("4"))
-opening = {"cash": 21500000.0, "ar": round(dec_rev + nov_rev, 2), "inventory": 0.0}
-lc = fm._lane_costs(D)
-units27 = {p: D["units_" + p.lower()] for p in fm.PRODUCTS}
-opening["inventory"] = round(sum(units27[p] * lc[p]["landed_a"] * (SEASON[0] + SEASON[1] + SEASON[2]) for p in fm.PRODUCTS) * 0.85, 2)
-bal = [("cash", opening["cash"]), ("ar", opening["ar"]), ("inventory", opening["inventory"])]
-write("opening_balances.csv", ["ITEM", "AMOUNT_USD"], bal)
-print("rows: subs=%d usage=%d gl=%d gl_dec=%d emp=%d spend=%d budget=%d" % (
-    len(sub_rows), len(usage_rows), len(gl_rows), len(gl_dec), len(emp_rows), len(spend), len(bud)))
+# billing-system snapshot of prepaid balances at Dec 31 2026 (feeds deferred revenue and RPO)
+bal = []
+for c in customers:
+    if c["on_demand"] or c["end"] or not c["contracts"]:
+        continue
+    k = c["contracts"][-1]
+    months_in = (2026 - k["start"].year) * 12 + 12 - k["start"].month   # months elapsed through Dec 2026
+    bal.append((c["id"], k["contract_id"], "2026-12-31", round(c["dr"], 2), round(c["rpo"], 2), k["annual"],
+                12 - (months_in + 1) % 12 if (months_in + 1) % 12 else 0, k["term"] * 12 - (months_in + 1)))
+write("capacity_balances.csv", ["CUSTOMER_ID", "CONTRACT_ID", "AS_OF_DATE", "PREPAID_BALANCE_USD",
+                                "REMAINING_COMMIT_USD", "ANNUAL_COMMIT_USD", "MONTHS_TO_NEXT_INVOICE",
+                                "MONTHS_TO_RENEWAL"], bal)
+write("drivers.csv", ["DRIVER_NAME", "DRIVER_VALUE"], [(k, v) for k, v in fm.DEFAULT_DRIVERS.items()])
+dec_bill = sum(v for p_, a, _, v in gl_dec if a.startswith("4"))
+write("opening_balances.csv", ["ITEM", "AMOUNT_USD"], [("cash", 30000000.0), ("ar", round(dec_bill, 2))])
 docs_text.write_all()
+print("rows: customers=%d consumption=%d contracts=%d gl=%d gl_dec=%d daily=%d budget=%d emp=%d" % (
+    len(customers), len(cons_rows), len(contract_rows), len(gl), len(gl_dec), len(daily), len(bud), len(emp)))

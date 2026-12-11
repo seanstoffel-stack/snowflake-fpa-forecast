@@ -11,7 +11,7 @@ USE WAREHOUSE FPA_WH;
 USE SCHEMA FPA_LAB.AI;
 
 CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
-  COMMENT = 'FP&A copilot (read-only): plan vs actuals, tariff scenarios, policy (synthetic company)'
+  COMMENT = 'FP&A copilot (read-only): plan vs actuals, consumption scenarios, pricing and contract policy (synthetic company)'
   PROFILE = '{"display_name": "FP&A Copilot", "color": "blue"}'
   FROM SPECIFICATION
   $$
@@ -25,55 +25,62 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
 
   instructions:
     orchestration: >
-      You support the FP&A team of a fictional simulation software company that also sells
-      edge appliances and sensor kits. For historical actuals, the FY2026 budget, variances,
-      ARR or the base FY2027-FY2029 forecast use fpa_analyst. For tariff notices, pricing
-      rules or FP&A policy use doc_search. For any what-if (different tariff rate, price change,
-      extra headcount, churn rate, or moving hardware to sourcing lane B) call scenario_model and
-      compare to the base case (call it once with the plan values: tariff_rate 0.35, price_change 0,
-      headcount_change 0, churn_rate 0.08, sourcing_lane 0). Always pass all five inputs. Rates are decimals: 50% = 0.5.
+      You support the FP&A team of Snowflake Jr. (Demo), a fictional consumption-priced cloud data platform.
+      Customers buy prepaid multi-year capacity (billed annually in advance) or pay on demand, and
+      product revenue is recognized as they consume credits (compute), storage and data transfer.
+      For historical actuals, the FY2026 budget, variances, consumption by tier, edition or cloud,
+      RPO, cRPO, NRR, customer counts or the base FY2027-FY2029 forecast use fpa_analyst. For pricing
+      rules, capacity contract terms, consumption-optimization notes or FP&A policy use doc_search.
+      For any what-if (consumption optimization or slowdown, price per credit or edition mix change,
+      hyperscaler hosting cost change, faster or slower AI usage ramp, or the largest customer
+      downselling or churning) call scenario_model and compare to the base case (call it once with the
+      plan values: optimization_pct 0, price_change 0, bc_mix_shift 0, hosting_cost_change 0, ai_ramp 1,
+      top_customer_downsell 0). Always pass all six inputs. Rates are decimals: 15% = 0.15.
     response: >
       Lead with the answer and the dollar impact, then a short table. Say which tool each number came
-      from and cite doc_id for any policy or notice. All data is synthetic. Never claim to have changed
+      from and cite doc_id for any policy or note. All data is synthetic. Never claim to have changed
       a plan or data; you can only analyze and recommend.
     sample_questions:
-      - question: "What was the FY2026 hardware COGS variance to budget, and why?"
-      - question: "If the tariff goes to 50%, what happens to FY2027 EBITDA and gross margin?"
-      - question: "At what tariff rate does moving hardware to lane B break even, and what does policy require to approve it?"
-      - question: "How did ARR by segment change during 2026?"
+      - question: "What was the FY2026 product revenue variance to budget, and why?"
+      - question: "If customers optimize 15% of compute, what happens to FY2027 product revenue and NRR?"
+      - question: "What does a 10% hyperscaler cost increase do to product gross margin?"
+      - question: "What is RPO and cRPO at the end of 2026, and how does unused capacity roll over?"
 
   tools:
     - tool_spec:
         type: "cortex_analyst_text_to_sql"
         name: "fpa_analyst"
-        description: "Text-to-SQL over governed P&L data: actuals 2023-2026, FY2026 budget, FY2027-2029 base forecast, and ARR and customers by segment."
+        description: "Text-to-SQL over governed data: P&L actuals 2023-2026, FY2026 budget, FY2027-2029 base forecast, monthly consumption by customer tier, edition, cloud and region, and year-end KPIs (NRR, RPO, cRPO, customers over 1M USD)."
     - tool_spec:
         type: "cortex_search"
         name: "doc_search"
-        description: "Searches synthetic tariff notices and the company's pricing and FP&A policies."
+        description: "Searches synthetic pricing policies, capacity contract terms, consumption-optimization notes and FP&A policies."
     - tool_spec:
         type: "generic"
         name: "scenario_model"
-        description: "Runs the driver-based forecast for a what-if and returns FY2027-FY2029 revenue, gross margin, EBITDA, tariff cost, ending ARR and cash, plus the breakeven tariff for lane B. Always pass all five inputs; use the plan value for any input the user did not change."
+        description: "Runs the consumption-driven forecast for a what-if and returns FY2027-FY2029 product revenue, AI revenue, product gross margin, non-GAAP operating margin, free cash flow, RPO, cRPO, NRR, customers over 1M USD and ending cash. Always pass all six inputs; use the plan value for any input the user did not change."
         input_schema:
           type: "object"
           properties:
-            tariff_rate:
+            optimization_pct:
               type: "number"
-              description: "Lane A tariff as a decimal, e.g. 0.5 for 50%. Plan value 0.35."
+              description: "Consumption optimization or slowdown as a decimal cut to compute credits, phased over 3 months, e.g. 0.15. Negative = faster consumption. Plan value 0."
             price_change:
               type: "number"
-              description: "Price change on new subscriptions and hardware as a decimal, e.g. 0.05. Plan value 0."
-            headcount_change:
+              description: "Price per credit change at renewal as a decimal, e.g. 0.05. Plan value 0."
+            bc_mix_shift:
               type: "number"
-              description: "Extra heads versus plan from January FY2027, e.g. 5 or -5. Plan value 0."
-            churn_rate:
+              description: "Share of Enterprise-edition consumption that moves to Business Critical pricing over 12 months, e.g. 0.2. Plan value 0."
+            hosting_cost_change:
               type: "number"
-              description: "Annual logo churn on opening ARR as a decimal. Plan value 0.08."
-            sourcing_lane:
+              description: "Hyperscaler (AWS/Azure/GCP) cost per credit and per TB change as a decimal, e.g. 0.1. Plan value 0."
+            ai_ramp:
               type: "number"
-              description: "0 = lane A (current contract manufacturer), 1 = lane B (alternate). Plan value 0."
-          required: ["tariff_rate", "price_change", "headcount_change", "churn_rate", "sourcing_lane"]
+              description: "Speed of the AI services usage ramp: 1 = plan, 2 = twice as fast, 0 = no new AI usage. Plan value 1."
+            top_customer_downsell:
+              type: "number"
+              description: "Share of the largest customer's consumption lost from month 7 of FY2027, e.g. 0.5; 1 = full churn. Plan value 0."
+          required: ["optimization_pct", "price_change", "bc_mix_shift", "hosting_cost_change", "ai_ramp", "top_customer_downsell"]
 
   tool_resources:
     fpa_analyst:
@@ -101,10 +108,10 @@ WITH r AS (
   SELECT TRY_PARSE_JSON(SNOWFLAKE.CORTEX.DATA_AGENT_RUN(
     'FPA_LAB.AI.FPA_AGENT',
     $${"messages": [{"role": "user", "content": [{"type": "text",
-        "text": "If the tariff goes to 50%, what happens to FY2027 EBITDA versus the base plan?"}]}]}$$
+        "text": "If customers optimize 15% of compute, what happens to FY2027 product revenue and NRR versus the base plan?"}]}]}$$
   )) AS resp
 )
 SELECT c.value:text::STRING AS answer
 FROM r, LATERAL FLATTEN(input => r.resp:content) c
 WHERE c.value:type::STRING = 'text';
--- Expected: FY2027 EBITDA about -2.64M at 50% vs about -2.27M base (about 368K worse); tariff cost 1.23M vs 0.86M.
+-- Expected: FY2027 product revenue about 50.10M vs 57.11M base (about 7.0M lower); NRR about 107% vs 122%.
