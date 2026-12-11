@@ -115,8 +115,8 @@ accounts are indented under their P&L line.
 * `PLAN.HC_MONTHLY` (department × month, aggregated by FPA_ADMIN) and views `V_HC_MONTHLY_HEADCOUNT`, `V_HC_PEOPLE_COST`,
   `V_HC_HIRES_VS_PLAN`, `V_HC_ATTRITION`, `V_HC_GL_RECON`.
 * People cost ties to GL accounts 6000 (S&M, R&D, G&A), 5100 (Support) and 5200 (Professional services): FY2027 roster
-  $21,076,957 vs GL $21,117,400 (+0.19%; every fiscal year and department within ±0.6%). The roster's SBC run-rate equals
-  January 2027 GL SBC exactly. `sql/14_verify.sql` checks all of this.
+  $21,076,957 vs GL $21,117,400 (+0.19%; every fiscal year and department within ±0.6%). The roster's SBC run-rate (January 2027: $1,264,785) is 8% below
+  January 2027 GL SBC ($1,365,968), because actual Q4 FY2027 SBC is 8% over budget after the accuracy overlay. `sql/14_verify.sql` checks all of this.
 * Planned attrition uses department rates (9–18%, backfilled). The synthetic roster has current employees only, so recorded attrition is zero.
 
 Local smoke test (no Snowflake): `PYTHONPATH=tools/local_mock streamlit run streamlit/fpa_app.py` builds every query result

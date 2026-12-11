@@ -75,9 +75,11 @@ WITH base AS (
   UNION ALL SELECT 'FY2027 GL people cost (6000/5100/5200)', (SELECT SUM(gl_people_cost_usd) FROM PLAN.V_HC_GL_RECON WHERE fiscal_year = 2027), 21117399.89, 1
   UNION ALL SELECT 'Roster vs GL people cost, max |diff %| by FY and dept (<= 1%)',
         (SELECT MAX(ABS(d)) FROM (SELECT SUM(difference_usd) / SUM(roster_people_cost_usd) AS d FROM PLAN.V_HC_GL_RECON GROUP BY fiscal_year, dept_id)), 0, 0.01
-  UNION ALL SELECT 'SBC run-rate Jan 2027 = GL SBC Jan 2027',
+  -- Since the FY2027 accuracy overlay, actual Jan 2027 SBC (6050) is 8% over the roster run-rate by design
+  -- (run-rate 1,264,784.92 vs GL 1,365,967.72), so the check is now the difference, not zero.
+  UNION ALL SELECT 'SBC run-rate Jan 2027 vs GL SBC Jan 2027 (GL 8% over run-rate)',
         (SELECT SUM(sbc_run_rate_usd) FROM PLAN.HC_MONTHLY WHERE period = '2027-01-01')
-        - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE period = '2027-01-01' AND account_id = '6050'), 0, 1
+        - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE period = '2027-01-01' AND account_id = '6050'), -101182.80, 1
   UNION ALL SELECT 'FY2028 people cost (roster + reqs)', (SELECT SUM(people_cost_usd) FROM PLAN.HC_MONTHLY WHERE fiscal_year = 2028), 26223253.60, 5
   UNION ALL SELECT 'Price per credit UDF',  PLAN.PRICE_PER_CREDIT('ENTERPRISE', 'EU', 0.15), 3.315, 0.0001
   UNION ALL SELECT 'ML forecast rows (3 tiers x 12)', (SELECT COUNT(*) FROM ML.PRODUCT_REVENUE_FORECAST), 36, 0
