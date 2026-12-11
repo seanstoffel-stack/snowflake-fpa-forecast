@@ -7,6 +7,9 @@ USE ROLE FPA_ADMIN;
 USE WAREHOUSE FPA_WH;
 USE DATABASE FPA_LAB;
 
+-- The checks below read CORE.DT_PNL_MONTHLY; refresh it so the January 2027 close is included.
+ALTER DYNAMIC TABLE CORE.DT_PNL_MONTHLY REFRESH;
+
 WITH base AS (
   SELECT fiscal_year, SUM(product_rev) prod, SUM(total_rev) rev,
          (SUM(product_rev) - SUM(product_cogs)) / SUM(product_rev) pgm,
@@ -35,6 +38,8 @@ WITH base AS (
   UNION ALL SELECT 'FY2027 actual revenue', (SELECT SUM(actual_usd) FROM CORE.DT_PNL_MONTHLY WHERE fiscal_year = 2027 AND account_type = 'REVENUE'), 48329344.52, 1
   UNION ALL SELECT 'FY2027 product revenue variance vs budget',
         (SELECT SUM(actual_usd) - SUM(budget_usd) FROM CORE.DT_PNL_MONTHLY WHERE fiscal_year = 2027 AND pnl_line = 'Product revenue'), -1243415.65, 1
+  UNION ALL SELECT 'AI.VARIANCE_FY2027 product revenue variance (materialized in 09)',
+        (SELECT variance_usd FROM AI.VARIANCE_FY2027 WHERE pnl_line = 'Product revenue'), -1243415.65, 1
   UNION ALL SELECT 'FY2027 GAAP product GM (actual)',      (SELECT pgm FROM act WHERE fiscal_year = 2027 AND basis = 'GAAP'), 0.6911, 0.0001
   UNION ALL SELECT 'FY2027 non-GAAP product GM (actual)',  (SELECT pgm FROM act WHERE fiscal_year = 2027 AND basis = 'NON_GAAP'), 0.7246, 0.0001
   UNION ALL SELECT 'FY2027 GAAP operating margin (actual)',     (SELECT om FROM act WHERE fiscal_year = 2027 AND basis = 'GAAP'), -0.1399, 0.0001

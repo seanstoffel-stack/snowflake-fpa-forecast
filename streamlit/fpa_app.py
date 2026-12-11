@@ -31,7 +31,17 @@ PLAN = {"optimization_pct": 0.0, "price_change": 0.0, "bc_mix_shift": 0.0, "host
         "ai_ramp": 1.0, "top_customer_downsell": 0.0}
 
 st.set_page_config(page_title="FP&A Copilot", layout="wide")
-session = get_active_session()
+
+
+def _open_session():
+    """Warehouse runtime: the active Snowpark session. Container runtime: the app's Snowflake connection."""
+    try:
+        return get_active_session()
+    except Exception:
+        return st.connection("snowflake").session()
+
+
+session = _open_session()
 
 
 def md_safe(text: str) -> str:

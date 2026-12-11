@@ -1,0 +1,13 @@
+# Dependency file for the container runtime (uv). The app is deployed on the WAREHOUSE runtime
+# (see sql/13 and environment.yml), which ignores this file. It exists so the app also starts if
+# someone switches it to SYSTEM$ST_CONTAINER_RUNTIME_PY3_11: Streamlit, pandas, altair and Snowpark
+# are pre-installed there, so no package index or artifact repository is needed and nothing is listed.
+[project]
+name = "fpa-copilot-app"
+version = "1.0.0"
+description = "Synthetic FP&A demo app (Snowflake Jr.)"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.uv]
+package = false

@@ -60,12 +60,29 @@ COPY INTO RAW.GL_ACTUALS (period, account_id, dept_id, amount_usd, _source_file)
 
 SELECT SYSTEM$STREAM_HAS_DATA('FPA_LAB.RAW.GL_ACTUALS_STREAM') AS has_new_rows;   -- TRUE
 EXECUTE TASK RAW.T_MERGE_GL_ACTUALS;
--- wait ~10-30 s, then:
+-- EXECUTE TASK returns immediately; the MERGE runs asynchronously. Refreshing the dynamic table before the MERGE
+-- commits would leave January 2027 out of it, so wait for the new month, then refresh (up to ~3 minutes).
+EXECUTE IMMEDIATE $$
+DECLARE
+  n_periods INT DEFAULT 0;
+  tries INT DEFAULT 0;
+BEGIN
+  WHILE (tries < 36) DO
+    SELECT COUNT(DISTINCT period) INTO :n_periods FROM FPA_LAB.CORE.FCT_GL_ACTUALS;
+    IF (n_periods >= 48) THEN
+      BREAK;
+    END IF;
+    CALL SYSTEM$WAIT(5);
+    tries := tries + 1;
+  END WHILE;
+  ALTER DYNAMIC TABLE FPA_LAB.CORE.DT_PNL_MONTHLY REFRESH;
+  RETURN 'periods in FCT_GL_ACTUALS = ' || n_periods::STRING;
+END;
+$$;
+
 SELECT name, state, error_message, completed_time
 FROM TABLE(FPA_LAB.INFORMATION_SCHEMA.TASK_HISTORY(TASK_NAME => 'T_MERGE_GL_ACTUALS'))
 ORDER BY scheduled_time DESC LIMIT 3;
-
-ALTER DYNAMIC TABLE CORE.DT_PNL_MONTHLY REFRESH;
 
 -- Expected: 48 periods, 2260 actual rows; January 2027 revenue present
 SELECT COUNT(DISTINCT period) AS periods, COUNT(*) AS gl_rows FROM CORE.FCT_GL_ACTUALS;

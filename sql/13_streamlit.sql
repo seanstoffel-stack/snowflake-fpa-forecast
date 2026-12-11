@@ -17,8 +17,15 @@ CREATE OR REPLACE STREAMLIT FPA_LAB.APP.FPA_COPILOT_APP
   FROM @FPA_LAB.GIT.FPA_REPO/branches/main/streamlit/
   MAIN_FILE = 'fpa_app.py'
   QUERY_WAREHOUSE = FPA_WH
+  RUNTIME_NAME = 'SYSTEM$WAREHOUSE_RUNTIME'   -- pinned: the container runtime needs a compute pool and a
+                                              -- pyproject.toml/artifact repository; the warehouse runtime needs neither
   TITLE = 'FP&A Copilot'
   COMMENT = 'Synthetic FP&A demo app (read-only)';
+
+-- Packages come from streamlit/environment.yml (warehouse runtime, Snowflake Anaconda channel).
+-- streamlit/pyproject.toml is only read if the app is moved to the container runtime.
+-- If the app does not start on first open, open it once in Snowsight as FPA_APP (the owner), or run:
+--   ALTER STREAMLIT FPA_LAB.APP.FPA_COPILOT_APP ADD LIVE VERSION FROM LAST;
 
 -- Option B: Snowsight > Projects > Streamlit > + Streamlit App, role FPA_APP,
 --           location FPA_LAB.APP, warehouse FPA_WH; paste streamlit/fpa_app.py and environment.yml.

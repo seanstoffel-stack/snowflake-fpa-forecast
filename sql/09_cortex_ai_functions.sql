@@ -24,6 +24,8 @@ CREATE OR REPLACE TABLE AI.FPA_DOCUMENTS CHANGE_TRACKING = TRUE AS SELECT * FROM
 CREATE OR REPLACE TABLE AI.CONTRACTS AS SELECT * FROM FPA_LAB.RAW.CONTRACTS;
 
 -- 1) Variance table (deterministic) ------------------------------------
+-- Make sure the dynamic table includes the January 2027 close before the variance is materialized.
+ALTER DYNAMIC TABLE FPA_LAB.CORE.DT_PNL_MONTHLY REFRESH;
 CREATE OR REPLACE TABLE AI.VARIANCE_FY2027 AS
 SELECT pnl_line, account_type,
        ROUND(SUM(actual_usd), 2) AS actual_usd,
