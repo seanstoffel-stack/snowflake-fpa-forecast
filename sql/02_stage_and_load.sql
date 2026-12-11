@@ -25,10 +25,10 @@ CREATE STAGE IF NOT EXISTS FPA_LAB.RAW.LANDING
   ENCRYPTION = (TYPE = 'SNOWFLAKE_SSE')
   COMMENT = 'Synthetic CSVs from the repo data/ folder';
 
--- ---------- Option A: from the public Git repo (replace <github-owner>) ----------
+-- ---------- Option A: from the public Git repo (change the owner if you fork) ----------
 CREATE GIT REPOSITORY IF NOT EXISTS FPA_LAB.GIT.FPA_REPO
   API_INTEGRATION = FPA_GIT_API_INT
-  ORIGIN = 'https://github.com/<github-owner>/snowflake-fpa-forecast.git';
+  ORIGIN = 'https://github.com/seanstoffel-stack/snowflake-fpa-forecast.git';
 ALTER GIT REPOSITORY FPA_LAB.GIT.FPA_REPO FETCH;
 COPY FILES INTO @FPA_LAB.RAW.LANDING/history/
   FROM @FPA_LAB.GIT.FPA_REPO/branches/main/data/

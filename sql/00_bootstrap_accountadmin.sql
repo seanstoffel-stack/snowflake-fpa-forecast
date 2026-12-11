@@ -77,10 +77,10 @@ SHOW PARAMETERS LIKE 'CORTEX_ENABLED_CROSS_REGION' IN ACCOUNT;
 -- ALTER ACCOUNT SET CORTEX_ENABLED_CROSS_REGION = 'AWS_US';
 
 -- ---------------------------------------------------------------- Git (public repo, no secret)
--- Replace <github-owner> with the GitHub account that hosts this repo once it is public.
-CREATE API INTEGRATION IF NOT EXISTS FPA_GIT_API_INT
+-- If you fork this repo, change the owner in the prefix below and in sql/02.
+CREATE OR REPLACE API INTEGRATION FPA_GIT_API_INT
   API_PROVIDER = git_https_api
-  API_ALLOWED_PREFIXES = ('https://github.com/<github-owner>/')
+  API_ALLOWED_PREFIXES = ('https://github.com/seanstoffel-stack/')
   ENABLED = TRUE
   COMMENT = 'Read-only access to a public GitHub repo for FPA_LAB';
 GRANT USAGE ON INTEGRATION FPA_GIT_API_INT TO ROLE FPA_ADMIN;

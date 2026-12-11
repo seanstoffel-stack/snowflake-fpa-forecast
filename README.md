@@ -147,7 +147,7 @@ policies need Enterprise. Cortex AI features need a payment method on trial acco
 `llama3.3-70b` if it is off. Resource-monitor e-mail notices need a verified e-mail.
 
 ## Run it (about 20 minutes)
-1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). Replace `<github-owner>`.
+1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). If you fork, change the GitHub owner in 00 and 02.
 2. Files `01` to `14` in order (including `09b`) as **FPA_ADMIN** (each starts with `USE ROLE`).
    If the repo is private, upload `data/` to `@FPA_LAB.RAW.LANDING` in Snowsight instead of the Git steps.
 3. Open **Projects › Streamlit › FP&A Copilot**.
@@ -168,7 +168,7 @@ numbers), `python3 -m unittest discover -s snowpark -p 'test_*.py'` (model and a
 | `top_customer_downsell` | Largest customer's consumption lost from month 7 of FY2028 (1 = churn) | 0 |
 
 ## Run it (about 20 minutes)
-1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). Replace `<github-owner>`.
+1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). If you fork, change the GitHub owner in 00 and 02.
 2. Files `01` to `14` in order (including `09b`) as **FPA_ADMIN** (each starts with `USE ROLE`).
    If the repo is private, upload `data/` to `@FPA_LAB.RAW.LANDING` in Snowsight instead of the Git steps.
 3. Open **Projects › Streamlit › FP&A Copilot**.
