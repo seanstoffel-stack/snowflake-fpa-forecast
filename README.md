@@ -41,7 +41,7 @@ layer, search, an agent and an app.
 | Customers | 386 ever, 319 active at Jan 2027 (274 capacity, 45 on-demand) |
 | History | 48 months (Feb 2023 – Jan 2027) |
 | Largest table | 10,277 customer-month consumption rows |
-| Revenue | FY2027 $48.3M (product $46.5M); non-GAAP operating margin 15.7%, GAAP −14.0% |
+| Revenue | FY2027 $48.3M (product $46.5M); non-GAAP operating margin 15.7%, GAAP −15.7% |
 | Total data | ~1 MB of CSV |
 
 **Fiscal calendar matches Snowflake's: the fiscal year ends January 31** (FY2027 = Feb 2026 – Jan 2027; Q3 = Aug – Oct,
@@ -221,7 +221,7 @@ numbers), `python3 -m unittest discover -s snowpark -p 'test_*.py'` (model and a
    full salaries, NULLs, then 35 EMEA rows in 10K bands.
 3. **(1 min) Close refresh.** In `sql/04`, load the January 2027 file, `EXECUTE TASK`, show 48 periods.
 4. **(2 min) GAAP vs non-GAAP.** App page *Reports › GAAP vs non-GAAP*: Actual, FY2027, **Q3**. Product gross margin
-   is lower on GAAP (SBC and amortization in cost of revenue); operating margin is −13.3% GAAP vs +16.4% non-GAAP. Switch to Fiscal
+   is lower on GAAP (SBC and amortization in cost of revenue); operating margin is −15.0% GAAP vs +16.4% non-GAAP. Switch to Fiscal
    year, then TTM; tick "% of revenue".
 5. **(2 min) Bridge.** Page *Reports › Non-GAAP bridge*: operating income, Q3 FY2027. The waterfall goes from the GAAP operating loss of
    −$1.67M through SBC-related charges (+$3.42M), amortization (+$0.28M) and acquisition items (+$0.02M) to non-GAAP operating income
@@ -238,11 +238,11 @@ From `scripts/verify_local.py`; `sql/14_verify.sql` checks them in Snowflake.
 
 | Check | Expected |
 |---|---|
-| GL rows after January 2027 close / periods | 2,260 / 48 |
+| GL rows after January 2027 close / periods | 2,261 / 48 |
 | Consumption rows / active customers at Jan 2027 | 10,277 / 319 (274 capacity) |
 | Deferred revenue / RPO / cRPO at Jan 2027 (SQL snapshot) | $5,202,900.48 / $37,699,489.55 / $19,368,322.10 |
 | FY2026 / FY2027 actual revenue | $35,670,881.14 / $48,329,344.52 |
-| FY2027 variance lines > 2.5% and > $100K (vs budget) | Product revenue −$1,243,416; cost of product revenue +$468,353; people cost −$638,002; other opex +$361,269 |
+| FY2027 variance lines > 2.5% and > $100K (vs budget) | Product revenue −$1,243,416; cost of product revenue +$468,353; people cost −$638,002; other opex +$361,269; stock-based compensation +$620,660; acquisition, restructuring and impairment +$185,000 |
 
 **GAAP vs non-GAAP, actuals (from the GL, via `PLAN.V_PNL_MARGINS`)**
 
@@ -251,14 +251,18 @@ From `scripts/verify_local.py`; `sql/14_verify.sql` checks them in Snowflake.
 | FY2024 | 70.5% / 72.3% | −43.4% / −16.3% | 27.2% |
 | FY2025 | 70.2% / 71.9% | −28.0% / −0.7% | 27.3% |
 | FY2026 | 68.3% / 72.2% | −25.5% / +8.5% | 27.3% |
-| FY2027 | 69.1% / 72.5% | −14.0% / +15.7% | 27.3% |
+| FY2027 | 69.0% / 72.5% | −15.7% / +15.7% | 28.6% |
 
-FY2027 operating-income bridge (USD): GAAP operating loss −6,762,198 + SBC-related 13,189,967 + amortization of acquired intangibles
-1,116,000 + acquisition-related 50,839 + restructuring 0 + office impairment 0 = non-GAAP operating income 7,594,608. FY2026 carries the
+FY2027 operating-income bridge (USD): GAAP operating loss −7,584,598 + SBC-related 13,810,627 + amortization of acquired intangibles
+1,132,740 + acquisition-related 50,839 + restructuring 185,000 + office impairment 0 = non-GAAP operating income 7,594,608. FY2026 carries the
 acquisition (deal costs and small integration items 657,209), restructuring 460,000 and impairment 150,000.
 
-**Q3 FY2027 (Aug – Oct 2026) operating income bridge:** revenue $12,531,777; GAAP operating loss −$1,665,890 (−13.3%) + SBC-related
-$3,417,850 + amortization $279,000 + acquisition-related $20,802 = non-GAAP operating income $2,051,762 (+16.4%).
+**Q3 FY2027 (Aug – Oct 2026) operating income bridge:** revenue $12,531,777; GAAP operating loss −$1,882,121 (−15.0%) + SBC-related
+$3,622,921 + amortization $290,160 + acquisition-related $20,802 = non-GAAP operating income $2,051,762 (+16.4%).
+Against the FY2027 budget, Q3 non-GAAP operating income missed by −$373,621 (−15.4%; margin 16.4% vs 18.9%) and the GAAP operating loss
+was −$589,852 worse (−$1,882,121 vs −$1,292,269), because actual SBC-related charges ran 6% over budget and amortization 4% over.
+FY2027 actual adjustments differ from budget by design: SBC over budget from Q2 (4%, 6%, 8%), amortization 2% under in Q1 and 4% over
+in Q3-Q4, and an unbudgeted $185,000 restructuring charge in June 2026 (Q2).
 
 | Forecast (base) | FY2028 | FY2029 | FY2030 |
 |---|---|---|---|

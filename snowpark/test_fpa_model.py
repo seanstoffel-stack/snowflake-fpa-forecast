@@ -70,7 +70,7 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(-0.20 < a[2027]["gaap_om"] < -0.08)
         self.assertTrue(0.14 < a[2027]["ng_om"] < 0.19)
         self.assertGreater(a[2026]["adj_ACQ"], 600000)       # acquisition (Feb 2025 = FY2026) deal costs
-        self.assertEqual(a[2027]["adj_RESTR"], 0)
+        self.assertEqual(a[2027]["adj_RESTR"], 185000)        # unbudgeted June 2026 (Q2) restructuring charge
         gaap, adj, ng = vl.q3_bridge()
         self.assertAlmostEqual(gaap + sum(adj.values()), ng, 2)
         self.assertLess(gaap, 0)

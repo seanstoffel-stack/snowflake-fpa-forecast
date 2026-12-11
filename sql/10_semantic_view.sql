@@ -153,7 +153,44 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     kpi.customers_1m_metric AS MAX(kpi.c1m_value) COMMENT = 'Capacity customers with trailing-12-month product revenue over 1M USD'
   )
   COMMENT = 'FP&A for Snowflake Jr. (Demo): GAAP and non-GAAP P&L, bridge, consumption and KPIs (fictional company; synthetic data)'
-  AI_SQL_GENERATION 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027; fiscal_quarter 3 = Aug-Oct. Variance = ACTUAL minus BUDGET_FY2027 for the same lines and months; budget exists only for FY2027; FORECAST_BASE covers FY2028-FY2030. Always filter basis to GAAP or NON_GAAP for margins and income; revenue is identical on both bases. For the GAAP to non-GAAP bridge or reconciliation use the rec table: filter measure (OPERATING_INCOME for operating income, PRODUCT_GROSS_PROFIT for product gross profit, NET_INCOME, FREE_CASH_FLOW), filter version and fiscal_year / fiscal_quarter, and group by step_order and step_label ordered by step_order; step 1 is GAAP, steps 2-6 are adjustments, step 9 is non-GAAP. For adjustment amounts by type use the adj table grouped by adj_type. Product revenue is consumption revenue. For point-in-time KPIs (RPO, NRR, customer counts, storage TB) filter to a single period; never sum them across periods. Every money amount and money metric is in US dollars (USD), not thousands or millions: a value of 2051762 means 2,051,762 dollars (about $2.05M), and a company total near 48 million dollars is about 48300000. Return money amounts in US dollars as stored; ratios as decimals.';
+  AI_SQL_GENERATION 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027; fiscal_quarter 3 = Aug-Oct. Variance = ACTUAL minus BUDGET_FY2027 for the same lines and months; budget exists only for FY2027; FORECAST_BASE covers FY2028-FY2030. Always filter basis to GAAP or NON_GAAP for margins and income; revenue is identical on both bases. For the GAAP to non-GAAP bridge or reconciliation use the rec table: filter measure (OPERATING_INCOME for operating income, PRODUCT_GROSS_PROFIT for product gross profit, NET_INCOME, FREE_CASH_FLOW), filter version and fiscal_year / fiscal_quarter, and group by step_order and step_label ordered by step_order; step 1 is GAAP, steps 2-6 are adjustments, step 9 is non-GAAP. For adjustment amounts by type use the adj table grouped by adj_type. Product revenue is consumption revenue. For point-in-time KPIs (RPO, NRR, customer counts, storage TB) filter to a single period; never sum them across periods. Every money amount and money metric is in US dollars (USD), not thousands or millions: a value of 2051762 means 2,051,762 dollars (about $2.05M), and a company total near 48 million dollars is about 48300000. Return money amounts in US dollars as stored; ratios as decimals. Totals, gross profit, operating income, operating margin and net income must come from the defined metrics (revenue, gross_profit, operating_expenses, operating_income, operating_margin, net_income) with basis filtered to exactly one of GAAP or NON_GAAP, or grouped by basis; never add P&L lines yourself and never sum across both bases, because NON_GAAP rows exclude the adjustment types and mixing bases double counts them. GAAP and non-GAAP operating income differ by the adjustments (SBC-related, amortization, acquisition-related, restructuring, office impairment), and actual adjustments differ from budget, so GAAP and non-GAAP variances are different numbers. For a variance question return, per basis, actual and budget operating income, variance in USD and percent of the absolute budget, actual and budget operating margin, then the P&L lines with the largest variance.'
+  AI_VERIFIED_QUERIES (
+    vq_q3_oi_variance AS (
+      QUESTION 'What was the Q3 FY2027 operating income variance to budget, GAAP and non-GAAP?'
+      VERIFIED_AT 1797033600
+      ONBOARDING_QUESTION TRUE
+      VERIFIED_BY '(STEWARD = fpa_team)'
+      SQL 'SELECT basis, SUM(IFF(version = ''ACTUAL'' AND line_group <> ''OTHER'', signed_amount, 0)) AS actual_operating_income_usd, SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0)) AS budget_operating_income_usd, SUM(IFF(version = ''ACTUAL'' AND line_group <> ''OTHER'', signed_amount, 0)) - SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0)) AS variance_usd, (SUM(IFF(version = ''ACTUAL'' AND line_group <> ''OTHER'', signed_amount, 0)) - SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0))) / ABS(NULLIF(SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0)), 0)) AS variance_pct, SUM(IFF(version = ''ACTUAL'' AND line_group <> ''OTHER'', signed_amount, 0)) / NULLIF(SUM(IFF(version = ''ACTUAL'' AND line_group = ''REVENUE'', amount_usd, 0)), 0) AS actual_operating_margin, SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0)) / NULLIF(SUM(IFF(version = ''BUDGET_FY2027'' AND line_group = ''REVENUE'', amount_usd, 0)), 0) AS budget_operating_margin FROM pnl WHERE version IN (''ACTUAL'', ''BUDGET_FY2027'') AND fiscal_year = 2027 AND fiscal_quarter = 3 GROUP BY basis ORDER BY basis'
+    ),
+    vq_fy_oi_variance AS (
+      QUESTION 'How did FY2027 operating income and operating margin compare with budget?'
+      VERIFIED_AT 1797033600
+      ONBOARDING_QUESTION TRUE
+      VERIFIED_BY '(STEWARD = fpa_team)'
+      SQL 'SELECT basis, SUM(IFF(version = ''ACTUAL'' AND line_group <> ''OTHER'', signed_amount, 0)) AS actual_operating_income_usd, SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0)) AS budget_operating_income_usd, SUM(IFF(version = ''ACTUAL'' AND line_group <> ''OTHER'', signed_amount, 0)) - SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0)) AS variance_usd, (SUM(IFF(version = ''ACTUAL'' AND line_group <> ''OTHER'', signed_amount, 0)) - SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0))) / ABS(NULLIF(SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0)), 0)) AS variance_pct, SUM(IFF(version = ''ACTUAL'' AND line_group <> ''OTHER'', signed_amount, 0)) / NULLIF(SUM(IFF(version = ''ACTUAL'' AND line_group = ''REVENUE'', amount_usd, 0)), 0) AS actual_operating_margin, SUM(IFF(version = ''BUDGET_FY2027'' AND line_group <> ''OTHER'', signed_amount, 0)) / NULLIF(SUM(IFF(version = ''BUDGET_FY2027'' AND line_group = ''REVENUE'', amount_usd, 0)), 0) AS budget_operating_margin FROM pnl WHERE version IN (''ACTUAL'', ''BUDGET_FY2027'') AND fiscal_year = 2027 GROUP BY basis ORDER BY basis'
+    ),
+    vq_q3_bridge AS (
+      QUESTION 'What was the GAAP to non-GAAP operating income bridge in Q3 FY2027?'
+      VERIFIED_AT 1797033600
+      ONBOARDING_QUESTION FALSE
+      VERIFIED_BY '(STEWARD = fpa_team)'
+      SQL 'SELECT step_order, step_label, SUM(amount_usd) AS amount_usd FROM rec WHERE measure = ''OPERATING_INCOME'' AND version = ''ACTUAL'' AND fiscal_year = 2027 AND fiscal_quarter = 3 GROUP BY step_order, step_label ORDER BY step_order'
+    ),
+    vq_fy_revenue AS (
+      QUESTION 'What was total revenue in FY2027 versus budget?'
+      VERIFIED_AT 1797033600
+      ONBOARDING_QUESTION FALSE
+      VERIFIED_BY '(STEWARD = fpa_team)'
+      SQL 'SELECT version, SUM(IFF(line_group = ''REVENUE'', amount_usd, 0)) AS revenue_usd FROM pnl WHERE fiscal_year = 2027 AND basis = ''GAAP'' AND version IN (''ACTUAL'', ''BUDGET_FY2027'') GROUP BY version'
+    ),
+    vq_q3_line_variance AS (
+      QUESTION 'Which P&L lines drove the Q3 FY2027 variance to budget?'
+      VERIFIED_AT 1797033600
+      ONBOARDING_QUESTION FALSE
+      VERIFIED_BY '(STEWARD = fpa_team)'
+      SQL 'SELECT basis, pnl_line, SUM(IFF(version = ''ACTUAL'', signed_amount, 0)) - SUM(IFF(version = ''BUDGET_FY2027'', signed_amount, 0)) AS variance_to_income_usd FROM pnl WHERE fiscal_year = 2027 AND fiscal_quarter = 3 AND line_group <> ''OTHER'' AND version IN (''ACTUAL'', ''BUDGET_FY2027'') GROUP BY basis, pnl_line ORDER BY basis, ABS(variance_to_income_usd) DESC'
+    )
+  );
 
 DESCRIBE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW;
 

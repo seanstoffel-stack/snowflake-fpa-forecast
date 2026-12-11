@@ -54,7 +54,7 @@ checks AS (
             WHERE p.proposal_id = (SELECT proposal_id FROM OPS.JE_PROPOSED WHERE je_type = 'MANUAL' ORDER BY created_at DESC LIMIT 1)
             QUALIFY ROW_NUMBER() OVER (ORDER BY l.attempt_ts DESC, l.attempt_id DESC) = 1)
          WHERE outcome = 'BLOCKED' AND reason ILIKE 'Separation of duties%' AND je_status = 'PROPOSED'), 1, 0
-  UNION ALL SELECT 'Ledger untouched by the workflow (GL rows)', (SELECT COUNT(*) FROM CORE.FCT_GL_ACTUALS), 2260, 0
+  UNION ALL SELECT 'Ledger untouched by the workflow (GL rows)', (SELECT COUNT(*) FROM CORE.FCT_GL_ACTUALS), 2261, 0
   UNION ALL SELECT 'Every agent JE has an audit-log row', (SELECT COUNT(*) FROM OPS.JE_PROPOSED p WHERE prepared_role = 'AGENT'
         AND NOT EXISTS (SELECT 1 FROM CTRL.AGENT_AUDIT_LOG l WHERE l.object_ref = p.proposal_id)), 0, 0
   UNION ALL SELECT 'Controls tested', (SELECT COUNT(*) FROM ctl WHERE result IS NOT NULL), 14, 0

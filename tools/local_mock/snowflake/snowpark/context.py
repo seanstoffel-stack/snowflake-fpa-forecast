@@ -99,7 +99,7 @@ def q_gl():
 
 def q_kpi():
     rows = [dict(VERSION="ACTUAL", FISCAL_YEAR=y, NRR=n, CUSTOMERS_1M=c, G2000_CUSTOMERS=g2, RPO_USD=None, CRPO_USD=None, DEFERRED_REVENUE_USD=None)
-            for y, n, c, g2 in [(2025, 1.31, 4, 9), (2026, 1.27, 6, 11), (2027, 1.24, 8, 12)]]
+            for y, n, c, g2 in [(2025, 1.2243, 4, 9), (2026, 1.2238, 6, 11), (2027, 1.2270, 8, 12)]]
     rows[-1].update(RPO_USD=37699489.55, CRPO_USD=19368322.10, DEFERRED_REVENUE_USD=5202900.48)
     return pd.DataFrame(rows)
 
@@ -180,8 +180,8 @@ class MockSession:
         if q == Q.Q_SCENARIO:
             return _Result(forecast_rows(*[float(x) for x in params]))
         if q == Q.Q_AGENT:
-            ans = {"content": [{"type": "text", "text": "In Q3 FY2027 the GAAP operating loss was $1.67M. Adding back SBC-related charges "
-                                "($3.42M), amortization of acquired intangibles ($0.28M) and acquisition-related items ($0.02M) gives "
+            ans = {"content": [{"type": "text", "text": "In Q3 FY2027 the GAAP operating loss was $1.88M. Adding back SBC-related charges "
+                                "($3.62M), amortization of acquired intangibles ($0.29M) and acquisition-related items ($0.02M) gives "
                                 "non-GAAP operating income of $2.05M (16.4% of revenue)."},
                                {"type": "tool_result", "tool_result": {"content": [{"json": {"sql": "SELECT ... FROM semantic view"}}]}}]}
             return _Result(pd.DataFrame([{"R": json.dumps(ans)}]))

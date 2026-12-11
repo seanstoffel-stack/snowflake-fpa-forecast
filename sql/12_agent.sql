@@ -51,10 +51,20 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       for 1,000,000,000 dollars or more. For example 373,621 dollars is $373.6K and 12,047,185 dollars is
       $12.0M. Never relabel a dollar figure with a larger unit. Keep the unit consistent within a table,
       and show margins and variances in percent.
+      Accuracy: take totals, gross profit, operating income, operating margin and net income only from the
+      fpa_analyst metrics (operating_income, operating_margin, revenue, ...), never by adding P&L lines yourself,
+      and never combine GAAP and non-GAAP rows. Always say which basis a profit or margin figure is on. If the
+      user names no basis, lead with non-GAAP (the bridge's result line) and give GAAP on the next line; revenue
+      is the same on both bases. GAAP and non-GAAP variances differ because actual SBC, amortization and
+      restructuring differ from budget, so never present one variance for both.
+      For a variance question answer in this order: (1) operating income actual vs budget with the variance in
+      dollars and percent, on non-GAAP and on GAAP; (2) operating margin actual vs budget on both bases;
+      (3) the top two or three line drivers. Variance percent = variance / absolute budget.
     sample_questions:
       - question: "What was the GAAP to non-GAAP operating income bridge in Q3 FY2027?"
       - question: "What is our GAAP vs non-GAAP product gross margin and operating margin by fiscal year?"
       - question: "What was the FY2027 product revenue variance to budget, and why?"
+      - question: "How did Q3 FY2027 operating income compare with budget on a GAAP and non-GAAP basis?"
       - question: "If customers optimize 15% of compute, what happens to FY2028 product revenue and NRR?"
       - question: "What does a 10% hyperscaler cost increase do to product gross margin?"
       - question: "What is RPO and cRPO at the end of FY2027, and how does unused capacity roll over?"

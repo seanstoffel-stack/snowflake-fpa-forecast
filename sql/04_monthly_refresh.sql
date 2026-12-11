@@ -84,7 +84,7 @@ SELECT name, state, error_message, completed_time
 FROM TABLE(FPA_LAB.INFORMATION_SCHEMA.TASK_HISTORY(TASK_NAME => 'T_MERGE_GL_ACTUALS'))
 ORDER BY scheduled_time DESC LIMIT 3;
 
--- Expected: 48 periods, 2260 actual rows; January 2027 revenue present
+-- Expected: 48 periods, 2261 actual rows; January 2027 revenue present
 SELECT COUNT(DISTINCT period) AS periods, COUNT(*) AS gl_rows FROM CORE.FCT_GL_ACTUALS;
 SELECT fiscal_year, ROUND(SUM(IFF(account_type = 'REVENUE', actual_usd, 0)), 2) AS revenue_actual,
        ROUND(SUM(IFF(account_type = 'REVENUE', budget_usd, 0)), 2) AS revenue_budget

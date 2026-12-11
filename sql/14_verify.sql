@@ -26,7 +26,7 @@ WITH base AS (
   SELECT adj_type, SUM(amount_usd) amt FROM PLAN.V_RECON
   WHERE version = 'ACTUAL' AND fiscal_year = 2027 AND fiscal_quarter = 3 AND measure = 'OPERATING_INCOME' GROUP BY adj_type
 ), checks AS (
-  SELECT 'GL rows incl. January 2027'    AS check_name, (SELECT COUNT(*) FROM CORE.FCT_GL_ACTUALS)::FLOAT AS actual, 2260::FLOAT AS expected, 0::FLOAT AS tol
+  SELECT 'GL rows incl. January 2027'    AS check_name, (SELECT COUNT(*) FROM CORE.FCT_GL_ACTUALS)::FLOAT AS actual, 2261::FLOAT AS expected, 0::FLOAT AS tol
   UNION ALL SELECT 'Periods loaded',      (SELECT COUNT(DISTINCT period) FROM CORE.FCT_GL_ACTUALS), 48, 0
   UNION ALL SELECT 'Employees',           (SELECT COUNT(*) FROM CORE.EMPLOYEES), 100, 0
   UNION ALL SELECT 'Consumption rows',    (SELECT COUNT(*) FROM CORE.FCT_CONSUMPTION), 10277, 0
@@ -40,13 +40,13 @@ WITH base AS (
         (SELECT SUM(actual_usd) - SUM(budget_usd) FROM CORE.DT_PNL_MONTHLY WHERE fiscal_year = 2027 AND pnl_line = 'Product revenue'), -1243415.65, 1
   UNION ALL SELECT 'AI.VARIANCE_FY2027 product revenue variance (materialized in 09)',
         (SELECT variance_usd FROM AI.VARIANCE_FY2027 WHERE pnl_line = 'Product revenue'), -1243415.65, 1
-  UNION ALL SELECT 'FY2027 GAAP product GM (actual)',      (SELECT pgm FROM act WHERE fiscal_year = 2027 AND basis = 'GAAP'), 0.6911, 0.0001
+  UNION ALL SELECT 'FY2027 GAAP product GM (actual)',      (SELECT pgm FROM act WHERE fiscal_year = 2027 AND basis = 'GAAP'), 0.6900, 0.0001
   UNION ALL SELECT 'FY2027 non-GAAP product GM (actual)',  (SELECT pgm FROM act WHERE fiscal_year = 2027 AND basis = 'NON_GAAP'), 0.7246, 0.0001
-  UNION ALL SELECT 'FY2027 GAAP operating margin (actual)',     (SELECT om FROM act WHERE fiscal_year = 2027 AND basis = 'GAAP'), -0.1399, 0.0001
+  UNION ALL SELECT 'FY2027 GAAP operating margin (actual)',     (SELECT om FROM act WHERE fiscal_year = 2027 AND basis = 'GAAP'), -0.1569, 0.0001
   UNION ALL SELECT 'FY2027 non-GAAP operating margin (actual)', (SELECT om FROM act WHERE fiscal_year = 2027 AND basis = 'NON_GAAP'), 0.1571, 0.0001
-  UNION ALL SELECT 'Q3 FY2027 GAAP operating loss',          (SELECT SUM(amount_usd) FROM PLAN.V_RECON WHERE version = 'ACTUAL' AND fiscal_year = 2027 AND fiscal_quarter = 3 AND measure = 'OPERATING_INCOME' AND step_order = 1), -1665889.56, 1
-  UNION ALL SELECT 'Q3 FY2027 SBC-related add-back',         (SELECT amt FROM q3 WHERE adj_type = 'SBC_RELATED'), 3417850.03, 1
-  UNION ALL SELECT 'Q3 FY2027 amortization add-back',        (SELECT amt FROM q3 WHERE adj_type = 'AMORT_INTANGIBLES'), 279000, 1
+  UNION ALL SELECT 'Q3 FY2027 GAAP operating loss',          (SELECT SUM(amount_usd) FROM PLAN.V_RECON WHERE version = 'ACTUAL' AND fiscal_year = 2027 AND fiscal_quarter = 3 AND measure = 'OPERATING_INCOME' AND step_order = 1), -1882120.56, 1
+  UNION ALL SELECT 'Q3 FY2027 SBC-related add-back',         (SELECT amt FROM q3 WHERE adj_type = 'SBC_RELATED'), 3622921.03, 1
+  UNION ALL SELECT 'Q3 FY2027 amortization add-back',        (SELECT amt FROM q3 WHERE adj_type = 'AMORT_INTANGIBLES'), 290160, 1
   UNION ALL SELECT 'Q3 FY2027 acquisition-related add-back', (SELECT amt FROM q3 WHERE adj_type = 'ACQ_RELATED'), 20801.52, 1
   UNION ALL SELECT 'Q3 FY2027 non-GAAP operating income',    (SELECT SUM(amount_usd) FROM PLAN.V_RECON WHERE version = 'ACTUAL' AND fiscal_year = 2027 AND fiscal_quarter = 3 AND measure = 'OPERATING_INCOME' AND step_order = 9), 2051761.99, 1
   UNION ALL SELECT 'Bridge ties to fact (FY2027 non-GAAP operating income)',
