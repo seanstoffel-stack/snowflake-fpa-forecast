@@ -106,7 +106,7 @@ accounts are indented under their P&L line.
 | Planning | Scenarios | The six forecast drivers; base vs scenario by year; pick Version → Scenario to see it in every report |
 | Planning | ML forecast & anomalies | ML.FORECAST band vs the driver plan; hosting-spend anomalies |
 | Assistant | Ask the agent | Cortex Agent chat; any SQL it ran sits in a collapsed "How this was calculated" expander |
-| Operations | `streamlit/pages/*.py` | Finance-operations pages (close, reconciliations, journals, AP, collections, controls) appear here automatically when present |
+| Operations | `streamlit/ops_pages/*.py` | Finance-operations pages (close, reconciliations, journals, AP, collections, controls) appear here automatically when present |
 
 ### Headcount planning (`sql/09c_headcount.sql`, `data/headcount/`)
 * `CORE.HC_ROSTER` (100 employees: department, role, level, location, start date, salary, bonus, 22% benefits load, SBC grant)
@@ -323,7 +323,7 @@ FPA_OPS_PREPARER and FPA_OPS_APPROVER for the approval demo). Cortex use is abou
 | ... **revenue** | Capacity drawdown, expected unused capacity and overage in ASC 606 framing (light) | `sql/22` §6 |
 | ... **forecasting** | Driver model, ML forecast, scenarios (existing files 06-08) | `sql/06`-`08` |
 | Cortex AI, Cortex Agents, Snowflake Intelligence | Cortex AI functions in 09 and 22-23; Cortex Agent in 12. Snowflake Intelligence is not configured | `sql/09`, `sql/12`, `sql/22` |
-| Snowflake on Snowflake: finance data products, Streamlit apps | `OPS` / `CTRL` data products and Streamlit pages in Snowflake | `streamlit/pages/` |
+| Snowflake on Snowflake: finance data products, Streamlit apps | `OPS` / `CTRL` data products and Streamlit pages in Snowflake | `streamlit/ops_pages/` |
 | SOX, ITGCs, segregation of duties, audit readiness, change management | Controls matrix (14 controls) with automated PASS/FAIL tests; preparer/approver roles; approval procedure that blocks self-approval and logs every attempt; access review from SHOW GRANTS; Git change log and deployed-commit snapshot; agent audit log | `sql/20`, `sql/23` |
 | Process transformation across O2C, P2P, R2R | Modules cover all three; process mining shows where P2P cases wait | `sql/22` §7 |
 | KPIs: cycle time, automation rate, adoption, accuracy, control effectiveness | Days to close, auto-match rate, first-pass match, touchless rate, requisition-to-pay days, AI accuracy vs answer key, controls passing. Adoption is not measured (no real users) | `sql/22`, `sql/24` |

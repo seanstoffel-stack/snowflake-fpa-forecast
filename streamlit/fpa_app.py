@@ -1,7 +1,7 @@
 """Snowflake Jr. Planning - FP&A app modeled on Workday Adaptive Planning (Streamlit in Snowflake, synthetic data).
 
 Layout: global filters in the left sidebar (version, fiscal year, time, level, basis, currency) and Adaptive-style
-navigation: Dashboards, Reports, Sheets, Planning, Assistant, plus an Operations group for any pages in streamlit/pages/.
+navigation: Dashboards, Reports, Sheets, Planning, Assistant, plus an Operations group for any pages in streamlit/ops_pages/.
 
 Security: runs with the app owner's read-only role (FPA_APP). Queries use bind parameters (fpa_data.py); no SQL,
 tracebacks or debug output is shown; the app never writes data (what-ifs are session-only).
@@ -877,7 +877,7 @@ nav = {
     "Assistant": [st.Page(page_agent, title="Ask the agent", icon=":material/chat:", url_path="agent")],
 }
 _here = os.path.dirname(os.path.abspath(__file__))
-ops = sorted(glob.glob(os.path.join(_here, "pages", "*.py")))
+ops = sorted(glob.glob(os.path.join(_here, "ops_pages", "*.py")))
 if ops:
     nav["Operations"] = [st.Page(os.path.relpath(p, _here)) for p in ops if not os.path.basename(p).startswith("_")]
 st.navigation(nav, expanded=True).run()

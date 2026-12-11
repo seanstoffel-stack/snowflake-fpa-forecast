@@ -28,7 +28,7 @@ CREATE OR REPLACE STREAMLIT FPA_LAB.APP.FPA_COPILOT_APP
 --   ALTER STREAMLIT FPA_LAB.APP.FPA_COPILOT_APP ADD LIVE VERSION FROM LAST;
 
 -- Option B: Snowsight > Projects > Streamlit > + Streamlit App, role FPA_APP,
---           location FPA_LAB.APP, warehouse FPA_WH; add streamlit/fpa_app.py, theme.py, fpa_data.py, environment.yml (and pages/ if present).
+--           location FPA_LAB.APP, warehouse FPA_WH; add streamlit/fpa_app.py, theme.py, fpa_data.py, environment.yml (and ops_pages/ if present).
 
 GRANT USAGE ON STREAMLIT FPA_LAB.APP.FPA_COPILOT_APP TO ROLE FPA_VIEWER;
 USE ROLE FPA_ADMIN;
