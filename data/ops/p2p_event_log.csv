@@ -1,0 +1,433 @@
+CASE_ID,ACTIVITY,EVENT_TS,RESOURCE_ROLE
+PO-0001,Create requisition,2026-11-05 11:19:00,Requester
+PO-0001,Approve requisition,2026-11-06 17:39:00,Budget approver
+PO-0001,Create PO,2026-11-08 13:33:00,Procurement specialist
+PO-0001,Receive goods,2026-11-16 08:36:00,Receiving clerk
+PO-0001,Receive invoice,2026-11-21 16:39:00,AP specialist
+PO-0001,Three-way match,2026-11-21 16:03:00,System
+PO-0001,Approve invoice,2026-11-24 17:12:00,AP manager
+PO-0001,Pay invoice,2026-12-21 08:00:00,Treasury analyst
+PO-0002,Create requisition,2026-11-18 09:30:00,Requester
+PO-0002,Approve requisition,2026-11-19 10:26:00,Budget approver
+PO-0002,Create PO,2026-11-21 14:21:00,Procurement specialist
+PO-0002,Receive goods,2026-12-04 11:22:00,Receiving clerk
+PO-0002,Receive invoice,2026-12-08 17:12:00,AP specialist
+PO-0002,Three-way match,2026-12-09 16:11:00,System
+PO-0002,Approve invoice,2026-12-12 13:15:00,AP manager
+PO-0002,Pay invoice,2026-12-20 12:56:00,Treasury analyst
+PO-0003,Create requisition,2027-01-02 10:37:00,Requester
+PO-0003,Approve requisition,2027-01-03 15:33:00,Budget approver
+PO-0003,Create PO,2027-01-06 16:42:00,Procurement specialist
+PO-0003,Receive goods,2027-01-13 11:46:00,Receiving clerk
+PO-0003,Receive invoice,2027-01-17 09:03:00,AP specialist
+PO-0003,Three-way match,2027-01-18 15:40:00,System
+PO-0003,Approve invoice,2027-01-21 17:13:00,AP manager
+PO-0004,Create requisition,2026-12-28 14:55:00,Requester
+PO-0004,Approve requisition,2026-12-29 14:07:00,Budget approver
+PO-0004,Create PO,2026-12-31 17:37:00,Procurement specialist
+PO-0004,Receive goods,2027-01-05 14:41:00,Receiving clerk
+PO-0004,Receive invoice,2027-01-14 08:36:00,AP specialist
+PO-0004,Three-way match,2027-01-15 09:36:00,System
+PO-0004,Approve invoice,2027-01-18 11:18:00,AP manager
+PO-0005,Create requisition,2027-01-13 15:57:00,Requester
+PO-0005,Approve requisition,2027-01-14 15:06:00,Budget approver
+PO-0005,Create PO,2027-01-17 09:51:00,Procurement specialist
+PO-0005,Receive goods,2027-01-26 14:21:00,Receiving clerk
+PO-0005,Receive invoice,2027-01-30 11:57:00,AP specialist
+PO-0005,Three-way match,2027-01-30 13:46:00,System
+PO-0005,Approve invoice,2027-02-02 17:56:00,AP manager
+PO-0006,Create requisition,2026-11-29 10:53:00,Requester
+PO-0006,Approve requisition,2026-11-30 17:09:00,Budget approver
+PO-0006,Create PO,2026-12-01 08:06:00,Procurement specialist
+PO-0006,Receive goods,2026-12-07 12:33:00,Receiving clerk
+PO-0006,Receive invoice,2026-12-15 15:35:00,AP specialist
+PO-0006,Three-way match,2026-12-15 10:48:00,System
+PO-0006,Approve invoice,2026-12-16 15:50:00,AP manager
+PO-0006,Pay invoice,2027-01-12 08:01:00,Treasury analyst
+PO-0007,Create requisition,2026-12-16 15:19:00,Requester
+PO-0007,Approve requisition,2026-12-17 16:57:00,Budget approver
+PO-0007,Create PO,2026-12-20 10:45:00,Procurement specialist
+PO-0007,Receive goods,2026-12-23 13:59:00,Receiving clerk
+PO-0008,Create requisition,2026-11-07 14:59:00,Requester
+PO-0008,Approve requisition,2026-11-08 08:18:00,Budget approver
+PO-0008,Create PO,2026-11-08 17:06:00,Procurement specialist
+PO-0008,Receive goods,2026-11-15 14:18:00,Receiving clerk
+PO-0008,Receive invoice,2026-11-24 08:30:00,AP specialist
+PO-0008,Three-way match,2026-11-24 17:38:00,System
+PO-0008,Approve invoice,2026-11-27 17:21:00,AP manager
+PO-0008,Pay invoice,2026-12-24 16:58:00,Treasury analyst
+PO-0009,Create requisition,2026-11-04 15:35:00,Requester
+PO-0009,Approve requisition,2026-11-10 13:12:00,Budget approver
+PO-0009,Create PO,2026-11-14 16:22:00,Procurement specialist
+PO-0009,Receive goods,2026-11-20 08:26:00,Receiving clerk
+PO-0009,Receive invoice,2026-11-26 10:01:00,AP specialist
+PO-0009,Three-way match,2026-11-28 14:54:00,System
+PO-0009,Approve invoice,2026-11-30 10:57:00,AP manager
+PO-0009,Pay invoice,2026-12-26 14:29:00,Treasury analyst
+PO-0010,Create requisition,2026-12-07 15:35:00,Requester
+PO-0010,Approve requisition,2026-12-08 13:50:00,Budget approver
+PO-0010,Create PO,2026-12-08 15:08:00,Procurement specialist
+PO-0010,Receive goods,2026-12-13 15:15:00,Receiving clerk
+PO-0010,Receive invoice,2026-12-14 09:01:00,AP specialist
+PO-0010,Three-way match,2026-12-16 16:17:00,System
+PO-0010,Approve invoice,2026-12-17 10:57:00,AP manager
+PO-0010,Pay invoice,2027-01-12 17:38:00,Treasury analyst
+PO-0011,Create requisition,2026-11-15 08:44:00,Requester
+PO-0011,Approve requisition,2026-11-16 14:40:00,Budget approver
+PO-0011,Create PO,2026-11-18 16:42:00,Procurement specialist
+PO-0011,Receive invoice,2026-11-23 13:10:00,AP specialist
+PO-0011,Three-way match,2026-11-24 11:02:00,System
+PO-0011,Resolve match exception,2026-11-29 08:45:00,AP specialist
+PO-0011,Approve invoice,2026-12-01 15:49:00,AP manager
+PO-0011,Pay invoice,2026-12-06 16:13:00,Treasury analyst
+PO-0012,Create requisition,2026-11-29 12:24:00,Requester
+PO-0012,Approve requisition,2026-11-30 15:20:00,Budget approver
+PO-0012,Create PO,2026-11-30 17:52:00,Procurement specialist
+PO-0012,Receive goods,2026-12-12 10:40:00,Receiving clerk
+PO-0012,Receive invoice,2026-12-14 10:19:00,AP specialist
+PO-0012,Three-way match,2026-12-15 14:44:00,System
+PO-0012,Resolve match exception,2026-12-19 14:42:00,AP specialist
+PO-0012,Approve invoice,2026-12-20 09:42:00,AP manager
+PO-0012,Pay invoice,2027-01-28 12:03:00,Treasury analyst
+PO-0013,Create requisition,2026-12-31 12:29:00,Requester
+PO-0013,Approve requisition,2027-01-01 11:47:00,Budget approver
+PO-0013,Create PO,2027-01-01 17:32:00,Procurement specialist
+PO-0013,Receive goods,2027-01-11 11:05:00,Receiving clerk
+PO-0013,Receive invoice,2027-01-15 09:04:00,AP specialist
+PO-0013,Three-way match,2027-01-17 09:47:00,System
+PO-0013,Approve invoice,2027-01-18 10:12:00,AP manager
+PO-0014,Create requisition,2027-01-08 10:11:00,Requester
+PO-0014,Approve requisition,2027-01-09 16:33:00,Budget approver
+PO-0014,Create PO,2027-01-11 10:57:00,Procurement specialist
+PO-0014,Receive goods,2027-01-17 08:55:00,Receiving clerk
+PO-0015,Create requisition,2026-11-09 09:41:00,Requester
+PO-0015,Approve requisition,2026-11-10 09:31:00,Budget approver
+PO-0015,Create PO,2026-11-13 14:52:00,Procurement specialist
+PO-0015,Receive goods,2026-11-24 10:43:00,Receiving clerk
+PO-0015,Receive invoice,2026-12-04 14:06:00,AP specialist
+PO-0015,Three-way match,2026-12-06 12:28:00,System
+PO-0015,Approve invoice,2026-12-07 11:41:00,AP manager
+PO-0015,Pay invoice,2027-01-03 08:56:00,Treasury analyst
+PO-0016,Create requisition,2027-01-06 13:13:00,Requester
+PO-0016,Approve requisition,2027-01-07 16:44:00,Budget approver
+PO-0016,Create PO,2027-01-10 13:37:00,Procurement specialist
+PO-0016,Receive goods,2027-01-20 11:06:00,Receiving clerk
+PO-0016,Receive invoice,2027-01-28 12:21:00,AP specialist
+PO-0016,Three-way match,2027-01-28 16:37:00,System
+PO-0016,Approve invoice,2027-01-29 13:51:00,AP manager
+PO-0017,Create requisition,2026-11-13 12:50:00,Requester
+PO-0017,Approve requisition,2026-11-14 11:02:00,Budget approver
+PO-0017,Create PO,2026-11-17 13:30:00,Procurement specialist
+PO-0017,Receive goods,2026-11-30 12:32:00,Receiving clerk
+PO-0017,Receive invoice,2026-12-02 16:24:00,AP specialist
+PO-0017,Three-way match,2026-12-04 16:29:00,System
+PO-0017,Approve invoice,2026-12-06 10:27:00,AP manager
+PO-0017,Pay invoice,2026-12-30 11:10:00,Treasury analyst
+PO-0018,Create requisition,2026-12-25 16:32:00,Requester
+PO-0018,Approve requisition,2026-12-31 17:59:00,Budget approver
+PO-0018,Create PO,2027-01-01 09:28:00,Procurement specialist
+PO-0018,Receive goods,2027-01-14 11:05:00,Receiving clerk
+PO-0018,Receive invoice,2027-01-15 15:42:00,AP specialist
+PO-0018,Three-way match,2027-01-16 17:24:00,System
+PO-0018,Approve invoice,2027-01-17 13:35:00,AP manager
+PO-0019,Create requisition,2027-01-16 12:00:00,Requester
+PO-0019,Approve requisition,2027-01-17 14:35:00,Budget approver
+PO-0019,Create PO,2027-01-20 15:56:00,Procurement specialist
+PO-0019,Receive goods,2027-01-31 16:41:00,Receiving clerk
+PO-0019,Receive invoice,2027-02-07 09:39:00,AP specialist
+PO-0019,Three-way match,2027-02-07 16:46:00,System
+PO-0019,Resolve match exception,2027-02-13 11:38:00,AP specialist
+PO-0019,Approve invoice,2027-02-16 11:19:00,AP manager
+PO-0020,Create requisition,2027-01-16 17:33:00,Requester
+PO-0020,Approve requisition,2027-01-17 13:26:00,Budget approver
+PO-0020,Create PO,2027-01-18 16:29:00,Procurement specialist
+PO-0020,Receive goods,2027-01-23 12:01:00,Receiving clerk
+PO-0020,Receive invoice,2027-01-27 09:14:00,AP specialist
+PO-0020,Three-way match,2027-01-27 12:44:00,System
+PO-0020,Approve invoice,2027-01-28 13:56:00,AP manager
+PO-0021,Create requisition,2026-12-29 13:18:00,Requester
+PO-0021,Approve requisition,2026-12-30 15:00:00,Budget approver
+PO-0021,Create PO,2027-01-02 08:49:00,Procurement specialist
+PO-0021,Receive goods,2027-01-05 09:36:00,Receiving clerk
+PO-0022,Create requisition,2026-11-14 10:42:00,Requester
+PO-0022,Approve requisition,2026-11-15 15:18:00,Budget approver
+PO-0022,Create PO,2026-11-16 16:53:00,Procurement specialist
+PO-0022,Receive invoice,2026-11-21 14:13:00,AP specialist
+PO-0022,Three-way match,2026-11-23 10:46:00,System
+PO-0022,Resolve match exception,2026-11-29 17:06:00,AP specialist
+PO-0022,Approve invoice,2026-11-30 10:43:00,AP manager
+PO-0022,Pay invoice,2026-12-18 16:13:00,Treasury analyst
+PO-0023,Create requisition,2026-12-05 16:09:00,Requester
+PO-0023,Approve requisition,2026-12-06 12:58:00,Budget approver
+PO-0023,Create PO,2026-12-06 14:09:00,Procurement specialist
+PO-0023,Receive goods,2026-12-14 10:27:00,Receiving clerk
+PO-0023,Receive invoice,2026-12-23 16:32:00,AP specialist
+PO-0023,Three-way match,2026-12-25 08:26:00,System
+PO-0023,Approve invoice,2026-12-27 11:24:00,AP manager
+PO-0023,Pay invoice,2027-01-20 13:32:00,Treasury analyst
+PO-0024,Create requisition,2026-12-22 08:39:00,Requester
+PO-0024,Approve requisition,2026-12-23 15:31:00,Budget approver
+PO-0024,Create PO,2026-12-23 09:16:00,Procurement specialist
+PO-0024,Receive goods,2026-12-27 12:42:00,Receiving clerk
+PO-0024,Receive invoice,2026-12-31 14:43:00,AP specialist
+PO-0024,Three-way match,2027-01-02 09:33:00,System
+PO-0024,Approve invoice,2027-01-04 08:39:00,AP manager
+PO-0024,Pay invoice,2027-01-29 12:10:00,Treasury analyst
+PO-0025,Create requisition,2026-12-08 11:19:00,Requester
+PO-0025,Approve requisition,2026-12-09 15:29:00,Budget approver
+PO-0025,Create PO,2026-12-10 14:23:00,Procurement specialist
+PO-0025,Receive goods,2026-12-14 11:35:00,Receiving clerk
+PO-0025,Receive invoice,2026-12-22 11:01:00,AP specialist
+PO-0025,Three-way match,2026-12-24 13:39:00,System
+PO-0025,Approve invoice,2026-12-25 12:29:00,AP manager
+PO-0025,Pay invoice,2027-01-21 08:29:00,Treasury analyst
+PO-0026,Create requisition,2026-11-28 15:21:00,Requester
+PO-0026,Approve requisition,2026-11-29 17:46:00,Budget approver
+PO-0026,Create PO,2026-12-01 13:38:00,Procurement specialist
+PO-0026,Receive goods,2026-12-13 13:15:00,Receiving clerk
+PO-0026,Receive invoice,2026-12-23 14:31:00,AP specialist
+PO-0026,Three-way match,2026-12-23 09:53:00,System
+PO-0026,Approve invoice,2026-12-25 16:48:00,AP manager
+PO-0026,Pay invoice,2027-01-22 15:31:00,Treasury analyst
+PO-0027,Create requisition,2026-12-07 14:39:00,Requester
+PO-0027,Approve requisition,2026-12-13 13:23:00,Budget approver
+PO-0027,Create PO,2026-12-16 13:29:00,Procurement specialist
+PO-0027,Receive goods,2026-12-28 10:04:00,Receiving clerk
+PO-0027,Receive invoice,2027-01-06 16:13:00,AP specialist
+PO-0027,Three-way match,2027-01-06 15:45:00,System
+PO-0027,Resolve match exception,2027-01-13 11:17:00,AP specialist
+PO-0027,Approve invoice,2027-01-14 11:09:00,AP manager
+PO-0028,Create requisition,2026-11-22 10:16:00,Requester
+PO-0028,Approve requisition,2026-11-23 08:06:00,Budget approver
+PO-0028,Create PO,2026-11-26 09:55:00,Procurement specialist
+PO-0028,Receive goods,2026-12-09 09:54:00,Receiving clerk
+PO-0029,Create requisition,2026-11-20 15:50:00,Requester
+PO-0029,Approve requisition,2026-11-21 15:37:00,Budget approver
+PO-0029,Create PO,2026-11-24 14:08:00,Procurement specialist
+PO-0029,Receive goods,2026-12-06 15:59:00,Receiving clerk
+PO-0029,Receive invoice,2026-12-16 13:41:00,AP specialist
+PO-0029,Three-way match,2026-12-17 11:45:00,System
+PO-0029,Approve invoice,2026-12-20 15:54:00,AP manager
+PO-0029,Pay invoice,2027-01-13 16:35:00,Treasury analyst
+PO-0030,Create requisition,2026-11-29 11:19:00,Requester
+PO-0030,Approve requisition,2026-11-30 14:05:00,Budget approver
+PO-0030,Create PO,2026-12-03 09:50:00,Procurement specialist
+PO-0030,Receive goods,2026-12-08 16:36:00,Receiving clerk
+PO-0030,Receive invoice,2026-12-11 09:37:00,AP specialist
+PO-0030,Three-way match,2026-12-13 11:19:00,System
+PO-0030,Approve invoice,2026-12-15 09:53:00,AP manager
+PO-0030,Pay invoice,2027-01-07 09:11:00,Treasury analyst
+PO-0031,Create requisition,2027-01-01 11:23:00,Requester
+PO-0031,Approve requisition,2027-01-02 16:36:00,Budget approver
+PO-0031,Create PO,2027-01-05 12:03:00,Procurement specialist
+PO-0031,Receive goods,2027-01-15 09:32:00,Receiving clerk
+PO-0031,Receive invoice,2027-01-21 08:11:00,AP specialist
+PO-0031,Three-way match,2027-01-22 15:27:00,System
+PO-0031,Approve invoice,2027-01-24 08:50:00,AP manager
+PO-0032,Create requisition,2026-11-22 08:14:00,Requester
+PO-0032,Approve requisition,2026-11-23 09:44:00,Budget approver
+PO-0032,Create PO,2026-11-25 09:48:00,Procurement specialist
+PO-0032,Receive goods,2026-11-30 12:40:00,Receiving clerk
+PO-0032,Receive invoice,2026-12-07 14:03:00,AP specialist
+PO-0032,Three-way match,2026-12-07 16:14:00,System
+PO-0032,Approve invoice,2026-12-09 14:19:00,AP manager
+PO-0032,Pay invoice,2026-12-21 15:51:00,Treasury analyst
+PO-0033,Create requisition,2026-11-17 14:22:00,Requester
+PO-0033,Approve requisition,2026-11-18 15:59:00,Budget approver
+PO-0033,Create PO,2026-11-21 14:51:00,Procurement specialist
+PO-0033,Receive invoice,2026-11-23 12:01:00,AP specialist
+PO-0033,Three-way match,2026-11-23 10:23:00,System
+PO-0033,Resolve match exception,2026-11-28 16:02:00,AP specialist
+PO-0033,Approve invoice,2026-12-01 15:24:00,AP manager
+PO-0033,Pay invoice,2026-12-20 12:32:00,Treasury analyst
+PO-0034,Create requisition,2026-11-14 16:43:00,Requester
+PO-0034,Approve requisition,2026-11-15 10:15:00,Budget approver
+PO-0034,Create PO,2026-11-16 14:53:00,Procurement specialist
+PO-0034,Receive goods,2026-11-28 15:28:00,Receiving clerk
+PO-0034,Receive invoice,2026-11-29 14:01:00,AP specialist
+PO-0034,Three-way match,2026-11-30 10:03:00,System
+PO-0034,Approve invoice,2026-12-02 13:36:00,AP manager
+PO-0034,Pay invoice,2026-12-27 12:28:00,Treasury analyst
+PO-0035,Create requisition,2026-11-19 08:11:00,Requester
+PO-0035,Approve requisition,2026-11-20 11:23:00,Budget approver
+PO-0035,Create PO,2026-11-23 17:48:00,Procurement specialist
+PO-0035,Receive goods,2026-12-04 17:12:00,Receiving clerk
+PO-0036,Create requisition,2027-01-15 10:31:00,Requester
+PO-0036,Approve requisition,2027-01-21 15:30:00,Budget approver
+PO-0036,Create PO,2027-01-25 14:13:00,Procurement specialist
+PO-0036,Receive goods,2027-01-29 16:41:00,Receiving clerk
+PO-0036,Receive invoice,2027-02-01 08:15:00,AP specialist
+PO-0036,Three-way match,2027-02-03 09:49:00,System
+PO-0036,Approve invoice,2027-02-04 15:22:00,AP manager
+PO-0037,Create requisition,2027-01-11 17:28:00,Requester
+PO-0037,Approve requisition,2027-01-12 13:52:00,Budget approver
+PO-0037,Create PO,2027-01-14 13:52:00,Procurement specialist
+PO-0037,Receive goods,2027-01-22 13:52:00,Receiving clerk
+PO-0037,Receive invoice,2027-01-28 10:34:00,AP specialist
+PO-0037,Three-way match,2027-01-29 17:11:00,System
+PO-0037,Approve invoice,2027-02-01 15:33:00,AP manager
+PO-0038,Create requisition,2026-12-18 10:55:00,Requester
+PO-0038,Approve requisition,2026-12-19 08:56:00,Budget approver
+PO-0038,Create PO,2026-12-22 12:07:00,Procurement specialist
+PO-0038,Receive goods,2026-12-28 13:47:00,Receiving clerk
+PO-0038,Receive invoice,2026-12-29 08:22:00,AP specialist
+PO-0038,Three-way match,2026-12-30 14:47:00,System
+PO-0038,Approve invoice,2027-01-02 08:14:00,AP manager
+PO-0038,Pay invoice,2027-01-27 15:13:00,Treasury analyst
+PO-0039,Create requisition,2027-01-07 13:41:00,Requester
+PO-0039,Approve requisition,2027-01-08 13:24:00,Budget approver
+PO-0039,Create PO,2027-01-09 09:26:00,Procurement specialist
+PO-0039,Receive goods,2027-01-15 09:59:00,Receiving clerk
+PO-0039,Receive invoice,2027-01-17 08:23:00,AP specialist
+PO-0039,Three-way match,2027-01-19 08:38:00,System
+PO-0039,Approve invoice,2027-01-20 09:08:00,AP manager
+PO-0040,Create requisition,2027-01-10 14:09:00,Requester
+PO-0040,Approve requisition,2027-01-11 13:36:00,Budget approver
+PO-0040,Create PO,2027-01-12 11:49:00,Procurement specialist
+PO-0040,Receive goods,2027-01-26 16:18:00,Receiving clerk
+PO-0040,Receive invoice,2027-01-30 09:19:00,AP specialist
+PO-0040,Three-way match,2027-01-30 14:49:00,System
+PO-0040,Approve invoice,2027-02-02 09:19:00,AP manager
+PO-0041,Create requisition,2027-01-09 08:15:00,Requester
+PO-0041,Approve requisition,2027-01-10 12:14:00,Budget approver
+PO-0041,Create PO,2027-01-10 16:28:00,Procurement specialist
+PO-0041,Receive goods,2027-01-15 15:14:00,Receiving clerk
+PO-0041,Receive invoice,2027-01-20 10:07:00,AP specialist
+PO-0041,Three-way match,2027-01-22 17:18:00,System
+PO-0041,Resolve match exception,2027-01-25 12:56:00,AP specialist
+PO-0041,Approve invoice,2027-01-26 08:46:00,AP manager
+PO-0042,Create requisition,2026-11-30 09:30:00,Requester
+PO-0042,Approve requisition,2026-12-01 09:31:00,Budget approver
+PO-0042,Create PO,2026-12-03 16:29:00,Procurement specialist
+PO-0042,Receive goods,2026-12-12 10:05:00,Receiving clerk
+PO-0043,Create requisition,2026-12-06 08:36:00,Requester
+PO-0043,Approve requisition,2026-12-07 12:17:00,Budget approver
+PO-0043,Create PO,2026-12-07 11:48:00,Procurement specialist
+PO-0043,Receive goods,2026-12-12 09:00:00,Receiving clerk
+PO-0043,Receive invoice,2026-12-14 11:18:00,AP specialist
+PO-0043,Three-way match,2026-12-15 13:45:00,System
+PO-0043,Approve invoice,2026-12-18 10:54:00,AP manager
+PO-0043,Pay invoice,2027-01-13 15:32:00,Treasury analyst
+PO-0044,Create requisition,2027-01-09 13:05:00,Requester
+PO-0044,Approve requisition,2027-01-10 12:33:00,Budget approver
+PO-0044,Create PO,2027-01-13 13:09:00,Procurement specialist
+PO-0044,Receive invoice,2027-01-16 16:23:00,AP specialist
+PO-0044,Three-way match,2027-01-16 17:46:00,System
+PO-0044,Resolve match exception,2027-01-25 09:09:00,AP specialist
+PO-0044,Approve invoice,2027-01-27 09:37:00,AP manager
+PO-0045,Create requisition,2026-11-19 10:29:00,Requester
+PO-0045,Approve requisition,2026-11-25 14:44:00,Budget approver
+PO-0045,Create PO,2026-11-27 09:57:00,Procurement specialist
+PO-0045,Receive goods,2026-12-01 16:32:00,Receiving clerk
+PO-0045,Receive invoice,2026-12-08 08:50:00,AP specialist
+PO-0045,Three-way match,2026-12-10 08:54:00,System
+PO-0045,Approve invoice,2026-12-13 10:50:00,AP manager
+PO-0045,Pay invoice,2027-01-04 11:31:00,Treasury analyst
+PO-0046,Create requisition,2026-12-26 13:14:00,Requester
+PO-0046,Approve requisition,2026-12-27 17:17:00,Budget approver
+PO-0046,Create PO,2026-12-28 17:33:00,Procurement specialist
+PO-0046,Receive goods,2027-01-06 14:52:00,Receiving clerk
+PO-0046,Receive invoice,2027-01-09 16:44:00,AP specialist
+PO-0046,Three-way match,2027-01-10 08:21:00,System
+PO-0046,Resolve match exception,2027-01-15 17:49:00,AP specialist
+PO-0046,Approve invoice,2027-01-16 11:42:00,AP manager
+PO-0047,Create requisition,2026-12-03 14:27:00,Requester
+PO-0047,Approve requisition,2026-12-04 11:50:00,Budget approver
+PO-0047,Create PO,2026-12-05 11:57:00,Procurement specialist
+PO-0047,Receive goods,2026-12-17 14:09:00,Receiving clerk
+PO-0047,Receive invoice,2026-12-21 12:16:00,AP specialist
+PO-0047,Three-way match,2026-12-21 16:24:00,System
+PO-0047,Approve invoice,2026-12-24 11:49:00,AP manager
+PO-0047,Pay invoice,2027-01-18 08:22:00,Treasury analyst
+PO-0048,Create requisition,2026-12-26 14:04:00,Requester
+PO-0048,Approve requisition,2026-12-27 12:40:00,Budget approver
+PO-0048,Create PO,2026-12-29 15:16:00,Procurement specialist
+PO-0048,Receive goods,2027-01-03 09:59:00,Receiving clerk
+PO-0048,Receive invoice,2027-01-07 15:38:00,AP specialist
+PO-0048,Three-way match,2027-01-09 12:30:00,System
+PO-0048,Approve invoice,2027-01-11 09:49:00,AP manager
+PO-0049,Create requisition,2026-11-06 12:35:00,Requester
+PO-0049,Approve requisition,2026-11-07 11:12:00,Budget approver
+PO-0049,Create PO,2026-11-09 09:33:00,Procurement specialist
+PO-0049,Receive goods,2026-11-17 11:53:00,Receiving clerk
+PO-0050,Create requisition,2027-01-04 16:55:00,Requester
+PO-0050,Approve requisition,2027-01-05 15:53:00,Budget approver
+PO-0050,Create PO,2027-01-07 16:45:00,Procurement specialist
+PO-0050,Receive goods,2027-01-19 15:42:00,Receiving clerk
+PO-0050,Receive invoice,2027-01-29 10:51:00,AP specialist
+PO-0050,Three-way match,2027-01-30 10:04:00,System
+PO-0050,Approve invoice,2027-02-01 11:59:00,AP manager
+PO-0051,Create requisition,2026-11-07 13:33:00,Requester
+PO-0051,Approve requisition,2026-11-08 11:22:00,Budget approver
+PO-0051,Create PO,2026-11-10 17:36:00,Procurement specialist
+PO-0051,Receive goods,2026-11-23 08:22:00,Receiving clerk
+PO-0051,Receive invoice,2026-12-03 11:59:00,AP specialist
+PO-0051,Three-way match,2026-12-05 11:59:00,System
+PO-0051,Approve invoice,2026-12-06 08:00:00,AP manager
+PO-0051,Pay invoice,2026-12-31 13:49:00,Treasury analyst
+PO-0052,Create requisition,2026-12-22 10:20:00,Requester
+PO-0052,Approve requisition,2026-12-23 11:20:00,Budget approver
+PO-0052,Create PO,2026-12-23 17:45:00,Procurement specialist
+PO-0052,Receive goods,2026-12-28 14:52:00,Receiving clerk
+PO-0052,Receive invoice,2027-01-07 09:19:00,AP specialist
+PO-0052,Three-way match,2027-01-07 17:18:00,System
+PO-0052,Resolve match exception,2027-01-13 13:20:00,AP specialist
+PO-0052,Approve invoice,2027-01-14 10:18:00,AP manager
+PO-0053,Create requisition,2026-12-15 11:37:00,Requester
+PO-0053,Approve requisition,2026-12-16 11:49:00,Budget approver
+PO-0053,Create PO,2026-12-19 14:48:00,Procurement specialist
+PO-0053,Receive goods,2026-12-27 15:28:00,Receiving clerk
+PO-0053,Receive invoice,2027-01-04 13:30:00,AP specialist
+PO-0053,Three-way match,2027-01-04 12:36:00,System
+PO-0053,Approve invoice,2027-01-07 13:38:00,AP manager
+PO-0054,Create requisition,2026-12-27 12:33:00,Requester
+PO-0054,Approve requisition,2027-01-02 15:03:00,Budget approver
+PO-0054,Create PO,2027-01-03 16:12:00,Procurement specialist
+PO-0054,Receive goods,2027-01-17 16:26:00,Receiving clerk
+PO-0054,Receive invoice,2027-01-24 13:50:00,AP specialist
+PO-0054,Three-way match,2027-01-26 14:08:00,System
+PO-0054,Approve invoice,2027-01-29 13:55:00,AP manager
+PO-0055,Create requisition,2026-11-18 13:28:00,Requester
+PO-0055,Approve requisition,2026-11-19 08:42:00,Budget approver
+PO-0055,Create PO,2026-11-19 13:29:00,Procurement specialist
+PO-0055,Receive invoice,2026-11-29 15:13:00,AP specialist
+PO-0055,Three-way match,2026-12-01 08:38:00,System
+PO-0055,Resolve match exception,2026-12-10 10:33:00,AP specialist
+PO-0055,Approve invoice,2026-12-13 11:46:00,AP manager
+PO-0055,Pay invoice,2026-12-29 08:00:00,Treasury analyst
+PO-0056,Create requisition,2026-12-11 16:43:00,Requester
+PO-0056,Approve requisition,2026-12-12 09:03:00,Budget approver
+PO-0056,Create PO,2026-12-14 12:44:00,Procurement specialist
+PO-0056,Receive goods,2026-12-21 13:02:00,Receiving clerk
+PO-0057,Create requisition,2026-12-26 16:48:00,Requester
+PO-0057,Approve requisition,2026-12-27 15:45:00,Budget approver
+PO-0057,Create PO,2026-12-29 15:56:00,Procurement specialist
+PO-0057,Receive goods,2027-01-06 11:24:00,Receiving clerk
+PO-0057,Receive invoice,2027-01-09 12:31:00,AP specialist
+PO-0057,Three-way match,2027-01-11 10:49:00,System
+PO-0057,Approve invoice,2027-01-12 14:53:00,AP manager
+PO-0058,Create requisition,2026-11-04 12:13:00,Requester
+PO-0058,Approve requisition,2026-11-05 12:55:00,Budget approver
+PO-0058,Create PO,2026-11-07 14:53:00,Procurement specialist
+PO-0058,Receive goods,2026-11-11 08:36:00,Receiving clerk
+PO-0058,Receive invoice,2026-11-19 08:23:00,AP specialist
+PO-0058,Three-way match,2026-11-20 08:26:00,System
+PO-0058,Resolve match exception,2026-11-25 15:55:00,AP specialist
+PO-0058,Approve invoice,2026-11-26 08:56:00,AP manager
+PO-0058,Pay invoice,2026-12-18 17:06:00,Treasury analyst
+PO-0059,Create requisition,2026-11-15 11:54:00,Requester
+PO-0059,Approve requisition,2026-11-16 17:47:00,Budget approver
+PO-0059,Create PO,2026-11-16 08:59:00,Procurement specialist
+PO-0059,Receive goods,2026-11-20 08:39:00,Receiving clerk
+PO-0059,Receive invoice,2026-11-29 08:37:00,AP specialist
+PO-0059,Three-way match,2026-11-30 09:59:00,System
+PO-0059,Approve invoice,2026-12-03 14:32:00,AP manager
+PO-0059,Pay invoice,2026-12-29 14:38:00,Treasury analyst
+PO-0060,Create requisition,2026-11-02 09:29:00,Requester
+PO-0060,Approve requisition,2026-11-03 11:14:00,Budget approver
+PO-0060,Create PO,2026-11-05 14:44:00,Procurement specialist
+PO-0060,Receive goods,2026-11-09 14:48:00,Receiving clerk
+PO-0060,Receive invoice,2026-11-18 16:42:00,AP specialist
+PO-0060,Three-way match,2026-11-19 08:07:00,System
+PO-0060,Approve invoice,2026-11-20 15:58:00,AP manager
+PO-0060,Pay invoice,2026-12-16 08:13:00,Treasury analyst

@@ -1,0 +1,61 @@
+PO_ID,VENDOR_ID,PO_DATE,DEPT_ID,ACCOUNT_ID,DESCRIPTION,QTY,UNIT_PRICE_USD,AMOUNT_USD,REQUESTER_ROLE,APPROVER_ROLE,STATUS
+PO-0001,V-012,2026-11-08,GA,6400,Facilities services,1,18909.07,18909.07,Requester (budget owner),Budget approver,OPEN
+PO-0002,V-010,2026-11-21,SALES,6300,Group travel booking,1,7283.07,7283.07,Requester (budget owner),Budget approver,OPEN
+PO-0003,V-001,2027-01-06,CORP,5000,Committed compute capacity,1,139247.57,139247.57,Requester (budget owner),Budget approver,OPEN
+PO-0004,V-009,2026-12-31,GA,6500,Advisory hours,25,403.67,10091.75,Requester (budget owner),Budget approver,OPEN
+PO-0005,V-004,2027-01-17,GA,6100,Annual subscription seats,1,944.82,944.82,Requester (budget owner),Budget approver,OPEN
+PO-0006,V-011,2026-12-01,GA,6400,Facilities services,1,8618.02,8618.02,Requester (budget owner),Budget approver,OPEN
+PO-0007,V-006,2026-12-20,MARKETING,6200,Campaign services,1,33251.67,33251.67,Requester (budget owner),Budget approver,OPEN
+PO-0008,V-012,2026-11-08,GA,6400,Facilities services,1,20491.99,20491.99,Requester (budget owner),Budget approver,OPEN
+PO-0009,V-014,2026-11-14,RND,6700,Annual subscription seats,18,798.85,14379.3,Requester (budget owner),Budget approver,OPEN
+PO-0010,V-015,2026-12-08,GA,6500,Advisory hours,27,358.18,9670.86,Requester (budget owner),Budget approver,OPEN
+PO-0011,V-016,2026-11-18,GA,6400,Facilities services,1,12157.39,12157.39,Requester (budget owner),Budget approver,OPEN
+PO-0012,V-005,2026-11-30,RND,6100,Developer laptops,1,2568.7,2568.7,Requester (budget owner),Budget approver,OPEN
+PO-0013,V-006,2027-01-01,MARKETING,6200,Campaign services,1,39895.85,39895.85,Requester (budget owner),Budget approver,OPEN
+PO-0014,V-018,2027-01-11,MARKETING,6200,Campaign services,1,25071.25,25071.25,Requester (budget owner),Budget approver,OPEN
+PO-0015,V-002,2026-11-13,CORP,5000,Committed compute capacity,1,67159.88,67159.88,Requester (budget owner),Budget approver,OPEN
+PO-0016,V-016,2027-01-10,GA,6400,Facilities services,1,9157.71,9157.71,Requester (budget owner),Budget approver,OPEN
+PO-0017,V-013,2026-11-17,GA,6500,Policy premium,1,28900.66,28900.66,Requester (budget owner),Budget approver,OPEN
+PO-0018,V-018,2027-01-01,MARKETING,6200,Campaign services,1,36944.85,36944.85,Requester (budget owner),Budget approver,OPEN
+PO-0019,V-017,2027-01-20,RND,6100,Annual subscription seats,10,1171.84,11718.4,Requester (budget owner),Budget approver,OPEN
+PO-0020,V-006,2027-01-18,MARKETING,6200,Campaign services,1,22873.82,22873.82,Requester (budget owner),Budget approver,OPEN
+PO-0021,V-011,2027-01-02,GA,6400,Facilities services,1,7358.34,7358.34,Requester (budget owner),Budget approver,OPEN
+PO-0022,V-006,2026-11-16,MARKETING,6200,Campaign services,1,34417.22,34417.22,Requester (budget owner),Budget approver,OPEN
+PO-0023,V-001,2026-12-06,CORP,5000,Committed compute capacity,1,72402.92,72402.92,Requester (budget owner),Budget approver,OPEN
+PO-0024,V-012,2026-12-23,GA,6400,Facilities services,1,7991.1,7991.1,Requester (budget owner),Budget approver,OPEN
+PO-0025,V-014,2026-12-10,RND,6700,Annual subscription seats,18,1184.86,21327.48,Requester (budget owner),Budget approver,OPEN
+PO-0026,V-011,2026-12-01,GA,6400,Facilities services,1,10274.58,10274.58,Requester (budget owner),Budget approver,OPEN
+PO-0027,V-001,2026-12-16,CORP,5000,Committed compute capacity,1,95704.25,95704.25,Requester (budget owner),Budget approver,OPEN
+PO-0028,V-005,2026-11-26,RND,6100,Developer laptops,3,2615.75,7847.25,Requester (budget owner),Budget approver,OPEN
+PO-0029,V-004,2026-11-24,GA,6100,Annual subscription seats,15,847.61,12714.15,Requester (budget owner),Budget approver,OPEN
+PO-0030,V-012,2026-12-03,GA,6400,Facilities services,1,21692.17,21692.17,Requester (budget owner),Budget approver,OPEN
+PO-0031,V-009,2027-01-05,GA,6500,Advisory hours,14,354.09,4957.26,Requester (budget owner),Budget approver,OPEN
+PO-0032,V-016,2026-11-25,GA,6400,Facilities services,1,4315.17,4315.17,Requester (budget owner),Budget approver,OPEN
+PO-0033,V-014,2026-11-21,RND,6700,Annual subscription seats,15,497.52,7462.8,Requester (budget owner),Budget approver,OPEN
+PO-0034,V-017,2026-11-16,RND,6100,Annual subscription seats,8,492.75,3942.0,Requester (budget owner),Budget approver,OPEN
+PO-0035,V-003,2026-11-23,CORP,5030,Committed compute capacity,1,132918.21,132918.21,Requester (budget owner),Budget approver,OPEN
+PO-0036,V-001,2027-01-25,CORP,5000,Committed compute capacity,1,62944.55,62944.55,Requester (budget owner),Budget approver,OPEN
+PO-0037,V-014,2027-01-14,RND,6700,Annual subscription seats,15,354.37,5315.55,Requester (budget owner),Budget approver,OPEN
+PO-0038,V-007,2026-12-22,MARKETING,6200,Campaign services,1,8999.19,8999.19,Requester (budget owner),Budget approver,OPEN
+PO-0039,V-013,2027-01-09,GA,6500,Policy premium,1,16484.28,16484.28,Requester (budget owner),Budget approver,OPEN
+PO-0040,V-006,2027-01-12,MARKETING,6200,Campaign services,1,21036.24,21036.24,Requester (budget owner),Budget approver,OPEN
+PO-0041,V-004,2027-01-10,GA,6100,Annual subscription seats,9,1172.46,10552.14,Requester (budget owner),Budget approver,OPEN
+PO-0042,V-001,2026-12-03,CORP,5000,Committed compute capacity,1,80365.59,80365.59,Requester (budget owner),Budget approver,OPEN
+PO-0043,V-008,2026-12-07,GA,6500,Advisory hours,20,193.58,3871.6,Requester (budget owner),Budget approver,OPEN
+PO-0044,V-004,2027-01-13,GA,6100,Annual subscription seats,18,1177.67,21198.06,Requester (budget owner),Budget approver,OPEN
+PO-0045,V-007,2026-11-27,MARKETING,6200,Campaign services,1,27600.17,27600.17,Requester (budget owner),Budget approver,OPEN
+PO-0046,V-001,2026-12-28,CORP,5000,Committed compute capacity,1,105569.62,105569.62,Requester (budget owner),Budget approver,OPEN
+PO-0047,V-001,2026-12-05,CORP,5000,Committed compute capacity,1,92321.47,92321.47,Requester (budget owner),Budget approver,OPEN
+PO-0048,V-011,2026-12-29,GA,6400,Facilities services,1,4798.16,4798.16,Requester (budget owner),Budget approver,OPEN
+PO-0049,V-010,2026-11-09,SALES,6300,Group travel booking,1,11947.71,11947.71,Requester (budget owner),Budget approver,OPEN
+PO-0050,V-013,2027-01-07,GA,6500,Policy premium,1,20771.32,20771.32,Requester (budget owner),Budget approver,OPEN
+PO-0051,V-015,2026-11-10,GA,6500,Advisory hours,6,360.34,2162.04,Requester (budget owner),Budget approver,OPEN
+PO-0052,V-001,2026-12-23,CORP,5000,Committed compute capacity,1,63905.71,63905.71,Requester (budget owner),Budget approver,OPEN
+PO-0053,V-003,2026-12-19,CORP,5030,Committed compute capacity,1,126658.14,126658.14,Requester (budget owner),Budget approver,OPEN
+PO-0054,V-014,2027-01-03,RND,6700,Annual subscription seats,8,602.4,4819.2,Requester (budget owner),Budget approver,OPEN
+PO-0055,V-014,2026-11-19,RND,6700,Annual subscription seats,13,472.23,6138.99,Requester (budget owner),Budget approver,OPEN
+PO-0056,V-003,2026-12-14,CORP,5030,Committed compute capacity,1,126927.94,126927.94,Requester (budget owner),Budget approver,OPEN
+PO-0057,V-004,2026-12-29,GA,6100,Annual subscription seats,13,603.11,7840.43,Requester (budget owner),Budget approver,OPEN
+PO-0058,V-001,2026-11-07,CORP,5000,Committed compute capacity,1,81061.18,81061.18,Requester (budget owner),Budget approver,OPEN
+PO-0059,V-015,2026-11-16,GA,6500,Advisory hours,24,318.11,7634.64,Requester (budget owner),Budget approver,OPEN
+PO-0060,V-004,2026-11-05,GA,6100,Annual subscription seats,5,563.25,2816.25,Requester (budget owner),Budget approver,OPEN

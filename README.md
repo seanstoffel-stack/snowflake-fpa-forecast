@@ -268,6 +268,36 @@ model's forward cRPO uses the projected next-12-month consumption, so the two me
 | Storage (< 10 MB) | negligible |
 | **Total for one full run + a few agent questions** | **about 1–2 credits** |
 
+## Finance applications add-on: close, reconciliations, JEs, AP, collections, SOX (files 20-24)
+Synthetic Workday Financials-style extracts for the January 2027 close (`data/ops/`, built by `scripts/generate_ops_data.py`), loaded
+and modeled in two new schemas: `OPS` (finance operations) and `CTRL` (SOX / ITGC evidence). Product roadmap: [`docs/roadmap.md`](docs/roadmap.md).
+
+Run after 00-14: `sql/20_ops_roles_accountadmin.sql` as ACCOUNTADMIN, then `21`, `22`, `23`, `24` as FPA_ADMIN (23 switches to
+FPA_OPS_PREPARER and FPA_OPS_APPROVER for the approval demo). Cortex use is about 40 short calls. The app shows four Operations pages.
+
+### Job description to repo mapping
+| Job description line | What is built here | Where |
+|---|---|---|
+| Own the roadmap, goals, success metrics, prioritized backlog | Roadmap with users, KPIs, value x effort ranking, staged rollout | `docs/roadmap.md` |
+| AI and agentic products for **close automation** | Close calendar, checklist with owner roles, days-to-close KPI and trend | `sql/22` §1, app *Close & controls* |
+| ... **reconciliations** | Bank-to-GL auto-match rules, exceptions queue, AI_CLASSIFY root cause + AI_COMPLETE suggested action, graded against an answer key; intercompany matching | `sql/22` §2, app *Reconciliations* |
+| ... **journal entries** | Rule-based JE anomaly flags with AI review notes; flux review; agent-drafted accruals land in `OPS.JE_PROPOSED`; nothing posts | `sql/22` §3, `sql/23` A |
+| ... **AP** | Three-way match (price and quantity), duplicate invoice detection, AI_EXTRACT invoice capture tied to the ERP record, GRNI accrual candidates | `sql/22` §4, app *Payables & P2P* |
+| ... **collections** | AR aging, priority score, AI dunning emails stored as DRAFT only (no email integration exists) | `sql/22` §5, app *Collections & revenue* |
+| ... **revenue** | Capacity drawdown, expected unused capacity and overage in ASC 606 framing (light) | `sql/22` §6 |
+| ... **forecasting** | Driver model, ML forecast, scenarios (existing files 06-08) | `sql/06`-`08` |
+| Cortex AI, Cortex Agents, Snowflake Intelligence | Cortex AI functions in 09 and 22-23; Cortex Agent in 12. Snowflake Intelligence is not configured | `sql/09`, `sql/12`, `sql/22` |
+| Snowflake on Snowflake: finance data products, Streamlit apps | `OPS` / `CTRL` data products and Streamlit pages in Snowflake | `streamlit/pages/` |
+| SOX, ITGCs, segregation of duties, audit readiness, change management | Controls matrix (14 controls) with automated PASS/FAIL tests; preparer/approver roles; approval procedure that blocks self-approval and logs every attempt; access review from SHOW GRANTS; Git change log and deployed-commit snapshot; agent audit log | `sql/20`, `sql/23` |
+| Process transformation across O2C, P2P, R2R | Modules cover all three; process mining shows where P2P cases wait | `sql/22` §7 |
+| KPIs: cycle time, automation rate, adoption, accuracy, control effectiveness | Days to close, auto-match rate, first-pass match, touchless rate, requisition-to-pay days, AI accuracy vs answer key, controls passing. Adoption is not measured (no real users) | `sql/22`, `sql/24` |
+| Bonus: process mining, RPA, workflow orchestration | Process mining lite on a P2P event log; stream + task orchestration in 04. No RPA | `sql/22` §7, `sql/04` |
+| Lead a team; manage ERP vendors and partners | Not demonstrable in a repo; the roadmap describes the operating model | `docs/roadmap.md` |
+
+**Expected results (`sql/24_verify_ops.sql`):** every row PASS. Highlights: 43 of 49 bank items auto-matched with 6 exceptions; 10 AP
+match exceptions and 3 duplicate pairs; 8 agent-drafted accruals totaling 425,687.96; one approved, one rejected, one self-approval
+blocked; 9 of 14 controls pass and the 5 seeded failures are caught.
+
 ## Optional: Marketplace data
 Free public listings (for example, macroeconomic or exchange-rate data sets) can be added from
 **Data Products › Marketplace** and joined to drivers (e.g., FX for EU price-per-credit uplift). This repo does not

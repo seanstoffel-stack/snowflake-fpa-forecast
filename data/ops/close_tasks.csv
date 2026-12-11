@@ -1,0 +1,26 @@
+TASK_ID,PERIOD,BUSINESS_DAY,WORKSTREAM,TASK_NAME,OWNER_ROLE,DUE_DATE,STATUS,COMPLETED_DATE,KEY_CONTROL
+CT-01,2027-01-01,-2,Pre-close,Lock purchasing cutoff and send accrual requests,AP manager,2027-01-27,COMPLETE,2027-01-27,N
+CT-02,2027-01-01,-1,Pre-close,Confirm hosting usage statements received,Senior accountant,2027-01-28,COMPLETE,2027-01-28,N
+CT-03,2027-01-01,1,Cash,Bank reconciliation - operating account,Staff accountant,2027-02-01,COMPLETE,2027-02-01,Y
+CT-04,2027-01-01,1,Revenue,Load consumption usage and price per credit,Revenue accountant,2027-02-01,COMPLETE,2027-01-31,Y
+CT-05,2027-01-01,1,AP,Three-way match exceptions cleared,AP specialist,2027-02-01,COMPLETE,2027-01-31,N
+CT-06,2027-01-01,1,Payroll,Book payroll and benefits,Staff accountant,2027-02-01,COMPLETE,2027-01-31,N
+CT-07,2027-01-01,2,Revenue,Consumption revenue and overage billing review,Revenue accountant,2027-02-02,COMPLETE,2027-02-02,Y
+CT-08,2027-01-01,2,Accruals,GRNI and services accruals,Senior accountant,2027-02-02,COMPLETE,2027-02-02,N
+CT-09,2027-01-01,2,AR,Cash application and unapplied cash review,AR / collections analyst,2027-02-02,COMPLETE,2027-02-02,N
+CT-10,2027-01-01,2,Equity,Stock-based compensation expense,Senior accountant,2027-02-02,COMPLETE,2027-02-01,N
+CT-11,2027-01-01,3,Revenue,Deferred revenue roll-forward and RPO,Revenue accountant,2027-02-03,COMPLETE,2027-02-03,Y
+CT-12,2027-01-01,3,Intercompany,Intercompany recharges and matching,Senior accountant,2027-02-03,COMPLETE,2027-02-02,Y
+CT-13,2027-01-01,3,Fixed assets,Depreciation and capitalized software,Staff accountant,2027-02-03,COMPLETE,2027-02-03,N
+CT-14,2027-01-01,3,Accruals,Hosting cost accrual true-up,Senior accountant,2027-02-03,LATE,,N
+CT-15,2027-01-01,4,Reconciliations,"Balance sheet reconciliations (cash, AR, AP, prepaid)",Staff accountant,2027-02-04,IN_PROGRESS,,Y
+CT-16,2027-01-01,4,Revenue,ASC 606 review: capacity drawdown and rollover,Revenue accountant,2027-02-04,IN_PROGRESS,,Y
+CT-17,2027-01-01,4,Intercompany,Intercompany eliminations,Assistant controller,2027-02-04,IN_PROGRESS,,Y
+CT-18,2027-01-01,5,Review,Flux review: P&L and balance sheet vs prior month,Assistant controller,2027-02-05,NOT_STARTED,,Y
+CT-19,2027-01-01,5,Tax,Income tax provision,Tax manager,2027-02-05,NOT_STARTED,,N
+CT-20,2027-01-01,5,Treasury,Cash forecast update,Treasury analyst,2027-02-05,NOT_STARTED,,N
+CT-21,2027-01-01,6,Reporting,GAAP to non-GAAP reconciliation,FP&A manager,2027-02-08,NOT_STARTED,,N
+CT-22,2027-01-01,6,Review,Journal entry review and sign-off,Controller,2027-02-08,NOT_STARTED,,Y
+CT-23,2027-01-01,7,Reporting,Flash P&L and KPI pack to CFO,FP&A manager,2027-02-09,NOT_STARTED,,N
+CT-24,2027-01-01,7,SOX,Control evidence pack for the quarter,SOX / internal controls lead,2027-02-09,NOT_STARTED,,Y
+CT-25,2027-01-01,8,Close,Lock period in the ERP,Controller,2027-02-10,NOT_STARTED,,N

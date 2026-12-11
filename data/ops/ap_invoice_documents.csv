@@ -1,0 +1,57 @@
+INVOICE_ID,DOCUMENT_TEXT
+INV-01001,"Coho Workplace Supplies
+INVOICE  No. 012-8001
+Invoice date: 2026-11-21   Payment terms: Net 30
+Bill to: Snowflake Jr. (Demo), Accounts Payable
+PO reference: PO-0001
+Description: Facilities services  Qty 1 @ 18909.07 USD
+Subtotal 18909.07 USD  Tax 0.00  TOTAL DUE 18909.07 USD
+Remit by ACH. Questions: billing desk."
+INV-01002,"Margie's Travel
+INVOICE  No. 010-8002
+Invoice date: 2026-12-08   Payment terms: Net 15
+Bill to: Snowflake Jr. (Demo), Accounts Payable
+PO reference: PO-0002
+Description: Group travel booking  Qty 1 @ 7283.07 USD
+Subtotal 7283.07 USD  Tax 0.00  TOTAL DUE 7283.07 USD
+Remit by ACH. Questions: billing desk."
+INV-01003,"Cloud Infrastructure Provider A
+INVOICE  No. 001-8003
+Invoice date: 2027-01-17   Payment terms: Net 30
+Bill to: Snowflake Jr. (Demo), Accounts Payable
+PO reference: PO-0003
+Description: Committed compute capacity  Qty 1 @ 139247.57 USD
+Subtotal 139247.57 USD  Tax 0.00  TOTAL DUE 139247.57 USD
+Remit by ACH. Questions: billing desk."
+INV-01004,"Lucerne Legal LLP
+INVOICE  No. 009-8004
+Invoice date: 2027-01-14   Payment terms: Net 30
+Bill to: Snowflake Jr. (Demo), Accounts Payable
+PO reference: PO-0004
+Description: Advisory hours  Qty 25 @ 403.67 USD
+Subtotal 10091.75 USD  Tax 0.00  TOTAL DUE 10091.75 USD
+Remit by ACH. Questions: billing desk."
+INV-01005,"Fabrikam Software
+INVOICE  No. 004-8005
+Invoice date: 2027-01-30   Payment terms: Net 30
+Bill to: Snowflake Jr. (Demo), Accounts Payable
+PO reference: PO-0005
+Description: Annual subscription seats  Qty 1 @ 944.82 USD
+Subtotal 944.82 USD  Tax 0.00  TOTAL DUE 944.82 USD
+Remit by ACH. Questions: billing desk."
+INV-01006,"Alpine Office Space
+INVOICE  No. 011-8006
+Invoice date: 2026-12-15   Payment terms: Net 30
+Bill to: Snowflake Jr. (Demo), Accounts Payable
+PO reference: PO-0006
+Description: Facilities services  Qty 1 @ 8618.02 USD
+Subtotal 8618.02 USD  Tax 0.00  TOTAL DUE 8618.02 USD
+Remit by ACH. Questions: billing desk."
+INV-01055,"Wingtip Security Tools
+INVOICE  No. 017-8030
+Invoice date: 2026-12-06   Payment terms: Net 30
+Bill to: Snowflake Jr. (Demo), Accounts Payable
+PO reference: PO-0034
+Description: Annual subscription seats  Qty 8 @ 492.75 USD
+Subtotal 3942.00 USD  Tax 0.00  TOTAL DUE 3942.00 USD
+Remit by ACH. Questions: billing desk."

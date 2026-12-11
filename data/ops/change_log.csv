@@ -1,0 +1,11 @@
+COMMIT_HASH,COMMITTED_AT,AUTHOR,SUBJECT,FILES_CHANGED,TOUCHES_PRODUCTION
+aa9763e47d5b7190dce20f8eef2fd3f9fa38aae2,2026-12-11T12:57:02-08:00,seanstoffel-stack,"streamlit: shared theme module (CSS, number formatting, sidebar filters, grids)",1,True
+7c479e8cd25ec26c904f7bf2fb0e57195e5f1958,2026-12-11T12:29:02-08:00,seanstoffel-stack,streamlit: pin streamlit=1.50.0 (needs chat_input and hide_index),1,True
+6460c820884324b5045a5f1b2c027837ccb95160,2026-12-11T12:21:52-08:00,seanstoffel-stack,streamlit: drop python/streamlit pins from environment.yml (warehouse runtime supplies them),1,True
+43e13390e543e642a61b5c756564306b956c817b,2026-12-11T12:09:09-08:00,seanstoffel-stack,"Pin Streamlit warehouse runtime, add pyproject.toml; wait for task before refreshing the dynamic table; verify refreshes first",8,True
+29d09789b1560b89e5b76a0cacea65b18919a2df,2026-12-11T11:53:50-08:00,seanstoffel-stack,06: put COMMENT before EXECUTE AS (Snowflake clause order),2,True
+7b9dd14cfe21005550ed3bc65c348ea36f153301,2026-12-11T11:47:22-08:00,seanstoffel-stack,Fill in GitHub owner for the public Git repo; make the integration re-runnable,3,True
+e52f006999b2fa2bc7ec272a7b20d94955c750ab,2026-12-11T11:41:01-08:00,seanstoffel-stack,"Add GAAP vs non-GAAP P&L, reconciliation bridge and filters; calibrate to Q3 FY27 release; Feb-Jan fiscal year",38,True
+e5055b789d55457519f97593621506aaf9a3fe6d,2026-12-11T11:27:07-08:00,seanstoffel-stack,Rework demo company to a consumption business model (Snowflake Jr. demo); Sean Stoffel as author,43,True
+f8c55055451fe820dcaaee0fd3f8595e4eff4150,2026-12-11T11:02:48-08:00,seanstoffel-stack,Remove pending author-line placeholder,1,False
+1fdb1be099836be3feab1c9576219ba95638a510,2026-12-11T11:01:37-08:00,seanstoffel-stack,"Snowflake FP&A forecast demo: synthetic data, SQL 00-14, Snowpark model, ML, Cortex AI, agent, Streamlit",42,True
