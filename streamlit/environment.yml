@@ -1,12 +1,9 @@
-# Warehouse runtime dependencies (conda, Snowflake Anaconda channel only).
+# Warehouse runtime dependencies (Snowflake Anaconda channel).
 # Used because sql/13 pins RUNTIME_NAME = 'SYSTEM$WAREHOUSE_RUNTIME'.
+# Streamlit, Python and Snowpark versions are supplied by the runtime, so they are not pinned here.
 name: fpa_app
 channels:
-  - https://repo.anaconda.com/pkgs/snowflake
-  - nodefaults
+  - snowflake
 dependencies:
-  - python=3.11
-  - streamlit=1.52.2
   - pandas
   - altair
-  - snowflake-snowpark-python
