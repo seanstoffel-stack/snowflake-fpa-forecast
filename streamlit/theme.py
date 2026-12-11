@@ -1,0 +1,374 @@
+"""Shared look and feel for the FP&A Copilot app (Streamlit in Snowflake, streamlit 1.50).
+
+Every page imports this module:
+    import theme as T
+    T.page_header("Close calendar", "Operations")
+    f = T.get_filters()                      # global sidebar filters (set once in fpa_app.py)
+    df = T.run_query("SELECT ... WHERE fiscal_year = ?", [f.fiscal_year])
+    T.render_grid(df, label_col="line", value_cols=[...], unit=f.unit)
+
+Rules kept here so every page follows them:
+  * SQL text is never shown in the UI. run_query() returns an empty frame on error (no tracebacks).
+  * All dynamic text placed in HTML goes through html.escape().
+  * Numbers: thousands separators, negatives in parentheses, right-aligned.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import html
+from dataclasses import dataclass
+from typing import Iterable, Optional, Sequence
+
+import pandas as pd
+import streamlit as st
+
+APP_TITLE = "Snowflake Jr. Planning"
+COMPANY = "Snowflake Jr. (Demo)"
+
+# ---------------------------------------------------------------- colors (navy / blue on white and light grey)
+NAVY = "#0B2545"
+BLUE = "#1F6FB2"
+SKY = "#29B5E8"
+TEAL = "#2A9D8F"
+AMBER = "#E9A23B"
+RED = "#C0392B"
+GREEN = "#2E8B57"
+GREY = "#8A94A6"
+LIGHT = "#F4F6F9"
+BORDER = "#DDE3EA"
+TEXT = "#1D2733"
+PALETTE = [BLUE, SKY, TEAL, AMBER, "#6C5B7B", GREY, "#3D5A80", "#98C1D9"]
+VERSION_COLORS = {"Actual": NAVY, "Budget FY2027": GREY, "Working Forecast": BLUE, "Scenario": AMBER}
+
+# ---------------------------------------------------------------- versions, fiscal calendar, departments
+VERSIONS = {                       # label -> version code in PLAN.FCT_PNL / CORE.V_GL_PNL
+    "Actual": "ACTUAL",
+    "Budget FY2027": "BUDGET_FY2027",
+    "Working Forecast": "FORECAST_BASE",
+}
+DEPARTMENTS = {
+    "All departments": None,
+    "Sales": "SALES", "Marketing": "MARKETING", "Research & Development": "RND",
+    "General & Administrative": "GA", "Customer Support & SRE": "SUPPORT", "Professional Services": "PROSERV",
+}
+DEPT_NAMES = {v: k for k, v in DEPARTMENTS.items() if v}
+DEPT_NAMES["CORP"] = "Corporate"
+UNITS = {"$": 1.0, "$K": 1_000.0, "$M": 1_000_000.0}
+BASES = {"GAAP": "GAAP", "Non-GAAP": "NON_GAAP", "Side by side": "BOTH"}
+GRAINS = ("Month", "Quarter", "Year")
+FISCAL_YEARS = (2024, 2025, 2026, 2027, 2028, 2029, 2030)
+
+
+def fiscal_year(d) -> int:
+    """Fiscal year ends Jan 31: Feb 2026 - Jan 2027 is FY2027."""
+    d = pd.Timestamp(d)
+    return d.year + 1 if d.month >= 2 else d.year
+
+
+def fiscal_quarter(d) -> int:
+    d = pd.Timestamp(d)
+    return ((d.month - 2) % 12) // 3 + 1
+
+
+def period_label(d, grain: str = "Month") -> str:
+    d = pd.Timestamp(d)
+    fy = fiscal_year(d)
+    if grain == "Year":
+        return "FY%d" % fy
+    if grain == "Quarter":
+        return "Q%d FY%s" % (fiscal_quarter(d), str(fy)[2:])
+    return d.strftime("%b %Y")
+
+
+def add_period_columns(df: pd.DataFrame, date_col: str = "PERIOD") -> pd.DataFrame:
+    """Adds FY, FQ, and sortable labels for the three time grains."""
+    out = df.copy()
+    p = pd.to_datetime(out[date_col])
+    out[date_col] = p
+    out["FY"] = p.map(fiscal_year)
+    out["FQ"] = p.map(fiscal_quarter)
+    out["LBL_MONTH"] = p.dt.strftime("%b %Y")
+    out["LBL_QUARTER"] = "Q" + out["FQ"].astype(str) + " FY" + out["FY"].astype(str).str[2:]
+    out["LBL_YEAR"] = "FY" + out["FY"].astype(str)
+    return out
+
+
+# ---------------------------------------------------------------- number formatting
+def fmt_num(x, unit: str = "$", decimals: Optional[int] = None, prefix: bool = True) -> str:
+    """1234567 -> '$1,234,567' / '$1,235K' / '$1.2M'; negatives in parentheses; blanks for NaN."""
+    if x is None or (isinstance(x, float) and pd.isna(x)):
+        return ""
+    try:
+        v = float(x) / UNITS.get(unit, 1.0)
+    except (TypeError, ValueError):
+        return html.escape(str(x))
+    if decimals is None:
+        decimals = 1 if unit == "$M" else 0
+    s = f"{abs(v):,.{decimals}f}"
+    if s.strip("0.,") == "":
+        return "–"
+    suffix = {"$K": "K", "$M": "M"}.get(unit, "")
+    s = ("$" if prefix else "") + s + suffix
+    return f"({s})" if v < 0 else s
+
+
+def fmt_count(x, decimals: int = 0) -> str:
+    if x is None or (isinstance(x, float) and pd.isna(x)):
+        return ""
+    v = float(x)
+    s = f"{abs(v):,.{decimals}f}"
+    return f"({s})" if v < 0 else s
+
+
+def fmt_pct(x, decimals: int = 1) -> str:
+    if x is None or (isinstance(x, float) and pd.isna(x)):
+        return ""
+    v = float(x) * 100
+    s = f"{abs(v):,.{decimals}f}%"
+    return f"({s})" if v < 0 else s
+
+
+def md_safe(text) -> str:
+    """Escape text for st.markdown: dollar signs would otherwise render as LaTeX."""
+    return str(text).replace("\\", "\\\\").replace("$", "\\$")
+
+
+# ---------------------------------------------------------------- CSS
+_CSS = """
+<style>
+html, body, [class*="css"], .stApp { font-family: "Inter", "Segoe UI", -apple-system, Helvetica, Arial, sans-serif; color: %(TEXT)s; }
+.stApp { background: #FFFFFF; }
+[data-testid="stHeader"] { background: %(NAVY)s; height: 3rem; }
+[data-testid="stToolbar"] { right: 1rem; }
+[data-testid="stToolbar"] * { color: #FFFFFF !important; }
+.block-container { padding-top: 3.6rem !important; padding-bottom: 2rem; max-width: 1500px; }
+section[data-testid="stSidebar"] { background: %(LIGHT)s; border-right: 1px solid %(BORDER)s; }
+section[data-testid="stSidebar"] .stMarkdown p { font-size: 0.82rem; }
+[data-testid="stSidebarNav"] a span, [data-testid="stSidebarNavLink"] span { font-size: 0.9rem; }
+[data-testid="stSidebarNavSeparator"] { margin: 0.3rem 0; }
+[data-testid="stNavSectionHeader"] { color: %(NAVY)s; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; font-size: 0.72rem; }
+h1, h2, h3 { color: %(NAVY)s; font-weight: 650; letter-spacing: -0.01em; }
+h3 { font-size: 1.05rem; margin-top: .6rem; }
+.sj-appbar { position: fixed; top: 0; left: 0; right: 0; height: 3rem; z-index: 999990; display: flex; align-items: center;
+  padding: 0 1.2rem; background: %(NAVY)s; color: #FFFFFF; font-size: 0.95rem; pointer-events: none; }
+.sj-appbar b { font-weight: 700; letter-spacing: .02em; }
+.sj-appbar .sj-dot { color: %(SKY)s; margin: 0 .55rem; }
+.sj-appbar .sj-tag { margin-left: .8rem; font-size: .72rem; background: rgba(255,255,255,.14); padding: 2px 8px; border-radius: 10px; }
+.sj-title { display: flex; align-items: baseline; gap: .8rem; border-bottom: 1px solid %(BORDER)s; padding-bottom: .4rem; margin-bottom: .8rem; }
+.sj-title h1 { font-size: 1.45rem; margin: 0; padding: 0; color: %(NAVY)s; }
+.sj-title .sj-crumb { color: %(GREY)s; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
+.sj-title .sj-ctx { margin-left: auto; color: %(GREY)s; font-size: .8rem; }
+.sj-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .7rem; margin: .2rem 0 1rem 0; }
+.sj-tile { background: #FFFFFF; border: 1px solid %(BORDER)s; border-top: 3px solid %(BLUE)s; border-radius: 6px; padding: .65rem .8rem; }
+.sj-tile .l { font-size: .72rem; color: %(GREY)s; text-transform: uppercase; letter-spacing: .04em; }
+.sj-tile .v { font-size: 1.35rem; font-weight: 650; color: %(NAVY)s; margin-top: .15rem; font-variant-numeric: tabular-nums; }
+.sj-tile .d { font-size: .75rem; margin-top: .1rem; color: %(GREY)s; }
+.sj-tile .d.up { color: %(GREEN)s; } .sj-tile .d.down { color: %(RED)s; }
+.sj-card { background: #FFFFFF; border: 1px solid %(BORDER)s; border-radius: 6px; padding: .6rem .8rem .3rem .8rem; margin-bottom: .8rem; }
+.sj-card-title { font-weight: 650; color: %(NAVY)s; font-size: .92rem; margin-bottom: .2rem; }
+.sj-note { color: %(GREY)s; font-size: .78rem; }
+.sj-empty { border: 1px dashed %(BORDER)s; border-radius: 6px; padding: 1.2rem; color: %(GREY)s; text-align: center; background: %(LIGHT)s; }
+.sj-grid-wrap { overflow-x: auto; border: 1px solid %(BORDER)s; border-radius: 6px; margin-bottom: .8rem; }
+table.sj-grid { border-collapse: collapse; width: 100%%; font-size: .82rem; font-variant-numeric: tabular-nums; }
+table.sj-grid th { position: sticky; top: 0; background: %(NAVY)s; color: #FFFFFF; font-weight: 600; text-align: right;
+  padding: .45rem .6rem; white-space: nowrap; border-right: 1px solid rgba(255,255,255,.12); }
+table.sj-grid th:first-child { text-align: left; min-width: 260px; }
+table.sj-grid td { padding: .32rem .6rem; text-align: right; white-space: nowrap; border-bottom: 1px solid #EEF1F5; }
+table.sj-grid td:first-child { text-align: left; }
+table.sj-grid tr:nth-child(even) td { background: #FAFBFC; }
+table.sj-grid tr.sub td { font-weight: 700; background: #EEF3F9 !important; border-top: 1px solid #C9D6E5; }
+table.sj-grid tr.tot td { font-weight: 700; background: #DCE8F5 !important; border-top: 2px solid %(NAVY)s; }
+table.sj-grid tr.hdr td { font-weight: 700; color: %(NAVY)s; background: #FFFFFF !important; padding-top: .55rem; }
+table.sj-grid tr.pct td { color: %(GREY)s; font-style: italic; }
+table.sj-grid td.neg { color: %(RED)s; }
+table.sj-grid td.col-tot, table.sj-grid th.col-tot { border-left: 2px solid %(BORDER)s; font-weight: 650; }
+.stTabs [data-baseweb="tab-list"] { gap: 0; border-bottom: 1px solid %(BORDER)s; }
+.stTabs [data-baseweb="tab"] { padding: .4rem 1rem; font-size: .88rem; }
+.stTabs [aria-selected="true"] { color: %(BLUE)s !important; }
+div[data-testid="stMetric"] { background: #FFFFFF; border: 1px solid %(BORDER)s; border-radius: 6px; padding: .5rem .7rem; }
+.stButton button, .stDownloadButton button { border-radius: 4px; }
+div[data-testid="stExpander"] details { border-color: %(BORDER)s; }
+</style>
+""" % dict(NAVY=NAVY, BLUE=BLUE, SKY=SKY, LIGHT=LIGHT, BORDER=BORDER, TEXT=TEXT, GREY=GREY, GREEN=GREEN, RED=RED)
+
+
+def inject_css() -> None:
+    st.markdown(_CSS, unsafe_allow_html=True)
+    st.markdown('<div class="sj-appbar"><b>%s</b><span class="sj-dot">|</span>Planning &amp; Operations'
+                '<span class="sj-tag">synthetic data</span></div>' % html.escape(APP_TITLE), unsafe_allow_html=True)
+
+
+def page_header(title: str, section: str = "", context: str = "") -> None:
+    """Page title bar: section crumb, title, and a right-aligned context string (e.g. version and year)."""
+    st.markdown(
+        '<div class="sj-title"><span class="sj-crumb">%s</span><h1>%s</h1><span class="sj-ctx">%s</span></div>'
+        % (html.escape(section), html.escape(title), html.escape(context)), unsafe_allow_html=True)
+
+
+def note(text: str) -> None:
+    st.markdown('<div class="sj-note">%s</div>' % html.escape(text), unsafe_allow_html=True)
+
+
+def empty_state(message: str = "No data for the selected filters.") -> None:
+    st.markdown('<div class="sj-empty">%s</div>' % html.escape(message), unsafe_allow_html=True)
+
+
+def card_title(text: str) -> None:
+    st.markdown('<div class="sj-card-title">%s</div>' % html.escape(text), unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------- KPI tiles
+def kpi_tiles(tiles: Sequence[dict]) -> None:
+    """tiles: [{"label": "Revenue", "value": "$48.3M", "delta": "+35% YoY", "good": True}, ...]"""
+    parts = []
+    for t in tiles:
+        cls = "" if t.get("good") is None else ("up" if t["good"] else "down")
+        parts.append('<div class="sj-tile"><div class="l">%s</div><div class="v">%s</div><div class="d %s">%s</div></div>'
+                     % (html.escape(str(t.get("label", ""))), html.escape(str(t.get("value", ""))), cls,
+                        html.escape(str(t.get("delta", "") or "&nbsp;")).replace("&amp;nbsp;", "&nbsp;")))
+    st.markdown('<div class="sj-tiles">%s</div>' % "".join(parts), unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------- report grid (accounts as rows, periods as columns)
+def grid_html(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], unit: str = "$",
+              level_col: Optional[str] = None, style_col: Optional[str] = None,
+              fmt_col: Optional[str] = None, total_cols: Iterable[str] = (), max_height: int = 620) -> str:
+    """Render a finance grid.
+
+    level_col: indent level (0, 1, 2) for the account hierarchy.
+    style_col: row style: '' (detail), 'hdr' (section header), 'sub' (bold subtotal), 'tot' (grand total), 'pct' (ratio row).
+    fmt_col:   per-row format: 'money' (default), 'pct', 'count'.
+    total_cols: columns to separate with a left border (e.g. 'Total').
+    """
+    total_cols = set(total_cols)
+    head = "".join('<th class="%s">%s</th>' % ("col-tot" if c in total_cols else "", html.escape(str(c)))
+                   for c in [label_col] + list(value_cols))
+    body = []
+    for _, r in df.iterrows():
+        style = str(r[style_col]) if style_col and pd.notna(r.get(style_col)) else ""
+        fmt = str(r[fmt_col]) if fmt_col and pd.notna(r.get(fmt_col)) else "money"
+        lvl = int(r[level_col]) if level_col and pd.notna(r.get(level_col)) else 0
+        cells = ['<td style="padding-left:%.1frem">%s</td>' % (0.6 + 1.1 * lvl, html.escape(str(r[label_col])))]
+        for c in value_cols:
+            v = r[c]
+            if style == "hdr":
+                txt = ""
+            elif fmt == "pct":
+                txt = fmt_pct(v)
+            elif fmt == "count":
+                txt = fmt_count(v, 1 if (pd.notna(v) and float(v) % 1) else 0)
+            else:
+                txt = fmt_num(v, unit)
+            neg = pd.notna(v) and style != "hdr" and isinstance(v, (int, float)) and float(v) < 0
+            cls = " ".join(x for x in ("neg" if neg else "", "col-tot" if c in total_cols else "") if x)
+            cells.append('<td class="%s">%s</td>' % (cls, html.escape(txt)))
+        body.append('<tr class="%s">%s</tr>' % (html.escape(style), "".join(cells)))
+    return ('<div class="sj-grid-wrap" style="max-height:%dpx"><table class="sj-grid"><thead><tr>%s</tr></thead>'
+            '<tbody>%s</tbody></table></div>' % (max_height, head, "".join(body)))
+
+
+def render_grid(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], **kw) -> None:
+    if df is None or df.empty:
+        empty_state()
+        return
+    st.markdown(grid_html(df, label_col, value_cols, **kw), unsafe_allow_html=True)
+
+
+def money_column(label: str, unit: str = "$"):
+    """st.column_config for a plain st.dataframe money column (no parentheses support in column_config)."""
+    fmt = {"$": "$%,.0f", "$K": "$%,.0fK", "$M": "$%,.1fM"}[unit]
+    return st.column_config.NumberColumn(label, format=fmt)
+
+
+# ---------------------------------------------------------------- charts
+def style_chart(chart, height: int = 280):
+    """Consistent Altair styling: no chart junk, light gridlines, app fonts."""
+    return (chart.properties(height=height)
+            .configure_view(strokeWidth=0)
+            .configure_axis(labelColor=TEXT, titleColor=GREY, labelFontSize=11, titleFontSize=11,
+                            gridColor="#EEF1F5", domainColor=BORDER, tickColor=BORDER, titleFontWeight="normal")
+            .configure_legend(orient="top", title=None, labelFontSize=11, symbolType="square")
+            .configure_title(fontSize=13, color=NAVY, anchor="start", fontWeight=600))
+
+
+def axis_format(unit: str) -> str:
+    return {"$": "$,.0f", "$K": "$,.0f", "$M": "$,.1f"}[unit]
+
+
+# ---------------------------------------------------------------- session and data access
+def get_session():
+    """Warehouse runtime: the active Snowpark session. Container runtime: st.connection('snowflake')."""
+    if "_sj_session" not in st.session_state:
+        try:
+            from snowflake.snowpark.context import get_active_session
+            st.session_state["_sj_session"] = get_active_session()
+        except Exception:
+            st.session_state["_sj_session"] = st.connection("snowflake").session()
+    return st.session_state["_sj_session"]
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _cached_query(sql: str, params: tuple) -> pd.DataFrame:
+    return get_session().sql(sql, params=list(params) if params else None).to_pandas()
+
+
+def run_query(sql: str, params: Optional[Sequence] = None) -> pd.DataFrame:
+    """Cached, bind-parameter query. Never raises to the UI: returns an empty frame on any error."""
+    try:
+        df = _cached_query(sql, tuple(params) if params else ())
+        df.columns = [str(c).upper() for c in df.columns]
+        return df
+    except Exception:
+        return pd.DataFrame()
+
+
+# ---------------------------------------------------------------- global filters (left sidebar)
+@dataclass
+class Filters:
+    version_label: str = "Actual"
+    version: str = "ACTUAL"
+    fiscal_year: int = 2027
+    grain: str = "Month"
+    dept_label: str = "All departments"
+    dept: Optional[str] = None
+    basis_label: str = "GAAP"
+    basis: str = "GAAP"
+    unit: str = "$K"
+
+    @property
+    def context(self) -> str:
+        return "%s  ·  FY%d  ·  %s  ·  %s" % (self.version_label, self.fiscal_year, self.dept_label, self.basis_label)
+
+
+def sidebar_filters(extra_versions: Sequence[str] = ()) -> Filters:
+    """Render the global filters in the sidebar and store them in st.session_state['sj_filters'].
+
+    Called once per run from fpa_app.py, before st.navigation(...).run(), so the values persist across pages.
+    """
+    versions = list(VERSIONS) + [v for v in extra_versions if v not in VERSIONS]
+    sb = st.sidebar
+    sb.markdown('<div class="sj-note" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700;'
+                'color:%s">Filters</div>' % NAVY, unsafe_allow_html=True)
+    ver = sb.selectbox("Version", versions, key="g_version")
+    fy_default = 2028 if ver in ("Working Forecast",) or ver not in VERSIONS else 2027
+    years = [y for y in FISCAL_YEARS if (y >= 2028) == (ver not in ("Actual", "Budget FY2027"))] if ver != "Budget FY2027" else [2027]
+    if st.session_state.get("g_fy") not in years:
+        st.session_state["g_fy"] = fy_default if fy_default in years else years[-1]
+    fy = sb.selectbox("Fiscal year", years, key="g_fy", format_func=lambda y: "FY%d  (Feb %d – Jan %d)" % (y, y - 1, y))
+    grain = sb.segmented_control("Time", GRAINS, key="g_grain", default="Month") or "Month"
+    dept_label = sb.selectbox("Level", list(DEPARTMENTS), key="g_dept")
+    basis_label = sb.segmented_control("Basis", list(BASES), key="g_basis", default="GAAP") or "GAAP"
+    unit = sb.segmented_control("Currency", list(UNITS), key="g_unit", default="$K") or "$K"
+    f = Filters(ver, VERSIONS.get(ver, "SCENARIO"), int(fy), grain, dept_label, DEPARTMENTS[dept_label],
+                basis_label, BASES[basis_label], unit)
+    st.session_state["sj_filters"] = f
+    return f
+
+
+def get_filters() -> Filters:
+    """Current global filters (defaults if the sidebar has not been rendered yet)."""
+    return st.session_state.get("sj_filters") or Filters()
+
+
+def as_of() -> str:
+    return "Actuals through Jan 2027 · FY ends Jan 31 · %s" % _dt.date.today().strftime("%b %d, %Y")
