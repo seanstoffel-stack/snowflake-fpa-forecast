@@ -22,7 +22,9 @@ import docs_text  # noqa: E402
 
 ROOT = os.path.join(HERE, "..", "data")
 rng = random.Random(2027)
-MONTHS = [dt.date(2023 + i // 12, i % 12 + 1, 1) for i in range(48)]   # Jan 2023 .. Dec 2026
+MONTHS = [dt.date(2023 + (i + 1) // 12, (i + 1) % 12 + 1, 1) for i in range(48)]   # Feb 2023 .. Jan 2027 = FY2024 .. FY2027
+LAST = MONTHS[-1].isoformat()   # 2027-01-01, the opening month for the forecast
+FY27_START = "2026-02-01"      # fiscal year 2027 = Feb 2026 .. Jan 2027 (Snowflake's fiscal year ends Jan 31)
 # tier: (opening count Jan 2023, new logos per month, steady monthly revenue, annual growth, annual churn)
 TIER = {"SMALL": (70, 3.0, 2200, 0.30, 0.10), "MID": (28, 0.8, 14000, 0.26, 0.05), "LARGE": (6, 0.14, 50000, 0.20, 0.02)}
 EDITION_MIX = (("STANDARD", 0.30), ("ENTERPRISE", 0.50), ("BUSINESS_CRITICAL", 0.20))
@@ -83,7 +85,7 @@ def new_customer(tier, start, age0=0, on_demand=False):
 
 for t, (n0, *_r) in TIER.items():
     for _ in range(n0):
-        new_customer(t, dt.date(2023, 1, 1), age0=rng.randint(6, 30))
+        new_customer(t, MONTHS[0], age0=rng.randint(6, 30))
 OPT_ID = max((c for c in customers if c["tier"] == "LARGE"), key=lambda c: c["steady"])["id"]
 for _ in range(ON_DEMAND):
     new_customer("SMALL", MONTHS[rng.randint(0, 40)], on_demand=True)
@@ -171,7 +173,7 @@ write("capacity_contracts.csv", ["CONTRACT_ID", "CUSTOMER_ID", "START_MONTH", "E
 write("price_list.csv", ["EDITION", "REGION", "LIST_PRICE_PER_CREDIT_USD"],
       [(e, r, round(p * u, 2)) for e, p in fm.LIST_PRICE.items() for r, u in fm.REGION_UPLIFT.items()])
 
-# ------------------------------------------------------------------ employees (100 at Dec 2026)
+# ------------------------------------------------------------------ employees (100 at Jan 2027)
 DEPT_HC = {"SALES": 22, "MARKETING": 8, "RND": 38, "GA": 16, "SUPPORT": 10, "PROSERV": 6}
 TITLES = {"SALES": ["Account Executive", "Solutions Engineer", "Sales Development Rep", "Sales Manager"],
           "MARKETING": ["Product Marketing Manager", "Demand Gen Manager", "Developer Relations"],
@@ -194,6 +196,7 @@ def cloud_cost_mult(cloud, m):
     return 1.08 if (cloud == "AZURE" and m >= "2026-04-01") else 1.0   # see doc CON-OPT-003
 
 
+ACQ_MONTH, RESTR_MONTH = "2025-02-01", "2025-08-01"   # acquisition mid-history; restructuring six months later
 gl, gl_dec, daily = [], [], []
 for m in MONTHS:
     key = m.isoformat()
@@ -207,21 +210,35 @@ for m in MONTHS:
            (key, "4100", "CORP", svc), (key, "5000", "CORP", host), (key, "5010", "CORP", scost),
            (key, "5020", "CORP", tra * 0.70), (key, "5030", "CORP", ai * 0.55 * rng.uniform(0.95, 1.05))]
     month_end = add_months(m, 1) - dt.timedelta(days=1)
+    prodsvc = prod + svc
+    sbc_pct = {"SUPPORT": 0.018 * prod, "PROSERV": 0.27 * svc, "SALES": 0.038 * prodsvc, "MARKETING": 0.025 * prodsvc,
+               "RND": 0.152 * prodsvc, "GA": 0.030 * prodsvc}   # SBC-related charges by function (Q3 FY27 release shape)
     for dept in DEPT_HC:
         active = [e for e in emp if e[2] == dept and e[4] <= month_end.isoformat()]
         pay = sum(e[5] * (1 + e[6]) for e in active) * 1.22 / 12 / (1.035 ** (2026 - m.year))
         acct = {"SUPPORT": "5100", "PROSERV": "5200"}.get(dept, "6000")
         out += [(key, acct, dept, pay * rng.uniform(0.98, 1.02)),
-                (key, "6050", dept, pay * 0.22),
+                (key, "6050", dept, sbc_pct[dept] * rng.uniform(0.97, 1.03)),
                 (key, "6100", dept, len(active) * 500 * rng.uniform(0.9, 1.1)),
                 (key, "6300", dept, len(active) * 420 * rng.uniform(0.6, 1.4)),
                 (key, "6400", dept, len(active) * 750)]
     out += [(key, "6200", "MARKETING", (prod + svc) * 0.05 * rng.uniform(0.8, 1.2)),
             (key, "6500", "GA", 75000 * rng.uniform(0.7, 1.5)),
             (key, "6600", "SALES", prod * 0.045 * rng.uniform(0.7, 1.3)),
-            (key, "6700", "RND", (prod + svc) * 0.02 * rng.uniform(0.9, 1.1))]
+            (key, "6700", "RND", (prod + svc) * 0.02 * rng.uniform(0.9, 1.1)),
+            (key, "7000", "CORP", 30000000 * 0.04 / 12 * rng.uniform(0.95, 1.05)),
+            (key, "7500", "CORP", (prod + svc) * 0.01)]
+    if key >= ACQ_MONTH:   # fictional acquisition of an AI startup: intangibles amortize over 5 years
+        out += [(key, "5300", "CORP", 60000.0), (key, "6800", "SALES", 28000.0), (key, "6800", "RND", 5000.0)]
+    if key == ACQ_MONTH:
+        out += [(key, "7100", "GA", 620000.0)]                         # one-time deal costs
+    elif key > ACQ_MONTH:
+        out += [(key, "7100", "GA", round(rng.uniform(-6000, 14000), 2))]   # small integration items
+    if key == RESTR_MONTH:   # one small restructuring plus an office-exit impairment
+        out += [(key, "7200", "SALES", 180000.0), (key, "7200", "RND", 220000.0), (key, "7200", "GA", 60000.0),
+                (key, "7300", "GA", 150000.0)]
     out = [(a, b, c_, round(v, 2)) for a, b, c_, v in out]
-    (gl_dec if key == "2026-12-01" else gl).extend(out)
+    (gl_dec if key == LAST else gl).extend(out)
     # daily hosting spend by cloud for anomaly detection
     for day_i in range((add_months(m, 1) - m).days):
         day = m + dt.timedelta(days=day_i)
@@ -232,28 +249,28 @@ for m in MONTHS:
             daily.append((day.isoformat(), cl, round(v, 2)))
 HDR = ["PERIOD", "ACCOUNT_ID", "DEPT_ID", "AMOUNT_USD"]
 write("gl_actuals.csv", HDR, gl)
-write("incoming/gl_actuals_2026_12.csv", HDR, gl_dec)
+write("incoming/gl_actuals_2027_01.csv", HDR, gl_dec)
 write("daily_hosting_spend.csv", ["SPEND_DATE", "CLOUD", "AMOUNT_USD"], daily)
 
-# FY2026 budget (set Dec 2025): assumed no optimization event, no Azure price increase, faster R&D hiring
+# FY2027 budget (set Jan 2026): assumed no optimization event, no Azure price increase, faster R&D hiring
 bud = []
 for p_, a, dp, v in gl + gl_dec:
-    if not p_.startswith("2026"):
+    if p_ < FY27_START:
         continue
     f = {"4000": 1.03, "4030": 1.10, "5000": 0.95, "5010": 0.95, "6200": 0.85}.get(a, 1.0)
     if a == "6000" and dp == "RND":
         f = 1.07
     bud.append((p_, a, dp, round(v * f, 2)))
-write("budget_fy2026.csv", HDR, bud)
+write("budget_fy2027.csv", HDR, bud)
 
-# billing-system snapshot of prepaid balances at Dec 31 2026 (feeds deferred revenue and RPO)
+# billing-system snapshot of prepaid balances at Jan 31 2027 (feeds deferred revenue and RPO)
 bal = []
 for c in customers:
     if c["on_demand"] or c["end"] or not c["contracts"]:
         continue
     k = c["contracts"][-1]
-    months_in = (2026 - k["start"].year) * 12 + 12 - k["start"].month   # months elapsed through Dec 2026
-    bal.append((c["id"], k["contract_id"], "2026-12-31", round(c["dr"], 2), round(c["rpo"], 2), k["annual"],
+    months_in = (2027 - k["start"].year) * 12 + 1 - k["start"].month   # months elapsed through Jan 2027
+    bal.append((c["id"], k["contract_id"], "2027-01-31", round(c["dr"], 2), round(c["rpo"], 2), k["annual"],
                 12 - (months_in + 1) % 12 if (months_in + 1) % 12 else 0, k["term"] * 12 - (months_in + 1)))
 write("capacity_balances.csv", ["CUSTOMER_ID", "CONTRACT_ID", "AS_OF_DATE", "PREPAID_BALANCE_USD",
                                 "REMAINING_COMMIT_USD", "ANNUAL_COMMIT_USD", "MONTHS_TO_NEXT_INVOICE",

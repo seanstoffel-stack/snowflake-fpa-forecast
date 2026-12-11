@@ -2,7 +2,7 @@
    09_cortex_ai_functions.sql  --  run as FPA_ADMIN
    Cortex AI SQL functions on FP&A work:
      AI_COMPLETE : CFO-ready variance commentary (structured output) for
-                   FY2026 actual vs budget, grounded only in the numbers.
+                   FY2027 actual vs budget, grounded only in the numbers.
      AI_CLASSIFY : which documents change revenue, hosting cost or neither.
      AI_EXTRACT  : capacity commitment, term, edition, rollover and overage
                    terms from order-form text.
@@ -24,22 +24,22 @@ CREATE OR REPLACE TABLE AI.FPA_DOCUMENTS CHANGE_TRACKING = TRUE AS SELECT * FROM
 CREATE OR REPLACE TABLE AI.CONTRACTS AS SELECT * FROM FPA_LAB.RAW.CONTRACTS;
 
 -- 1) Variance table (deterministic) ------------------------------------
-CREATE OR REPLACE TABLE AI.VARIANCE_FY2026 AS
+CREATE OR REPLACE TABLE AI.VARIANCE_FY2027 AS
 SELECT pnl_line, account_type,
        ROUND(SUM(actual_usd), 2) AS actual_usd,
        ROUND(SUM(budget_usd), 2) AS budget_usd,
        ROUND(SUM(actual_usd) - SUM(budget_usd), 2) AS variance_usd,
        ROUND((SUM(actual_usd) - SUM(budget_usd)) / NULLIF(SUM(budget_usd), 0), 4) AS variance_pct
 FROM FPA_LAB.CORE.DT_PNL_MONTHLY
-WHERE fiscal_year = 2026
+WHERE fiscal_year = 2027
 GROUP BY pnl_line, account_type;
 
-SELECT * FROM AI.VARIANCE_FY2026 ORDER BY ABS(variance_usd) DESC;
+SELECT * FROM AI.VARIANCE_FY2027 ORDER BY ABS(variance_usd) DESC;
 
 -- 2) AI_COMPLETE: commentary for material lines (>2.5% and >100K, per FPA-001) -> 4 lines
 CREATE OR REPLACE TABLE AI.VARIANCE_COMMENTARY AS
 WITH material AS (
-  SELECT * FROM AI.VARIANCE_FY2026 WHERE ABS(variance_pct) > 0.025 AND ABS(variance_usd) > 100000
+  SELECT * FROM AI.VARIANCE_FY2027 WHERE ABS(variance_pct) > 0.025 AND ABS(variance_usd) > 100000
 ),
 notices AS (
   SELECT LISTAGG(doc_id || ': ' || title || ' - ' || body, ' | ') AS doc_context
@@ -48,7 +48,7 @@ notices AS (
 SELECT m.pnl_line, m.actual_usd, m.budget_usd, m.variance_usd, m.variance_pct,
        AI_COMPLETE(
          model => $llm_model,
-         prompt => 'You are an FP&A director writing FY2026 actual-vs-budget commentary for the CFO of a fictional '
+         prompt => 'You are an FP&A director writing FY2027 actual-vs-budget commentary for the CFO of a fictional '
                 || 'consumption-priced cloud data platform company. Revenue is recognized as customers consume credits; '
                 || 'cost of revenue is mostly hyperscaler hosting. Use ONLY the facts given; do not invent numbers. '
                 || 'Revenue lines: positive variance is favorable. Cost lines (COGS, OPEX): positive variance is unfavorable. '

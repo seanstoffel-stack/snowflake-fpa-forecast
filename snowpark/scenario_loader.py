@@ -1,10 +1,5 @@
 """Snowflake-side input loader embedded into sql/06 by scripts/build_snowpark_sql.py (uses names from fpa_model)."""
-COLS = ["PERIOD", "FISCAL_YEAR", "COMPUTE_REV", "STORAGE_REV", "TRANSFER_REV", "AI_REV", "PRODUCT_REV",
-        "SERVICES_REV", "TOTAL_REV", "CREDITS", "STORAGE_TB", "HOSTING_COGS", "AI_COGS", "SUPPORT_COGS",
-        "PRODUCT_COGS", "SERVICES_COGS", "GROSS_PROFIT", "SM_OPEX", "RND_OPEX", "GA_OPEX", "TOTAL_OPEX", "DA",
-        "NONGAAP_OP_INCOME", "SBC", "GAAP_OP_INCOME", "HEADCOUNT", "BILLINGS", "CAPACITY_BILLINGS",
-        "BOOKINGS", "DEFERRED_REV", "RPO", "CRPO", "COLLECTIONS", "CAPEX", "FREE_CASH_FLOW", "ENDING_CASH",
-        "DELTA_DEFERRED_REV", "NRR", "CUSTOMERS_1M", "G2000_CUSTOMERS", "CAPACITY_CUSTOMERS"]
+COLS = OUTPUT_COLUMNS   # defined in fpa_model
 SCENARIO_KEYS = ("optimization_pct", "price_change", "bc_mix_shift", "hosting_cost_change", "ai_ramp",
                  "top_customer_downsell")
 BOUNDS = {"optimization_pct": (-0.5, 0.6), "price_change": (-0.3, 0.3), "bc_mix_shift": (0.0, 1.0),

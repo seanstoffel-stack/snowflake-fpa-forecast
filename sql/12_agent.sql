@@ -28,8 +28,13 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       You support the FP&A team of Snowflake Jr. (Demo), a fictional consumption-priced cloud data platform.
       Customers buy prepaid multi-year capacity (billed annually in advance) or pay on demand, and
       product revenue is recognized as they consume credits (compute), storage and data transfer.
-      For historical actuals, the FY2026 budget, variances, consumption by tier, edition or cloud,
-      RPO, cRPO, NRR, customer counts or the base FY2027-FY2029 forecast use fpa_analyst. For pricing
+      For historical actuals, the FY2027 budget, variances, consumption by tier, edition or cloud,
+      RPO, cRPO, NRR, customer counts, the base FY2028-FY2030 forecast, or the GAAP vs non-GAAP P&L and the
+      GAAP to non-GAAP bridge use fpa_analyst. Snowflake Jr. reports like Snowflake: the fiscal year ends Jan 31
+      (FY2027 = Feb 2026 - Jan 2027; Q3 = Aug-Oct). Non-GAAP excludes SBC-related charges (stock comp plus employer
+      payroll tax on equity), amortization of acquired intangibles, acquisition-related items, restructuring and
+      office-exit impairment. For a bridge, ask fpa_analyst for the reconciliation (measure OPERATING_INCOME,
+      PRODUCT_GROSS_PROFIT, NET_INCOME or FREE_CASH_FLOW) and present GAAP, each adjustment, then non-GAAP. For pricing
       rules, capacity contract terms, consumption-optimization notes or FP&A policy use doc_search.
       For any what-if (consumption optimization or slowdown, price per credit or edition mix change,
       hyperscaler hosting cost change, faster or slower AI usage ramp, or the largest customer
@@ -41,16 +46,18 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       from and cite doc_id for any policy or note. All data is synthetic. Never claim to have changed
       a plan or data; you can only analyze and recommend.
     sample_questions:
-      - question: "What was the FY2026 product revenue variance to budget, and why?"
-      - question: "If customers optimize 15% of compute, what happens to FY2027 product revenue and NRR?"
+      - question: "What was the GAAP to non-GAAP operating income bridge in Q3 FY2027?"
+      - question: "What is our GAAP vs non-GAAP product gross margin and operating margin by fiscal year?"
+      - question: "What was the FY2027 product revenue variance to budget, and why?"
+      - question: "If customers optimize 15% of compute, what happens to FY2028 product revenue and NRR?"
       - question: "What does a 10% hyperscaler cost increase do to product gross margin?"
-      - question: "What is RPO and cRPO at the end of 2026, and how does unused capacity roll over?"
+      - question: "What is RPO and cRPO at the end of FY2027, and how does unused capacity roll over?"
 
   tools:
     - tool_spec:
         type: "cortex_analyst_text_to_sql"
         name: "fpa_analyst"
-        description: "Text-to-SQL over governed data: P&L actuals 2023-2026, FY2026 budget, FY2027-2029 base forecast, monthly consumption by customer tier, edition, cloud and region, and year-end KPIs (NRR, RPO, cRPO, customers over 1M USD)."
+        description: "Text-to-SQL over governed data: GAAP and non-GAAP P&L actuals (FY2024-FY2027), FY2027 budget, FY2028-FY2030 base forecast, the GAAP to non-GAAP bridge by adjustment type, monthly consumption by customer tier, edition, cloud and region, and year-end KPIs (NRR, RPO, cRPO, customers over 1M USD)."
     - tool_spec:
         type: "cortex_search"
         name: "doc_search"
@@ -58,7 +65,7 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
     - tool_spec:
         type: "generic"
         name: "scenario_model"
-        description: "Runs the consumption-driven forecast for a what-if and returns FY2027-FY2029 product revenue, AI revenue, product gross margin, non-GAAP operating margin, free cash flow, RPO, cRPO, NRR, customers over 1M USD and ending cash. Always pass all six inputs; use the plan value for any input the user did not change."
+        description: "Runs the consumption-driven forecast for a what-if and returns FY2028-FY2030 product revenue, AI revenue, product gross margin, non-GAAP operating margin, free cash flow, RPO, cRPO, NRR, customers over 1M USD and ending cash. Always pass all six inputs; use the plan value for any input the user did not change."
         input_schema:
           type: "object"
           properties:
@@ -79,7 +86,7 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
               description: "Speed of the AI services usage ramp: 1 = plan, 2 = twice as fast, 0 = no new AI usage. Plan value 1."
             top_customer_downsell:
               type: "number"
-              description: "Share of the largest customer's consumption lost from month 7 of FY2027, e.g. 0.5; 1 = full churn. Plan value 0."
+              description: "Share of the largest customer's consumption lost from month 7 of FY2028, e.g. 0.5; 1 = full churn. Plan value 0."
           required: ["optimization_pct", "price_change", "bc_mix_shift", "hosting_cost_change", "ai_ramp", "top_customer_downsell"]
 
   tool_resources:
@@ -108,10 +115,10 @@ WITH r AS (
   SELECT TRY_PARSE_JSON(SNOWFLAKE.CORTEX.DATA_AGENT_RUN(
     'FPA_LAB.AI.FPA_AGENT',
     $${"messages": [{"role": "user", "content": [{"type": "text",
-        "text": "If customers optimize 15% of compute, what happens to FY2027 product revenue and NRR versus the base plan?"}]}]}$$
+        "text": "If customers optimize 15% of compute, what happens to FY2028 product revenue and NRR versus the base plan?"}]}]}$$
   )) AS resp
 )
 SELECT c.value:text::STRING AS answer
 FROM r, LATERAL FLATTEN(input => r.resp:content) c
 WHERE c.value:type::STRING = 'text';
--- Expected: FY2027 product revenue about 50.10M vs 57.11M base (about 7.0M lower); NRR about 107% vs 122%.
+-- Expected: FY2028 product revenue about 53.25M vs 60.69M base (about 7.4M lower); NRR about 114% vs 130%; non-GAAP operating margin about 8.3% vs 15.4%.

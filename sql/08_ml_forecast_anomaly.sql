@@ -32,7 +32,7 @@ CREATE OR REPLACE TABLE ML.PRODUCT_REVENUE_FORECAST AS
 SELECT series::STRING AS size_tier, ts::DATE AS period, forecast, lower_bound, upper_bound
 FROM TABLE(ML.PRODUCT_REVENUE_FORECASTER!FORECAST(FORECASTING_PERIODS => 12, CONFIG_OBJECT => {'prediction_interval': 0.9}));
 
--- ML (top-down, statistical) vs driver plan (bottom-up) for FY2027 product revenue
+-- ML (top-down, statistical) vs driver plan (bottom-up) for FY2028 product revenue
 CREATE OR REPLACE VIEW ML.V_ML_VS_PLAN AS
 SELECT p.period,
        p.product_rev                                     AS plan_product_rev,

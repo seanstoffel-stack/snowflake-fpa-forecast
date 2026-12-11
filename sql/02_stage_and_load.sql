@@ -32,7 +32,7 @@ CREATE GIT REPOSITORY IF NOT EXISTS FPA_LAB.GIT.FPA_REPO
 ALTER GIT REPOSITORY FPA_LAB.GIT.FPA_REPO FETCH;
 COPY FILES INTO @FPA_LAB.RAW.LANDING/history/
   FROM @FPA_LAB.GIT.FPA_REPO/branches/main/data/
-  FILES = ('gl_actuals.csv', 'budget_fy2026.csv', 'customers.csv', 'consumption_monthly.csv',
+  FILES = ('gl_actuals.csv', 'budget_fy2027.csv', 'customers.csv', 'consumption_monthly.csv',
            'capacity_contracts.csv', 'capacity_balances.csv', 'price_list.csv', 'daily_hosting_spend.csv',
            'employees.csv', 'drivers.csv', 'opening_balances.csv');
 COPY FILES INTO @FPA_LAB.RAW.LANDING/docs/
@@ -45,7 +45,7 @@ LIST @FPA_LAB.RAW.LANDING;
 CREATE OR REPLACE TABLE RAW.GL_ACTUALS (
   period DATE, account_id VARCHAR(10), dept_id VARCHAR(30), amount_usd NUMBER(18,2),
   _source_file VARCHAR, _loaded_at TIMESTAMP_LTZ DEFAULT CURRENT_TIMESTAMP());
-CREATE OR REPLACE TABLE RAW.BUDGET_FY2026 (period DATE, account_id VARCHAR(10), dept_id VARCHAR(30), amount_usd NUMBER(18,2));
+CREATE OR REPLACE TABLE RAW.BUDGET_FY2027 (period DATE, account_id VARCHAR(10), dept_id VARCHAR(30), amount_usd NUMBER(18,2));
 CREATE OR REPLACE TABLE RAW.CUSTOMERS (customer_id VARCHAR(12), size_tier VARCHAR(10), edition VARCHAR(20), cloud VARCHAR(10),
   region VARCHAR(10), g2000_fictional BOOLEAN, billing_model VARCHAR(12), first_month DATE, churn_month DATE);
 CREATE OR REPLACE TABLE RAW.CONSUMPTION_MONTHLY (month DATE, customer_id VARCHAR(12), compute_credits NUMBER(18,1),
@@ -70,7 +70,7 @@ CREATE OR REPLACE TABLE RAW.CONTRACTS (contract_id VARCHAR, counterparty VARCHAR
 COPY INTO RAW.GL_ACTUALS (period, account_id, dept_id, amount_usd, _source_file)
   FROM (SELECT $1, $2, $3, $4, METADATA$FILENAME FROM @FPA_LAB.RAW.LANDING/history/)
   FILES = ('gl_actuals.csv') ON_ERROR = ABORT_STATEMENT;
-COPY INTO RAW.BUDGET_FY2026          FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('budget_fy2026.csv') ON_ERROR = ABORT_STATEMENT;
+COPY INTO RAW.BUDGET_FY2027          FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('budget_fy2027.csv') ON_ERROR = ABORT_STATEMENT;
 COPY INTO RAW.CUSTOMERS            FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('customers.csv') ON_ERROR = ABORT_STATEMENT;
 COPY INTO RAW.CONSUMPTION_MONTHLY  FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('consumption_monthly.csv') ON_ERROR = ABORT_STATEMENT;
 COPY INTO RAW.CAPACITY_CONTRACTS   FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('capacity_contracts.csv') ON_ERROR = ABORT_STATEMENT;
@@ -84,8 +84,8 @@ COPY INTO RAW.FPA_DOCUMENTS          FROM @FPA_LAB.RAW.LANDING/docs/    FILES = 
 COPY INTO RAW.CONTRACTS              FROM @FPA_LAB.RAW.LANDING/docs/    FILES = ('order_forms.csv') ON_ERROR = ABORT_STATEMENT;
 
 -- Expected row counts (see README > Verify)
-SELECT 'GL_ACTUALS' t, COUNT(*) n FROM RAW.GL_ACTUALS                  -- 2021 (Jan 2023 - Nov 2026)
-UNION ALL SELECT 'BUDGET_FY2026', COUNT(*) FROM RAW.BUDGET_FY2026            -- 516
+SELECT 'GL_ACTUALS' t, COUNT(*) n FROM RAW.GL_ACTUALS                  -- 2211 (Feb 2023 - Dec 2026)
+UNION ALL SELECT 'BUDGET_FY2027', COUNT(*) FROM RAW.BUDGET_FY2027            -- 588
 UNION ALL SELECT 'CUSTOMERS', COUNT(*) FROM RAW.CUSTOMERS                    -- 386
 UNION ALL SELECT 'CONSUMPTION_MONTHLY', COUNT(*) FROM RAW.CONSUMPTION_MONTHLY -- 10277
 UNION ALL SELECT 'CAPACITY_CONTRACTS', COUNT(*) FROM RAW.CAPACITY_CONTRACTS  -- 458
@@ -94,5 +94,5 @@ UNION ALL SELECT 'PRICE_LIST', COUNT(*) FROM RAW.PRICE_LIST                  -- 
 UNION ALL SELECT 'DAILY_HOSTING_SPEND', COUNT(*) FROM RAW.DAILY_HOSTING_SPEND -- 4383
 UNION ALL SELECT 'EMPLOYEES', COUNT(*) FROM RAW.EMPLOYEES                    -- 100
 UNION ALL SELECT 'DRIVERS', COUNT(*) FROM RAW.DRIVERS
-UNION ALL SELECT 'FPA_DOCUMENTS', COUNT(*) FROM RAW.FPA_DOCUMENTS            -- 12
+UNION ALL SELECT 'FPA_DOCUMENTS', COUNT(*) FROM RAW.FPA_DOCUMENTS            -- 14
 UNION ALL SELECT 'CONTRACTS', COUNT(*) FROM RAW.CONTRACTS;                   -- 6 order forms

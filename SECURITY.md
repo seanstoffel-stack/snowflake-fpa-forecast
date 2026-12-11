@@ -2,7 +2,7 @@
 
 This is a public demo built on **synthetic data**. The company ("Snowflake Jr. (Demo)"), its customers,
 contracts, order forms, employees and salaries are all fictional. Names follow Microsoft-style sample
-names (Contoso, Fabrikam, Northwind, ...). The business model is modeled on the consumption model
+names (Contoso, Northwind, Litware, ...). The business model is modeled on the consumption model
 Snowflake describes in its public filings; no Snowflake or customer data is used, and all numbers are synthetic.
 
 Snowflake Jr. is a fictional demo company modeled on Snowflake's publicly described business model; all data is synthetic and it is not affiliated with or endorsed by Snowflake Inc.

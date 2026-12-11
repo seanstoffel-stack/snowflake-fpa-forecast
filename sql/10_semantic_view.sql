@@ -1,35 +1,15 @@
 /* =====================================================================
    10_semantic_view.sql  --  run as FPA_ADMIN
-   Governed layer for Cortex Analyst: actuals, FY2026 budget and the FY2027-29
-   driver forecast in one long table, plus consumption by customer tier,
-   edition and cloud, and year-end KPIs (RPO, cRPO, NRR, $1M customers).
+   Governed layer for Cortex Analyst: the GAAP / non-GAAP P&L (actuals, FY2027
+   budget, FY2028-FY2030 forecast), the GAAP to non-GAAP adjustments and
+   reconciliation, consumption by customer tier / edition / cloud, and
+   year-end KPIs (RPO, cRPO, NRR, $1M customers).
    ===================================================================== */
 USE ROLE FPA_ADMIN;
 USE WAREHOUSE FPA_WH;
 USE SCHEMA FPA_LAB.PLAN;
 
-CREATE OR REPLACE TABLE PLAN.FCT_FINANCIALS AS
-SELECT ROW_NUMBER() OVER (ORDER BY version, period, pnl_line, dept_id) AS row_id, x.*
-FROM (
-SELECT 'ACTUAL' AS version, f.period, YEAR(f.period) AS fiscal_year, a.pnl_line, a.account_type, f.dept_id, f.amount_usd::FLOAT AS amount_usd
-FROM FPA_LAB.CORE.FCT_GL_ACTUALS f JOIN FPA_LAB.CORE.DIM_ACCOUNT a USING (account_id)
-UNION ALL
-SELECT 'BUDGET_FY2026', b.period, YEAR(b.period), a.pnl_line, a.account_type, b.dept_id, b.amount_usd::FLOAT
-FROM FPA_LAB.CORE.FCT_BUDGET b JOIN FPA_LAB.CORE.DIM_ACCOUNT a USING (account_id)
-UNION ALL
-SELECT 'FORECAST_BASE', period, fiscal_year, u.pnl_line, u.account_type, 'CORP', p.amount_usd
-FROM PLAN.FORECAST_BASE
-UNPIVOT INCLUDE NULLS (amount_usd FOR col IN (product_rev, services_rev, product_cogs, services_cogs,
-                                              sm_opex, rnd_opex, ga_opex, sbc)) p
-JOIN (SELECT * FROM VALUES
-        ('PRODUCT_REV','Product revenue','REVENUE'), ('SERVICES_REV','Professional services revenue','REVENUE'),
-        ('PRODUCT_COGS','Cost of product revenue','COGS'), ('SERVICES_COGS','Cost of services revenue','COGS'),
-        ('SM_OPEX','Sales and marketing','OPEX'), ('RND_OPEX','Research and development','OPEX'),
-        ('GA_OPEX','General and administrative','OPEX'), ('SBC','Stock-based compensation','SBC')
-        AS v(col, pnl_line, account_type)) u
-  ON u.col = p.col
-) x;   -- row_id is the surrogate key for the semantic view
--- Note: actuals book people cost by account (People cost / Other opex); the forecast reports by function.
+-- P&L facts (GAAP and non-GAAP, adjustments, reconciliation) are built in 09b: PLAN.FCT_PNL, PLAN.FCT_PNL_ADJUSTMENT, PLAN.PNL_RECON.
 
 CREATE OR REPLACE TABLE PLAN.CONSUMPTION_MONTHLY AS
 SELECT ROW_NUMBER() OVER (ORDER BY month, size_tier, edition, cloud, region, billing_model) AS row_id,
@@ -42,18 +22,18 @@ FROM FPA_LAB.CORE.V_CONSUMPTION_MONTHLY;
 -- Year-end KPIs: actuals from the consumption + contract tables, forecast from FORECAST_BASE
 CREATE OR REPLACE TABLE PLAN.KPI_ANNUAL AS
 WITH t12 AS (
-  SELECT YEAR(month) AS fiscal_year,
+  SELECT YEAR(DATEADD(month, 11, month)) AS fiscal_year,
          COUNT_IF(billing_model = 'CAPACITY' AND t12m_product_rev_usd > 1000000) AS customers_1m,
          COUNT_IF(g2000_fictional) AS g2000_customers
-  FROM FPA_LAB.CORE.V_CUSTOMER_T12M WHERE MONTH(month) = 12 GROUP BY 1
+  FROM FPA_LAB.CORE.V_CUSTOMER_T12M WHERE MONTH(month) = 1 GROUP BY 1   -- fiscal year ends in January
 ), cust_year AS (
-  SELECT f.customer_id, YEAR(f.month) AS fiscal_year, SUM(f.product_rev_usd) AS rev
+  SELECT f.customer_id, YEAR(DATEADD(month, 11, f.month)) AS fiscal_year, SUM(f.product_rev_usd) AS rev
   FROM FPA_LAB.CORE.FCT_CONSUMPTION f JOIN FPA_LAB.CORE.DIM_CUSTOMER c USING (customer_id)
   WHERE c.billing_model = 'CAPACITY' GROUP BY 1, 2
-), nrr AS (   -- cohort = capacity customers active in January of the prior year; churned count as zero
+), nrr AS (   -- cohort = capacity customers active in the first month of the prior fiscal year; churned count as zero
   SELECT y2.fiscal_year, SUM(COALESCE(cy2.rev, 0)) / SUM(cy1.rev) AS nrr
-  FROM (SELECT DISTINCT YEAR(month) AS fiscal_year FROM FPA_LAB.CORE.FCT_CONSUMPTION) y2
-  JOIN FPA_LAB.CORE.FCT_CONSUMPTION j ON j.month = DATE_FROM_PARTS(y2.fiscal_year - 1, 1, 1)
+  FROM (SELECT DISTINCT YEAR(DATEADD(month, 11, month)) AS fiscal_year FROM FPA_LAB.CORE.FCT_CONSUMPTION) y2
+  JOIN FPA_LAB.CORE.FCT_CONSUMPTION j ON j.month = DATE_FROM_PARTS(y2.fiscal_year - 2, 2, 1)   -- Feb of the prior fiscal year
   JOIN FPA_LAB.CORE.DIM_CUSTOMER c ON c.customer_id = j.customer_id AND c.billing_model = 'CAPACITY'
   JOIN cust_year cy1 ON cy1.customer_id = j.customer_id AND cy1.fiscal_year = y2.fiscal_year - 1
   LEFT JOIN cust_year cy2 ON cy2.customer_id = j.customer_id AND cy2.fiscal_year = y2.fiscal_year
@@ -61,8 +41,8 @@ WITH t12 AS (
 )
 SELECT 'ACTUAL' AS version, t.fiscal_year, n.nrr, t.customers_1m::FLOAT AS customers_1m,
        t.g2000_customers::FLOAT AS g2000_customers,
-       IFF(t.fiscal_year = 2026, r.rpo_usd, NULL) AS rpo_usd, IFF(t.fiscal_year = 2026, r.crpo_usd, NULL) AS crpo_usd,
-       IFF(t.fiscal_year = 2026, r.deferred_revenue_usd, NULL) AS deferred_revenue_usd
+       IFF(t.fiscal_year = 2027, r.rpo_usd, NULL) AS rpo_usd, IFF(t.fiscal_year = 2027, r.crpo_usd, NULL) AS crpo_usd,
+       IFF(t.fiscal_year = 2027, r.deferred_revenue_usd, NULL) AS deferred_revenue_usd
 FROM t12 t LEFT JOIN nrr n USING (fiscal_year) CROSS JOIN FPA_LAB.CORE.V_RPO_SNAPSHOT r
 UNION ALL
 SELECT 'FORECAST_BASE', fiscal_year, MAX(nrr), MAX(customers_1m), MAX(g2000_customers),
@@ -73,10 +53,18 @@ SELECT * FROM PLAN.KPI_ANNUAL ORDER BY version, fiscal_year;
 
 CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
   TABLES (
-    fin AS FPA_LAB.PLAN.FCT_FINANCIALS
+    pnl AS FPA_LAB.PLAN.FCT_PNL
       PRIMARY KEY (row_id)
       WITH SYNONYMS ('P&L', 'financials', 'plan vs actual', 'income statement')
-      COMMENT = 'Monthly P&L lines for actuals (2023-2026), FY2026 budget and FY2027-FY2029 base forecast (synthetic)',
+      COMMENT = 'Monthly P&L by line on a GAAP or NON_GAAP basis: ACTUAL (Feb 2023 - Jan 2027), BUDGET_FY2027 and FORECAST_BASE (FY2028-FY2030). Synthetic',
+    adj AS FPA_LAB.PLAN.FCT_PNL_ADJUSTMENT
+      PRIMARY KEY (version, period, adj_type, pnl_line)
+      WITH SYNONYMS ('adjustments', 'non-GAAP adjustments', 'add-backs')
+      COMMENT = 'Non-GAAP adjustments by type and P&L line: SBC-related charges, amortization of acquired intangibles, acquisition-related, restructuring, office impairment',
+    rec AS FPA_LAB.PLAN.PNL_RECON
+      PRIMARY KEY (row_id)
+      WITH SYNONYMS ('bridge', 'reconciliation', 'GAAP to non-GAAP bridge')
+      COMMENT = 'GAAP to non-GAAP reconciliation in earnings-release format for product gross profit, operating income, net income and free cash flow',
     con AS FPA_LAB.PLAN.CONSUMPTION_MONTHLY
       PRIMARY KEY (row_id)
       WITH SYNONYMS ('consumption', 'usage', 'credits', 'customers')
@@ -87,12 +75,16 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
       COMMENT = 'Year-end KPIs: NRR, customers over 1M USD trailing-12-month product revenue, G2000 customers (fictional), RPO, cRPO, deferred revenue'
   )
   FACTS (
-    fin.amount AS amount_usd COMMENT = 'Amount in USD; revenue and costs are both positive numbers',
-    fin.revenue_amount AS IFF(account_type = 'REVENUE', amount_usd, 0),
-    fin.product_revenue_amount AS IFF(pnl_line = 'Product revenue', amount_usd, 0),
-    fin.product_cogs_amount AS IFF(pnl_line = 'Cost of product revenue', amount_usd, 0),
-    fin.cost_amount    AS IFF(account_type IN ('COGS', 'OPEX'), amount_usd, 0),
-    fin.cogs_amount    AS IFF(account_type = 'COGS', amount_usd, 0),
+    pnl.amount AS amount_usd COMMENT = 'Amount in USD; revenue and costs are both positive numbers',
+    pnl.signed AS signed_amount COMMENT = 'Revenue positive, costs negative',
+    pnl.revenue_amount AS IFF(line_group = 'REVENUE', amount_usd, 0),
+    pnl.product_revenue_amount AS IFF(pnl_line = 'Product revenue', amount_usd, 0),
+    pnl.product_cost_amount AS IFF(pnl_line = 'Cost of product revenue', amount_usd, 0),
+    pnl.cogs_amount AS IFF(line_group = 'COST_OF_REVENUE', amount_usd, 0),
+    pnl.opex_amount AS IFF(line_group = 'OPEX', amount_usd, 0),
+    pnl.operating_amount AS IFF(line_group <> 'OTHER', signed_amount, 0),
+    adj.adjustment_amount AS amount_usd,
+    rec.recon_amount AS amount_usd,
     con.credits AS compute_credits,
     con.storage AS storage_tb,
     con.product_rev AS product_rev_usd,
@@ -105,12 +97,28 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     kpi.c1m_value AS customers_1m
   )
   DIMENSIONS (
-    fin.version      AS version      WITH SYNONYMS = ('scenario', 'actual or budget') COMMENT = 'ACTUAL, BUDGET_FY2026 or FORECAST_BASE',
-    fin.period       AS period       WITH SYNONYMS = ('month') COMMENT = 'First day of the month',
-    fin.fiscal_year  AS fiscal_year  WITH SYNONYMS = ('year', 'FY') COMMENT = 'Fiscal year = calendar year in this demo',
-    fin.pnl_line     AS pnl_line     WITH SYNONYMS = ('line item', 'P&L line') COMMENT = 'Product revenue, Professional services revenue, Cost of product revenue, Cost of services revenue, People cost, Stock-based compensation, Other opex; forecast also uses Sales and marketing, Research and development, General and administrative',
-    fin.account_type AS account_type COMMENT = 'REVENUE, COGS, OPEX or SBC (SBC is excluded from non-GAAP)',
-    fin.dept_id      AS dept_id      WITH SYNONYMS = ('department') COMMENT = 'SALES, MARKETING, RND, SUPPORT, PROSERV, GA or CORP',
+    pnl.version      AS version      WITH SYNONYMS = ('scenario', 'actual or budget') COMMENT = 'ACTUAL, BUDGET_FY2027 or FORECAST_BASE',
+    pnl.basis        AS basis        WITH SYNONYMS = ('GAAP or non-GAAP') COMMENT = 'GAAP or NON_GAAP (non-GAAP excludes the adjustment types)',
+    pnl.period       AS period       WITH SYNONYMS = ('month') COMMENT = 'First day of the month',
+    pnl.fiscal_year  AS fiscal_year  WITH SYNONYMS = ('year', 'FY') COMMENT = 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027',
+    pnl.fiscal_quarter AS fiscal_quarter WITH SYNONYMS = ('quarter', 'Q') COMMENT = 'Fiscal quarter 1-4: Q1 = Feb-Apr, Q2 = May-Jul, Q3 = Aug-Oct, Q4 = Nov-Jan',
+    pnl.pnl_line     AS pnl_line     WITH SYNONYMS = ('line item', 'P&L line') COMMENT = 'Product revenue, Professional services revenue, Cost of product revenue, Cost of professional services, Sales and marketing, Research and development, General and administrative, Interest income, Income taxes',
+    pnl.line_group   AS line_group   COMMENT = 'REVENUE, COST_OF_REVENUE, OPEX or OTHER',
+    adj.version      AS version      COMMENT = 'ACTUAL, BUDGET_FY2027 or FORECAST_BASE',
+    adj.period       AS period       COMMENT = 'First day of the month',
+    adj.fiscal_year  AS fiscal_year  COMMENT = 'Fiscal year (ends Jan 31)',
+    adj.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4',
+    adj.adj_type     AS adj_type     WITH SYNONYMS = ('adjustment', 'adjustment type') COMMENT = 'SBC_RELATED, AMORT_INTANGIBLES, ACQ_RELATED, RESTRUCTURING or OFFICE_IMPAIRMENT',
+    adj.pnl_line     AS pnl_line     COMMENT = 'P&L line the adjustment is taken from',
+    rec.version      AS version      COMMENT = 'ACTUAL, BUDGET_FY2027 or FORECAST_BASE',
+    rec.period       AS period       COMMENT = 'First day of the month',
+    rec.fiscal_year  AS fiscal_year  COMMENT = 'Fiscal year (ends Jan 31)',
+    rec.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4 (Q3 = Aug-Oct)',
+    rec.measure      AS measure      COMMENT = 'PRODUCT_GROSS_PROFIT, OPERATING_INCOME, NET_INCOME or FREE_CASH_FLOW',
+    rec.step_order   AS step_order   COMMENT = '1 = GAAP starting point, 2-6 = adjustments, 9 = non-GAAP result',
+    rec.step_label   AS step_label   COMMENT = 'Reconciliation line label as in the earnings release',
+    rec.step_kind    AS step_kind    COMMENT = 'GAAP, ADJUSTMENT or NON_GAAP',
+    rec.adj_type     AS adj_type     COMMENT = 'Adjustment type for ADJUSTMENT steps',
     con.period       AS period       COMMENT = 'Month of consumption',
     con.size_tier    AS size_tier    WITH SYNONYMS = ('customer size', 'tier') COMMENT = 'SMALL, MID or LARGE',
     con.edition      AS edition      COMMENT = 'STANDARD, ENTERPRISE or BUSINESS_CRITICAL',
@@ -121,13 +129,18 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     kpi.fiscal_year  AS fiscal_year  COMMENT = 'Fiscal year (year end)'
   )
   METRICS (
-    fin.total_amount  AS SUM(fin.amount)         COMMENT = 'Sum of amount',
-    fin.revenue       AS SUM(fin.revenue_amount) WITH SYNONYMS = ('sales', 'top line') COMMENT = 'Total revenue',
-    fin.product_revenue AS SUM(fin.product_revenue_amount) COMMENT = 'Product (consumption) revenue',
-    fin.product_gross_margin AS (SUM(fin.product_revenue_amount) - SUM(fin.product_cogs_amount)) / NULLIF(SUM(fin.product_revenue_amount), 0) COMMENT = 'Product gross margin as a decimal',
-    fin.total_cost    AS SUM(fin.cost_amount)    COMMENT = 'COGS plus opex, excluding SBC',
-    fin.gross_profit  AS SUM(fin.revenue_amount) - SUM(fin.cogs_amount) COMMENT = 'Revenue minus COGS',
-    fin.nongaap_operating_income AS SUM(fin.revenue_amount) - SUM(fin.cost_amount) WITH SYNONYMS = ('operating profit') COMMENT = 'Revenue minus COGS and opex, excluding SBC (forecast also deducts D&A in the procedure)',
+    pnl.total_amount  AS SUM(pnl.amount)         COMMENT = 'Sum of amount',
+    pnl.revenue       AS SUM(pnl.revenue_amount) WITH SYNONYMS = ('sales', 'top line') COMMENT = 'Total revenue (same on both bases)',
+    pnl.product_revenue AS SUM(pnl.product_revenue_amount) COMMENT = 'Product (consumption) revenue',
+    pnl.product_gross_profit AS SUM(pnl.product_revenue_amount) - SUM(pnl.product_cost_amount) COMMENT = 'Product revenue minus cost of product revenue; filter basis to GAAP or NON_GAAP',
+    pnl.product_gross_margin AS (SUM(pnl.product_revenue_amount) - SUM(pnl.product_cost_amount)) / NULLIF(SUM(pnl.product_revenue_amount), 0) COMMENT = 'Product gross margin as a decimal; filter basis to GAAP or NON_GAAP',
+    pnl.gross_profit  AS SUM(pnl.revenue_amount) - SUM(pnl.cogs_amount) COMMENT = 'Revenue minus cost of revenue',
+    pnl.operating_expenses AS SUM(pnl.opex_amount) COMMENT = 'Sales and marketing plus R&D plus G&A',
+    pnl.operating_income AS SUM(pnl.operating_amount) WITH SYNONYMS = ('operating profit', 'operating loss') COMMENT = 'Operating income (loss); filter basis to GAAP or NON_GAAP',
+    pnl.operating_margin AS SUM(pnl.operating_amount) / NULLIF(SUM(pnl.revenue_amount), 0) COMMENT = 'Operating margin as a decimal; filter basis to GAAP or NON_GAAP',
+    pnl.net_income    AS SUM(pnl.signed) COMMENT = 'Net income (loss) including interest income and income taxes; filter basis',
+    adj.total_adjustment AS SUM(adj.adjustment_amount) COMMENT = 'Amount excluded from non-GAAP results (add-back to income); group by adj_type for the bridge',
+    rec.bridge_amount AS SUM(rec.recon_amount) COMMENT = 'Reconciliation amount; always filter measure and group by step_label or step_order',
     con.total_credits AS SUM(con.credits) COMMENT = 'Compute credits consumed',
     con.total_storage_tb AS SUM(con.storage) COMMENT = 'Average stored TB; do not sum across months',
     con.consumption_revenue AS SUM(con.product_rev) COMMENT = 'Product revenue from the consumption system',
@@ -139,20 +152,27 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     kpi.crpo_metric AS MAX(kpi.crpo_value) COMMENT = 'Current RPO (next 12 months) at year end',
     kpi.customers_1m_metric AS MAX(kpi.c1m_value) COMMENT = 'Capacity customers with trailing-12-month product revenue over 1M USD'
   )
-  COMMENT = 'FP&A plan vs actuals for Snowflake Jr. (Demo) (fictional consumption-priced data platform; synthetic data)'
-  AI_SQL_GENERATION 'Variance = ACTUAL minus BUDGET_FY2026 for the same lines and months. Budget exists only for 2026. FORECAST_BASE covers 2027-2029. Product revenue is consumption revenue (compute, storage, data transfer, AI services). For point-in-time KPIs (RPO, NRR, customer counts, storage TB) filter to a single period; never sum them across periods. Show USD rounded to whole dollars and ratios as percentages.';
+  COMMENT = 'FP&A for Snowflake Jr. (Demo): GAAP and non-GAAP P&L, bridge, consumption and KPIs (fictional company; synthetic data)'
+  AI_SQL_GENERATION 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027; fiscal_quarter 3 = Aug-Oct. Variance = ACTUAL minus BUDGET_FY2027 for the same lines and months; budget exists only for FY2027; FORECAST_BASE covers FY2028-FY2030. Always filter basis to GAAP or NON_GAAP for margins and income; revenue is identical on both bases. For the GAAP to non-GAAP bridge or reconciliation use the rec table: filter measure (OPERATING_INCOME for operating income, PRODUCT_GROSS_PROFIT for product gross profit, NET_INCOME, FREE_CASH_FLOW), filter version and fiscal_year / fiscal_quarter, and group by step_order and step_label ordered by step_order; step 1 is GAAP, steps 2-6 are adjustments, step 9 is non-GAAP. For adjustment amounts by type use the adj table grouped by adj_type. Product revenue is consumption revenue. For point-in-time KPIs (RPO, NRR, customer counts, storage TB) filter to a single period; never sum them across periods. Show USD rounded to whole dollars and ratios as percentages.';
 
 DESCRIBE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW;
 
--- Query it directly (no LLM): FY2026 revenue and product gross margin, actual vs budget
+-- Query it directly (no LLM): FY2027 non-GAAP vs GAAP operating margin, actuals
 SELECT * FROM SEMANTIC_VIEW(
   FPA_LAB.AI.FPA_SEMANTIC_VIEW
-  METRICS fin.revenue, fin.product_gross_margin
-  DIMENSIONS fin.version
-  WHERE fin.fiscal_year = 2026
+  METRICS pnl.operating_margin, pnl.product_gross_margin
+  DIMENSIONS pnl.basis
+  WHERE pnl.fiscal_year = 2027 AND pnl.version = 'ACTUAL'
 );
 
-GRANT SELECT ON TABLE PLAN.FCT_FINANCIALS      TO ROLE FPA_VIEWER;
+-- The Q3 FY27 operating income bridge (GAAP -> adjustments -> non-GAAP)
+SELECT * FROM SEMANTIC_VIEW(
+  FPA_LAB.AI.FPA_SEMANTIC_VIEW
+  METRICS rec.bridge_amount
+  DIMENSIONS rec.step_order, rec.step_label
+  WHERE rec.measure = 'OPERATING_INCOME' AND rec.version = 'ACTUAL' AND rec.fiscal_year = 2027 AND rec.fiscal_quarter = 3
+) ORDER BY step_order;
+
 GRANT SELECT ON TABLE PLAN.CONSUMPTION_MONTHLY TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE PLAN.KPI_ANNUAL          TO ROLE FPA_VIEWER;
 GRANT SELECT     ON SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW TO ROLE FPA_VIEWER;

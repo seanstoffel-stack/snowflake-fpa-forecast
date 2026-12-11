@@ -5,7 +5,7 @@
 
    Snowpark Python objects:
      PLAN.PRICE_PER_CREDIT(...)       UDF    net price per credit for edition, region and discount
-     PLAN.FORECAST_SCENARIO(...)      proc   36-month P&L, billings, RPO and cash (TABLE)
+     PLAN.FORECAST_SCENARIO(...)      proc   36-month GAAP and non-GAAP P&L, billings, RPO and cash (TABLE)
      PLAN.SCENARIO_SUMMARY(...)       proc   annual summary + KPIs as JSON (Cortex Agent tool)
    Both procedures are read-only (they never write) and run with CALLER's rights.
    Scenario inputs (NULL keeps the plan driver):
@@ -46,19 +46,13 @@ CREATE OR REPLACE PROCEDURE PLAN.FORECAST_SCENARIO(
     optimization_pct FLOAT, price_change FLOAT, bc_mix_shift FLOAT, hosting_cost_change FLOAT, ai_ramp FLOAT,
     top_customer_downsell FLOAT)
   RETURNS TABLE (
-    period DATE, fiscal_year INT, compute_rev FLOAT, storage_rev FLOAT, transfer_rev FLOAT, ai_rev FLOAT,
-    product_rev FLOAT, services_rev FLOAT, total_rev FLOAT, credits FLOAT, storage_tb FLOAT, hosting_cogs FLOAT,
-    ai_cogs FLOAT, support_cogs FLOAT, product_cogs FLOAT, services_cogs FLOAT, gross_profit FLOAT, sm_opex FLOAT,
-    rnd_opex FLOAT, ga_opex FLOAT, total_opex FLOAT, da FLOAT, nongaap_op_income FLOAT, sbc FLOAT, gaap_op_income
-    FLOAT, headcount FLOAT, billings FLOAT, capacity_billings FLOAT, bookings FLOAT, deferred_rev FLOAT, rpo
-    FLOAT, crpo FLOAT, collections FLOAT, capex FLOAT, free_cash_flow FLOAT, ending_cash FLOAT, delta_deferred_rev
-    FLOAT, nrr FLOAT, customers_1m FLOAT, g2000_customers FLOAT, capacity_customers FLOAT)
+    #__RETURNS__)
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.11'
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'main'
   EXECUTE AS CALLER
-  COMMENT = 'Consumption-model FY2027-FY2029 forecast. NULL inputs keep the plan driver. Read-only.'
+  COMMENT = 'Consumption-model FY2028-FY2030 forecast. NULL inputs keep the plan driver. Read-only.'
 AS $$
 #__FPA_MODEL__
 
@@ -70,8 +64,8 @@ def main(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_cha
     drivers, opening = load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
     data = []
     for r in run(drivers, opening):
-        rec = [datetime.date.fromisoformat(r["PERIOD"]), int(r["FISCAL_YEAR"])]
-        rec += [None if r[c] is None else float(r[c]) for c in COLS[2:]]
+        rec = [datetime.date.fromisoformat(r["PERIOD"]), int(r["FISCAL_YEAR"]), int(r["FISCAL_QUARTER"])]
+        rec += [None if r[c] is None else float(r[c]) for c in COLS[3:]]
         data.append(rec)
     return session.create_dataframe(data, schema=COLS)
 $$;
@@ -85,7 +79,7 @@ CREATE OR REPLACE PROCEDURE PLAN.SCENARIO_SUMMARY(
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'summary'
   EXECUTE AS CALLER
-  COMMENT = 'Annual FY2027-FY2029 summary and KPIs as JSON. Agent tool. Read-only.'
+  COMMENT = 'Annual FY2028-FY2030 summary and KPIs as JSON. Agent tool. Read-only.'
 AS $$
 #__FPA_MODEL__
 
@@ -97,7 +91,8 @@ import json
 def summary(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell):
     drivers, opening = load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
     years = annual_summary(run(drivers, opening))
-    ratio = ("PRODUCT_GROSS_MARGIN", "NONGAAP_OP_MARGIN", "FCF_MARGIN", "NRR")
+    ratio = ("PRODUCT_GROSS_MARGIN", "GAAP_PRODUCT_GROSS_MARGIN", "NONGAAP_OP_MARGIN", "GAAP_OP_MARGIN", "SBC_PCT_REV",
+             "FCF_MARGIN", "NRR")
     out = {
         "inputs": {k: drivers[k] for k in SCENARIO_KEYS},
         "units": "USD; rates and margins as decimals; NRR as a ratio (1.25 = 125%)",
@@ -120,6 +115,7 @@ SELECT 'BASE' AS scenario, * FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()));
 
 SELECT fiscal_year, ROUND(SUM(product_rev), 0) AS product_revenue, ROUND(SUM(total_rev), 0) AS revenue,
        ROUND(SUM(nongaap_op_income) / SUM(total_rev), 4) AS nongaap_op_margin,
+       ROUND(SUM(gaap_op_income) / SUM(total_rev), 4) AS gaap_op_margin,
        ROUND(SUM(free_cash_flow), 0) AS fcf, ROUND(MAX_BY(rpo, period), 0) AS rpo,
        ROUND(MAX(nrr), 4) AS nrr
 FROM PLAN.FORECAST_BASE GROUP BY fiscal_year ORDER BY fiscal_year;

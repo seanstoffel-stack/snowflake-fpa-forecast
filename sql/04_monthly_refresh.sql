@@ -5,7 +5,7 @@
         CORE.FCT_GL_ACTUALS (idempotent: re-loading a month updates it).
      2) DYNAMIC TABLE CORE.DT_PNL_MONTHLY: actual vs budget P&L by month
         and line, kept fresh declaratively.
-   Then the December FY2026 close "arrives" (data/incoming/) and flows through.
+   Then the December FY2027 close "arrives" (data/incoming/) and flows through.
    ===================================================================== */
 USE ROLE FPA_ADMIN;
 USE WAREHOUSE FPA_WH;
@@ -37,13 +37,13 @@ CREATE OR REPLACE DYNAMIC TABLE CORE.DT_PNL_MONTHLY
   REFRESH_MODE = AUTO
   COMMENT = 'Actual vs budget P&L by month and line (dynamic table)'
 AS
-SELECT f.period, YEAR(f.period) AS fiscal_year, a.pnl_line, a.account_type, f.dept_id,
+SELECT f.period, YEAR(DATEADD(month, 11, f.period)) AS fiscal_year, a.pnl_line, a.account_type, f.dept_id,
        SUM(IFF(f.version = 'ACTUAL', f.amount_usd, 0))      AS actual_usd,
-       SUM(IFF(f.version = 'BUDGET_FY2026', f.amount_usd, 0)) AS budget_usd
+       SUM(IFF(f.version = 'BUDGET_FY2027', f.amount_usd, 0)) AS budget_usd
 FROM (
   SELECT period, account_id, dept_id, amount_usd, 'ACTUAL' AS version FROM CORE.FCT_GL_ACTUALS
   UNION ALL
-  SELECT period, account_id, dept_id, amount_usd, 'BUDGET_FY2026' FROM CORE.FCT_BUDGET
+  SELECT period, account_id, dept_id, amount_usd, 'BUDGET_FY2027' FROM CORE.FCT_BUDGET
 ) f
 JOIN CORE.DIM_ACCOUNT a ON a.account_id = f.account_id
 GROUP BY ALL;
@@ -52,11 +52,11 @@ GROUP BY ALL;
 -- Option A (public repo):
 COPY FILES INTO @FPA_LAB.RAW.LANDING/incoming/
   FROM @FPA_LAB.GIT.FPA_REPO/branches/main/data/incoming/;
--- Option B: upload data/incoming/gl_actuals_2026_12.csv to @FPA_LAB.RAW.LANDING/incoming/ in Snowsight.
+-- Option B: upload data/incoming/gl_actuals_2027_01.csv to @FPA_LAB.RAW.LANDING/incoming/ in Snowsight.
 
 COPY INTO RAW.GL_ACTUALS (period, account_id, dept_id, amount_usd, _source_file)
   FROM (SELECT $1, $2, $3, $4, METADATA$FILENAME FROM @FPA_LAB.RAW.LANDING/incoming/)
-  FILES = ('gl_actuals_2026_12.csv') ON_ERROR = ABORT_STATEMENT;
+  FILES = ('gl_actuals_2027_01.csv') ON_ERROR = ABORT_STATEMENT;
 
 SELECT SYSTEM$STREAM_HAS_DATA('FPA_LAB.RAW.GL_ACTUALS_STREAM') AS has_new_rows;   -- TRUE
 EXECUTE TASK RAW.T_MERGE_GL_ACTUALS;
@@ -67,7 +67,7 @@ ORDER BY scheduled_time DESC LIMIT 3;
 
 ALTER DYNAMIC TABLE CORE.DT_PNL_MONTHLY REFRESH;
 
--- Expected: 48 periods, 2064 actual rows; December revenue present
+-- Expected: 48 periods, 2260 actual rows; January 2027 revenue present
 SELECT COUNT(DISTINCT period) AS periods, COUNT(*) AS gl_rows FROM CORE.FCT_GL_ACTUALS;
 SELECT fiscal_year, ROUND(SUM(IFF(account_type = 'REVENUE', actual_usd, 0)), 2) AS revenue_actual,
        ROUND(SUM(IFF(account_type = 'REVENUE', budget_usd, 0)), 2) AS revenue_budget

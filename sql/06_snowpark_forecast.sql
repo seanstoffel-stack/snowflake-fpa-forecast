@@ -5,7 +5,7 @@
 
    Snowpark Python objects:
      PLAN.PRICE_PER_CREDIT(...)       UDF    net price per credit for edition, region and discount
-     PLAN.FORECAST_SCENARIO(...)      proc   36-month P&L, billings, RPO and cash (TABLE)
+     PLAN.FORECAST_SCENARIO(...)      proc   36-month GAAP and non-GAAP P&L, billings, RPO and cash (TABLE)
      PLAN.SCENARIO_SUMMARY(...)       proc   annual summary + KPIs as JSON (Cortex Agent tool)
    Both procedures are read-only (they never write) and run with CALLER's rights.
    Scenario inputs (NULL keeps the plan driver):
@@ -46,19 +46,24 @@ CREATE OR REPLACE PROCEDURE PLAN.FORECAST_SCENARIO(
     optimization_pct FLOAT, price_change FLOAT, bc_mix_shift FLOAT, hosting_cost_change FLOAT, ai_ramp FLOAT,
     top_customer_downsell FLOAT)
   RETURNS TABLE (
-    period DATE, fiscal_year INT, compute_rev FLOAT, storage_rev FLOAT, transfer_rev FLOAT, ai_rev FLOAT,
-    product_rev FLOAT, services_rev FLOAT, total_rev FLOAT, credits FLOAT, storage_tb FLOAT, hosting_cogs FLOAT,
-    ai_cogs FLOAT, support_cogs FLOAT, product_cogs FLOAT, services_cogs FLOAT, gross_profit FLOAT, sm_opex FLOAT,
-    rnd_opex FLOAT, ga_opex FLOAT, total_opex FLOAT, da FLOAT, nongaap_op_income FLOAT, sbc FLOAT, gaap_op_income
-    FLOAT, headcount FLOAT, billings FLOAT, capacity_billings FLOAT, bookings FLOAT, deferred_rev FLOAT, rpo
-    FLOAT, crpo FLOAT, collections FLOAT, capex FLOAT, free_cash_flow FLOAT, ending_cash FLOAT, delta_deferred_rev
-    FLOAT, nrr FLOAT, customers_1m FLOAT, g2000_customers FLOAT, capacity_customers FLOAT)
+    period DATE, fiscal_year INT, fiscal_quarter INT, compute_rev FLOAT, storage_rev FLOAT, transfer_rev FLOAT,
+    ai_rev FLOAT, product_rev FLOAT, services_rev FLOAT, total_rev FLOAT, credits FLOAT, storage_tb FLOAT,
+    hosting_cogs FLOAT, ai_cogs FLOAT, support_cogs FLOAT, product_cogs FLOAT, services_cogs FLOAT, gross_profit
+    FLOAT, sm_opex FLOAT, rnd_opex FLOAT, ga_opex FLOAT, total_opex FLOAT, da FLOAT, nongaap_op_income FLOAT,
+    sbc_cogs_product FLOAT, sbc_cogs_services FLOAT, sbc_sm FLOAT, sbc_rnd FLOAT, sbc_ga FLOAT, sbc FLOAT,
+    amort_cogs_product FLOAT, amort_sm FLOAT, amort_rnd FLOAT, acq_expense FLOAT, restructuring FLOAT, impairment
+    FLOAT, gaap_product_cogs FLOAT, gaap_services_cogs FLOAT, gaap_sm_opex FLOAT, gaap_rnd_opex FLOAT,
+    gaap_ga_opex FLOAT, gaap_op_income FLOAT, interest_income FLOAT, income_tax FLOAT, gaap_net_income FLOAT,
+    nongaap_net_income FLOAT, payroll_tax_equity FLOAT, adjusted_fcf FLOAT, headcount FLOAT, billings FLOAT,
+    capacity_billings FLOAT, bookings FLOAT, deferred_rev FLOAT, rpo FLOAT, crpo FLOAT, collections FLOAT, capex
+    FLOAT, free_cash_flow FLOAT, ending_cash FLOAT, delta_deferred_rev FLOAT, nrr FLOAT, customers_1m FLOAT,
+    g2000_customers FLOAT, capacity_customers FLOAT)
   LANGUAGE PYTHON
   RUNTIME_VERSION = '3.11'
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'main'
   EXECUTE AS CALLER
-  COMMENT = 'Consumption-model FY2027-FY2029 forecast. NULL inputs keep the plan driver. Read-only.'
+  COMMENT = 'Consumption-model FY2028-FY2030 forecast. NULL inputs keep the plan driver. Read-only.'
 AS $$
 """Driver-based operating plan for "Snowflake Jr. (Demo)", a fictional ~100-person data platform company
 that runs a CONSUMPTION business model like the one Snowflake describes in its public filings.
@@ -83,9 +88,10 @@ Mechanics
 """
 from __future__ import annotations
 
-MONTHS = 36          # Jan FY2027 .. Dec FY2029 (calendar fiscal years for simplicity)
+MONTHS = 36          # Feb 2027 .. Jan 2030 = FY2028 .. FY2030 (fiscal year ends Jan 31, as at Snowflake)
 LOOKAHEAD = 12       # extra months projected for cRPO and next-12-month commits
-FIRST_YEAR = 2027
+FIRST_YEAR = 2028     # first forecast fiscal year (FY2028 = Feb 2027 - Jan 2028)
+OPENING_MONTH = "2027-01-01"   # last actual month (end of FY2027)
 TIERS = ("SMALL", "MID", "LARGE")
 DEPTS = ("SALES", "MARKETING", "RND", "GA", "SUPPORT", "PROSERV")   # SUPPORT and PROSERV sit in COGS
 OPEX_DEPTS = ("SALES", "MARKETING", "RND", "GA")
@@ -95,8 +101,8 @@ OPEX_DEPTS = ("SALES", "MARKETING", "RND", "GA")
 LIST_PRICE = {"STANDARD": 2.00, "ENTERPRISE": 3.00, "BUSINESS_CRITICAL": 4.00}
 REGION_UPLIFT = {"US": 1.00, "EU": 1.30, "APAC": 1.25}
 STORAGE_PRICE_TB = 23.00
-HOSTING_COST_PER_CREDIT = {"AWS": 0.50, "AZURE": 0.55, "GCP": 0.52}
-STORAGE_COST_TB = {"AWS": 9.0, "AZURE": 9.5, "GCP": 9.2}
+HOSTING_COST_PER_CREDIT = {"AWS": 0.45, "AZURE": 0.50, "GCP": 0.47}
+STORAGE_COST_TB = {"AWS": 8.2, "AZURE": 8.7, "GCP": 8.4}
 Q_WEIGHTS = (0.20, 0.25, 0.25, 0.30)
 
 DEFAULT_DRIVERS = {
@@ -133,13 +139,19 @@ DEFAULT_DRIVERS = {
     "services_pct": 0.04,                    # professional services revenue as % of product revenue
     "services_cogs_markup": 0.10,            # non-people services cost as % of services revenue
     # people and opex (headcount growth per year, loaded cost per head)
-    "hc_growth_y1": 0.12, "hc_growth_y2": 0.10, "hc_growth_y3": 0.08,
+    "hc_growth_y1": 0.25, "hc_growth_y2": 0.20, "hc_growth_y3": 0.16,
     "headcount_change": 0.0,
-    "loaded_cost_sales": 210000.0, "loaded_cost_marketing": 175000.0, "loaded_cost_rnd": 235000.0,
+    "loaded_cost_sales": 250000.0, "loaded_cost_marketing": 210000.0, "loaded_cost_rnd": 270000.0,
     "loaded_cost_ga": 170000.0, "loaded_cost_support": 150000.0, "loaded_cost_proserv": 165000.0,
     "merit": 0.035,
-    "sbc_pct": 0.22,                         # stock-based comp as % of cash comp (optional, non-cash, labeled)
-    "marketing_programs_pct": 0.05, "commission_pct_billings": 0.04, "rnd_cloud_pct": 0.02,
+    # SBC-related charges (stock comp + employer payroll tax on equity), % of revenue by function,
+    # calibrated to the Q3 FY27 release shape: R&D ~15%, S&M ~6%, G&A ~3%, cost of revenue ~2.6% (total ~27%)
+    "sbc_pct_cogs_product": 0.018, "sbc_pct_ps": 0.27, "sbc_pct_sm": 0.063, "sbc_pct_rnd": 0.152, "sbc_pct_ga": 0.030,
+    "payroll_tax_pct_sbc": 0.035,            # cash employer payroll tax inside SBC-related charges
+    "amort_cogs_monthly": 60000.0, "amort_sm_monthly": 28000.0, "amort_rnd_monthly": 5000.0,   # acquired intangibles
+    "acq_expense_monthly": 0.0, "restructuring_monthly": 0.0, "impairment_monthly": 0.0,
+    "interest_rate": 0.04, "tax_pct_revenue": 0.01,
+    "marketing_programs_pct": 0.07, "commission_pct_billings": 0.05, "rnd_cloud_pct": 0.02,
     "software_per_head": 6000.0, "rent_per_head": 9000.0, "te_per_head": 5000.0,
     "professional_fees": 900000.0,
     "capex_pct": 0.01, "opening_ppe": 1500000.0, "dep_life_months": 36.0,
@@ -224,7 +236,7 @@ def run(drivers: dict, opening: dict) -> list[dict]:
     """36 monthly rows. `opening` = {"customers": [...], "hc_<dept>": n, "cash": x, "ar": x}.
     Each customer: customer_id, tier, edition, cloud, region, g2000, on_demand, dec_compute_rev,
     dec_compute_credits, dec_storage_rev, dec_storage_tb, dec_transfer_rev, ai_share,
-    dec_product_rev, rev_2026, deferred_rev, rpo, annual_commit, months_to_anniversary,
+    dec_product_rev, rev_prior_fy, deferred_rev, rpo, annual_commit, months_to_anniversary,
     months_to_renewal."""
     d = dict(DEFAULT_DRIVERS)
     d.update({k: float(v) for k, v in drivers.items() if v is not None})
@@ -318,39 +330,58 @@ def run(drivers: dict, opening: dict) -> list[dict]:
             hc[dp] = start + (target - start) * ((m % 12) + 1) / 12 + extra[dp]
             cash_comp[dp] = hc[dp] * d["loaded_cost_" + dp.lower()] * (1 + d["merit"]) ** (y + 1) / 12
             total_hc += hc[dp]
-        sbc = sum(cash_comp.values()) * d["sbc_pct"]
         per_head = (d["software_per_head"] + d["rent_per_head"] + d["te_per_head"]) / 12
         support = cash_comp["SUPPORT"] + hc["SUPPORT"] * per_head
         proserv = cash_comp["PROSERV"] + hc["PROSERV"] * per_head + services * d["services_cogs_markup"]
         product_cogs = hosting + storage_cogs + transfer_cogs + ai_cogs + support
         revenue = product + services
         gross_profit = revenue - product_cogs - proserv
+        capex = revenue * d["capex_pct"]; capex_hist.append(capex)
+        da = d["opening_ppe"] / d["dep_life_months"] + sum(capex_hist) / d["dep_life_months"]
         sm = cash_comp["SALES"] + cash_comp["MARKETING"] + (hc["SALES"] + hc["MARKETING"]) * per_head \
             + revenue * d["marketing_programs_pct"] + billings[m] * d["commission_pct_billings"]
         rnd = cash_comp["RND"] + hc["RND"] * per_head + revenue * d["rnd_cloud_pct"]
-        ga = cash_comp["GA"] + hc["GA"] * per_head + d["professional_fees"] / 12
+        ga = cash_comp["GA"] + hc["GA"] * per_head + d["professional_fees"] / 12 + da   # D&A sits in G&A
         opex = sm + rnd + ga
-        capex = revenue * d["capex_pct"]; capex_hist.append(capex)
-        da = d["opening_ppe"] / d["dep_life_months"] + sum(capex_hist) / d["dep_life_months"]
-        nongaap_oi = gross_profit - opex - da
-        gaap_oi = nongaap_oi - sbc
+        nongaap_oi = gross_profit - opex
+        # non-GAAP adjustments (Snowflake's categories): SBC-related charges, amortization of acquired
+        # intangibles, acquisition-related items, restructuring, office-exit impairment
+        sbc_cp, sbc_ps = product * d["sbc_pct_cogs_product"], services * d["sbc_pct_ps"]
+        sbc_sm, sbc_rnd, sbc_ga = (revenue * d["sbc_pct_sm"], revenue * d["sbc_pct_rnd"], revenue * d["sbc_pct_ga"])
+        sbc = sbc_cp + sbc_ps + sbc_sm + sbc_rnd + sbc_ga
+        am_cp, am_sm, am_rnd = d["amort_cogs_monthly"], d["amort_sm_monthly"], d["amort_rnd_monthly"]
+        acq, restr, imp = d["acq_expense_monthly"], d["restructuring_monthly"], d["impairment_monthly"]
+        gaap_oi = nongaap_oi - sbc - am_cp - am_sm - am_rnd - acq - restr - imp
+        payroll_tax = sbc * d["payroll_tax_pct_sbc"]
+        interest = cash * d["interest_rate"] / 12
+        tax = revenue * d["tax_pct_revenue"]
 
         bill_total = billings[m] + arrears[m] + services
         bill_hist.append(bill_total)
         collections = bill_hist[-1 - lag] if lag > 0 else bill_total
         ar = sum(bill_hist[-lag:]) if lag > 0 else 0.0
-        cash_costs = product_cogs + proserv + opex
-        fcf = collections - cash_costs - capex
+        cash_costs = product_cogs + proserv + opex - da
+        fcf = collections - cash_costs - payroll_tax + interest - tax - capex
         cash += fcf
         rows_out.append({
-            "PERIOD": "%d-%02d-01" % (FIRST_YEAR + y, m % 12 + 1), "FISCAL_YEAR": FIRST_YEAR + y,
+            "PERIOD": "%d-%02d-01" % ((2027 * 12 + 1 + m) // 12, (2027 * 12 + 1 + m) % 12 + 1),
+            "FISCAL_YEAR": FIRST_YEAR + y, "FISCAL_QUARTER": (m % 12) // 3 + 1,
             "COMPUTE_REV": compute, "STORAGE_REV": storage, "TRANSFER_REV": transfer, "AI_REV": ai,
             "PRODUCT_REV": product, "SERVICES_REV": services, "TOTAL_REV": revenue,
             "CREDITS": credits, "STORAGE_TB": storage_tb,
             "HOSTING_COGS": hosting + storage_cogs + transfer_cogs, "AI_COGS": ai_cogs,
             "SUPPORT_COGS": support, "PRODUCT_COGS": product_cogs, "SERVICES_COGS": proserv,
             "GROSS_PROFIT": gross_profit, "SM_OPEX": sm, "RND_OPEX": rnd, "GA_OPEX": ga, "TOTAL_OPEX": opex,
-            "DA": da, "NONGAAP_OP_INCOME": nongaap_oi, "SBC": sbc, "GAAP_OP_INCOME": gaap_oi,
+            "DA": da, "NONGAAP_OP_INCOME": nongaap_oi,
+            "SBC_COGS_PRODUCT": sbc_cp, "SBC_COGS_SERVICES": sbc_ps, "SBC_SM": sbc_sm, "SBC_RND": sbc_rnd, "SBC_GA": sbc_ga,
+            "SBC": sbc, "AMORT_COGS_PRODUCT": am_cp, "AMORT_SM": am_sm, "AMORT_RND": am_rnd,
+            "ACQ_EXPENSE": acq, "RESTRUCTURING": restr, "IMPAIRMENT": imp,
+            "GAAP_PRODUCT_COGS": product_cogs + sbc_cp + am_cp, "GAAP_SERVICES_COGS": proserv + sbc_ps,
+            "GAAP_SM_OPEX": sm + sbc_sm + am_sm, "GAAP_RND_OPEX": rnd + sbc_rnd + am_rnd,
+            "GAAP_GA_OPEX": ga + sbc_ga + acq + restr + imp, "GAAP_OP_INCOME": gaap_oi,
+            "INTEREST_INCOME": interest, "INCOME_TAX": tax,
+            "GAAP_NET_INCOME": gaap_oi + interest - tax, "NONGAAP_NET_INCOME": nongaap_oi + interest - tax,
+            "PAYROLL_TAX_EQUITY": payroll_tax, "ADJUSTED_FCF": fcf + payroll_tax,
             "HEADCOUNT": total_hc, "BILLINGS": bill_total, "CAPACITY_BILLINGS": billings[m],
             "BOOKINGS": bookings[m], "DEFERRED_REV": dr_tot[m], "RPO": rpo_tot[m], "CRPO": crpo_tot[m],
             "COLLECTIONS": collections, "CAPEX": capex, "FREE_CASH_FLOW": fcf, "ENDING_CASH": cash,
@@ -361,7 +392,7 @@ def run(drivers: dict, opening: dict) -> list[dict]:
     kpi = kpis(d, opening, custs, vints)
     for r in rows_out:
         k = kpi.get(r["FISCAL_YEAR"], {})
-        is_ye = r["PERIOD"].endswith("-12-01")
+        is_ye = r["PERIOD"].endswith("-01-01")
         r["NRR"] = k.get("NRR") if is_ye else None
         r["CUSTOMERS_1M"] = k.get("CUSTOMERS_1M") if is_ye else None
         r["G2000_CUSTOMERS"] = k.get("G2000") if is_ye else None
@@ -379,7 +410,7 @@ def kpis(d, opening, custs, vints) -> dict:
         num = den = c1m = g2k = capn = 0.0
         for c, rows in custs:
             cur = sum(_prod(r) for r in rows[m0:m1])
-            prev = c["rev_2026"] if y == 0 else sum(_prod(r) for r in rows[m0 - 12:m0])
+            prev = c["rev_prior_fy"] if y == 0 else sum(_prod(r) for r in rows[m0 - 12:m0])
             if not c["on_demand"]:
                 num += cur; den += prev
                 surv = rows[m1 - 1]["surv"]
@@ -412,24 +443,37 @@ def annual_summary(rows: list[dict]) -> list[dict]:
         yr = [r for r in rows if r["FISCAL_YEAR"] == fy]
         s = {k: sum(r[k] for r in yr) for k in ("PRODUCT_REV", "AI_REV", "SERVICES_REV", "TOTAL_REV", "PRODUCT_COGS",
                                                 "GROSS_PROFIT", "TOTAL_OPEX", "NONGAAP_OP_INCOME", "SBC",
-                                                "GAAP_OP_INCOME", "BILLINGS", "FREE_CASH_FLOW")}
+                                                "GAAP_OP_INCOME", "BILLINGS", "FREE_CASH_FLOW", "ADJUSTED_FCF",
+                                                "GAAP_PRODUCT_COGS", "AMORT_COGS_PRODUCT", "SBC_COGS_PRODUCT",
+                                                "GAAP_NET_INCOME", "NONGAAP_NET_INCOME")}
         last = yr[-1]
         s.update(FISCAL_YEAR=fy, RPO=last["RPO"], CRPO=last["CRPO"], DEFERRED_REV=last["DEFERRED_REV"],
                  ENDING_CASH=last["ENDING_CASH"], HEADCOUNT=last["HEADCOUNT"], NRR=last["NRR"],
                  CUSTOMERS_1M=last["CUSTOMERS_1M"], G2000_CUSTOMERS=last["G2000_CUSTOMERS"],
                  PRODUCT_GROSS_MARGIN=(s["PRODUCT_REV"] - s["PRODUCT_COGS"]) / s["PRODUCT_REV"] if s["PRODUCT_REV"] else 0.0,
                  NONGAAP_OP_MARGIN=s["NONGAAP_OP_INCOME"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0,
+                 GAAP_PRODUCT_GROSS_MARGIN=(s["PRODUCT_REV"] - s["GAAP_PRODUCT_COGS"]) / s["PRODUCT_REV"] if s["PRODUCT_REV"] else 0.0,
+                 GAAP_OP_MARGIN=s["GAAP_OP_INCOME"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0,
+                 SBC_PCT_REV=s["SBC"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0,
                  FCF_MARGIN=s["FREE_CASH_FLOW"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0)
         out.append(s)
     return out
 
 
-COLS = ["PERIOD", "FISCAL_YEAR", "COMPUTE_REV", "STORAGE_REV", "TRANSFER_REV", "AI_REV", "PRODUCT_REV",
-        "SERVICES_REV", "TOTAL_REV", "CREDITS", "STORAGE_TB", "HOSTING_COGS", "AI_COGS", "SUPPORT_COGS",
-        "PRODUCT_COGS", "SERVICES_COGS", "GROSS_PROFIT", "SM_OPEX", "RND_OPEX", "GA_OPEX", "TOTAL_OPEX", "DA",
-        "NONGAAP_OP_INCOME", "SBC", "GAAP_OP_INCOME", "HEADCOUNT", "BILLINGS", "CAPACITY_BILLINGS",
-        "BOOKINGS", "DEFERRED_REV", "RPO", "CRPO", "COLLECTIONS", "CAPEX", "FREE_CASH_FLOW", "ENDING_CASH",
-        "DELTA_DEFERRED_REV", "NRR", "CUSTOMERS_1M", "G2000_CUSTOMERS", "CAPACITY_CUSTOMERS"]
+OUTPUT_COLUMNS = ["PERIOD", "FISCAL_YEAR", "FISCAL_QUARTER", "COMPUTE_REV", "STORAGE_REV", "TRANSFER_REV", "AI_REV",
+                  "PRODUCT_REV", "SERVICES_REV", "TOTAL_REV", "CREDITS", "STORAGE_TB", "HOSTING_COGS", "AI_COGS",
+                  "SUPPORT_COGS", "PRODUCT_COGS", "SERVICES_COGS", "GROSS_PROFIT", "SM_OPEX", "RND_OPEX", "GA_OPEX",
+                  "TOTAL_OPEX", "DA", "NONGAAP_OP_INCOME", "SBC_COGS_PRODUCT", "SBC_COGS_SERVICES", "SBC_SM", "SBC_RND",
+                  "SBC_GA", "SBC", "AMORT_COGS_PRODUCT", "AMORT_SM", "AMORT_RND", "ACQ_EXPENSE", "RESTRUCTURING",
+                  "IMPAIRMENT", "GAAP_PRODUCT_COGS", "GAAP_SERVICES_COGS", "GAAP_SM_OPEX", "GAAP_RND_OPEX",
+                  "GAAP_GA_OPEX", "GAAP_OP_INCOME", "INTEREST_INCOME", "INCOME_TAX", "GAAP_NET_INCOME",
+                  "NONGAAP_NET_INCOME", "PAYROLL_TAX_EQUITY", "ADJUSTED_FCF", "HEADCOUNT", "BILLINGS",
+                  "CAPACITY_BILLINGS", "BOOKINGS", "DEFERRED_REV", "RPO", "CRPO", "COLLECTIONS", "CAPEX",
+                  "FREE_CASH_FLOW", "ENDING_CASH", "DELTA_DEFERRED_REV", "NRR", "CUSTOMERS_1M", "G2000_CUSTOMERS",
+                  "CAPACITY_CUSTOMERS"]
+
+
+COLS = OUTPUT_COLUMNS   # defined in fpa_model
 SCENARIO_KEYS = ("optimization_pct", "price_change", "bc_mix_shift", "hosting_cost_change", "ai_ramp",
                  "top_customer_downsell")
 BOUNDS = {"optimization_pct": (-0.5, 0.6), "price_change": (-0.3, 0.3), "bc_mix_shift": (0.0, 1.0),
@@ -458,8 +502,8 @@ def main(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_cha
     drivers, opening = load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
     data = []
     for r in run(drivers, opening):
-        rec = [datetime.date.fromisoformat(r["PERIOD"]), int(r["FISCAL_YEAR"])]
-        rec += [None if r[c] is None else float(r[c]) for c in COLS[2:]]
+        rec = [datetime.date.fromisoformat(r["PERIOD"]), int(r["FISCAL_YEAR"]), int(r["FISCAL_QUARTER"])]
+        rec += [None if r[c] is None else float(r[c]) for c in COLS[3:]]
         data.append(rec)
     return session.create_dataframe(data, schema=COLS)
 $$;
@@ -473,7 +517,7 @@ CREATE OR REPLACE PROCEDURE PLAN.SCENARIO_SUMMARY(
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'summary'
   EXECUTE AS CALLER
-  COMMENT = 'Annual FY2027-FY2029 summary and KPIs as JSON. Agent tool. Read-only.'
+  COMMENT = 'Annual FY2028-FY2030 summary and KPIs as JSON. Agent tool. Read-only.'
 AS $$
 """Driver-based operating plan for "Snowflake Jr. (Demo)", a fictional ~100-person data platform company
 that runs a CONSUMPTION business model like the one Snowflake describes in its public filings.
@@ -498,9 +542,10 @@ Mechanics
 """
 from __future__ import annotations
 
-MONTHS = 36          # Jan FY2027 .. Dec FY2029 (calendar fiscal years for simplicity)
+MONTHS = 36          # Feb 2027 .. Jan 2030 = FY2028 .. FY2030 (fiscal year ends Jan 31, as at Snowflake)
 LOOKAHEAD = 12       # extra months projected for cRPO and next-12-month commits
-FIRST_YEAR = 2027
+FIRST_YEAR = 2028     # first forecast fiscal year (FY2028 = Feb 2027 - Jan 2028)
+OPENING_MONTH = "2027-01-01"   # last actual month (end of FY2027)
 TIERS = ("SMALL", "MID", "LARGE")
 DEPTS = ("SALES", "MARKETING", "RND", "GA", "SUPPORT", "PROSERV")   # SUPPORT and PROSERV sit in COGS
 OPEX_DEPTS = ("SALES", "MARKETING", "RND", "GA")
@@ -510,8 +555,8 @@ OPEX_DEPTS = ("SALES", "MARKETING", "RND", "GA")
 LIST_PRICE = {"STANDARD": 2.00, "ENTERPRISE": 3.00, "BUSINESS_CRITICAL": 4.00}
 REGION_UPLIFT = {"US": 1.00, "EU": 1.30, "APAC": 1.25}
 STORAGE_PRICE_TB = 23.00
-HOSTING_COST_PER_CREDIT = {"AWS": 0.50, "AZURE": 0.55, "GCP": 0.52}
-STORAGE_COST_TB = {"AWS": 9.0, "AZURE": 9.5, "GCP": 9.2}
+HOSTING_COST_PER_CREDIT = {"AWS": 0.45, "AZURE": 0.50, "GCP": 0.47}
+STORAGE_COST_TB = {"AWS": 8.2, "AZURE": 8.7, "GCP": 8.4}
 Q_WEIGHTS = (0.20, 0.25, 0.25, 0.30)
 
 DEFAULT_DRIVERS = {
@@ -548,13 +593,19 @@ DEFAULT_DRIVERS = {
     "services_pct": 0.04,                    # professional services revenue as % of product revenue
     "services_cogs_markup": 0.10,            # non-people services cost as % of services revenue
     # people and opex (headcount growth per year, loaded cost per head)
-    "hc_growth_y1": 0.12, "hc_growth_y2": 0.10, "hc_growth_y3": 0.08,
+    "hc_growth_y1": 0.25, "hc_growth_y2": 0.20, "hc_growth_y3": 0.16,
     "headcount_change": 0.0,
-    "loaded_cost_sales": 210000.0, "loaded_cost_marketing": 175000.0, "loaded_cost_rnd": 235000.0,
+    "loaded_cost_sales": 250000.0, "loaded_cost_marketing": 210000.0, "loaded_cost_rnd": 270000.0,
     "loaded_cost_ga": 170000.0, "loaded_cost_support": 150000.0, "loaded_cost_proserv": 165000.0,
     "merit": 0.035,
-    "sbc_pct": 0.22,                         # stock-based comp as % of cash comp (optional, non-cash, labeled)
-    "marketing_programs_pct": 0.05, "commission_pct_billings": 0.04, "rnd_cloud_pct": 0.02,
+    # SBC-related charges (stock comp + employer payroll tax on equity), % of revenue by function,
+    # calibrated to the Q3 FY27 release shape: R&D ~15%, S&M ~6%, G&A ~3%, cost of revenue ~2.6% (total ~27%)
+    "sbc_pct_cogs_product": 0.018, "sbc_pct_ps": 0.27, "sbc_pct_sm": 0.063, "sbc_pct_rnd": 0.152, "sbc_pct_ga": 0.030,
+    "payroll_tax_pct_sbc": 0.035,            # cash employer payroll tax inside SBC-related charges
+    "amort_cogs_monthly": 60000.0, "amort_sm_monthly": 28000.0, "amort_rnd_monthly": 5000.0,   # acquired intangibles
+    "acq_expense_monthly": 0.0, "restructuring_monthly": 0.0, "impairment_monthly": 0.0,
+    "interest_rate": 0.04, "tax_pct_revenue": 0.01,
+    "marketing_programs_pct": 0.07, "commission_pct_billings": 0.05, "rnd_cloud_pct": 0.02,
     "software_per_head": 6000.0, "rent_per_head": 9000.0, "te_per_head": 5000.0,
     "professional_fees": 900000.0,
     "capex_pct": 0.01, "opening_ppe": 1500000.0, "dep_life_months": 36.0,
@@ -639,7 +690,7 @@ def run(drivers: dict, opening: dict) -> list[dict]:
     """36 monthly rows. `opening` = {"customers": [...], "hc_<dept>": n, "cash": x, "ar": x}.
     Each customer: customer_id, tier, edition, cloud, region, g2000, on_demand, dec_compute_rev,
     dec_compute_credits, dec_storage_rev, dec_storage_tb, dec_transfer_rev, ai_share,
-    dec_product_rev, rev_2026, deferred_rev, rpo, annual_commit, months_to_anniversary,
+    dec_product_rev, rev_prior_fy, deferred_rev, rpo, annual_commit, months_to_anniversary,
     months_to_renewal."""
     d = dict(DEFAULT_DRIVERS)
     d.update({k: float(v) for k, v in drivers.items() if v is not None})
@@ -733,39 +784,58 @@ def run(drivers: dict, opening: dict) -> list[dict]:
             hc[dp] = start + (target - start) * ((m % 12) + 1) / 12 + extra[dp]
             cash_comp[dp] = hc[dp] * d["loaded_cost_" + dp.lower()] * (1 + d["merit"]) ** (y + 1) / 12
             total_hc += hc[dp]
-        sbc = sum(cash_comp.values()) * d["sbc_pct"]
         per_head = (d["software_per_head"] + d["rent_per_head"] + d["te_per_head"]) / 12
         support = cash_comp["SUPPORT"] + hc["SUPPORT"] * per_head
         proserv = cash_comp["PROSERV"] + hc["PROSERV"] * per_head + services * d["services_cogs_markup"]
         product_cogs = hosting + storage_cogs + transfer_cogs + ai_cogs + support
         revenue = product + services
         gross_profit = revenue - product_cogs - proserv
+        capex = revenue * d["capex_pct"]; capex_hist.append(capex)
+        da = d["opening_ppe"] / d["dep_life_months"] + sum(capex_hist) / d["dep_life_months"]
         sm = cash_comp["SALES"] + cash_comp["MARKETING"] + (hc["SALES"] + hc["MARKETING"]) * per_head \
             + revenue * d["marketing_programs_pct"] + billings[m] * d["commission_pct_billings"]
         rnd = cash_comp["RND"] + hc["RND"] * per_head + revenue * d["rnd_cloud_pct"]
-        ga = cash_comp["GA"] + hc["GA"] * per_head + d["professional_fees"] / 12
+        ga = cash_comp["GA"] + hc["GA"] * per_head + d["professional_fees"] / 12 + da   # D&A sits in G&A
         opex = sm + rnd + ga
-        capex = revenue * d["capex_pct"]; capex_hist.append(capex)
-        da = d["opening_ppe"] / d["dep_life_months"] + sum(capex_hist) / d["dep_life_months"]
-        nongaap_oi = gross_profit - opex - da
-        gaap_oi = nongaap_oi - sbc
+        nongaap_oi = gross_profit - opex
+        # non-GAAP adjustments (Snowflake's categories): SBC-related charges, amortization of acquired
+        # intangibles, acquisition-related items, restructuring, office-exit impairment
+        sbc_cp, sbc_ps = product * d["sbc_pct_cogs_product"], services * d["sbc_pct_ps"]
+        sbc_sm, sbc_rnd, sbc_ga = (revenue * d["sbc_pct_sm"], revenue * d["sbc_pct_rnd"], revenue * d["sbc_pct_ga"])
+        sbc = sbc_cp + sbc_ps + sbc_sm + sbc_rnd + sbc_ga
+        am_cp, am_sm, am_rnd = d["amort_cogs_monthly"], d["amort_sm_monthly"], d["amort_rnd_monthly"]
+        acq, restr, imp = d["acq_expense_monthly"], d["restructuring_monthly"], d["impairment_monthly"]
+        gaap_oi = nongaap_oi - sbc - am_cp - am_sm - am_rnd - acq - restr - imp
+        payroll_tax = sbc * d["payroll_tax_pct_sbc"]
+        interest = cash * d["interest_rate"] / 12
+        tax = revenue * d["tax_pct_revenue"]
 
         bill_total = billings[m] + arrears[m] + services
         bill_hist.append(bill_total)
         collections = bill_hist[-1 - lag] if lag > 0 else bill_total
         ar = sum(bill_hist[-lag:]) if lag > 0 else 0.0
-        cash_costs = product_cogs + proserv + opex
-        fcf = collections - cash_costs - capex
+        cash_costs = product_cogs + proserv + opex - da
+        fcf = collections - cash_costs - payroll_tax + interest - tax - capex
         cash += fcf
         rows_out.append({
-            "PERIOD": "%d-%02d-01" % (FIRST_YEAR + y, m % 12 + 1), "FISCAL_YEAR": FIRST_YEAR + y,
+            "PERIOD": "%d-%02d-01" % ((2027 * 12 + 1 + m) // 12, (2027 * 12 + 1 + m) % 12 + 1),
+            "FISCAL_YEAR": FIRST_YEAR + y, "FISCAL_QUARTER": (m % 12) // 3 + 1,
             "COMPUTE_REV": compute, "STORAGE_REV": storage, "TRANSFER_REV": transfer, "AI_REV": ai,
             "PRODUCT_REV": product, "SERVICES_REV": services, "TOTAL_REV": revenue,
             "CREDITS": credits, "STORAGE_TB": storage_tb,
             "HOSTING_COGS": hosting + storage_cogs + transfer_cogs, "AI_COGS": ai_cogs,
             "SUPPORT_COGS": support, "PRODUCT_COGS": product_cogs, "SERVICES_COGS": proserv,
             "GROSS_PROFIT": gross_profit, "SM_OPEX": sm, "RND_OPEX": rnd, "GA_OPEX": ga, "TOTAL_OPEX": opex,
-            "DA": da, "NONGAAP_OP_INCOME": nongaap_oi, "SBC": sbc, "GAAP_OP_INCOME": gaap_oi,
+            "DA": da, "NONGAAP_OP_INCOME": nongaap_oi,
+            "SBC_COGS_PRODUCT": sbc_cp, "SBC_COGS_SERVICES": sbc_ps, "SBC_SM": sbc_sm, "SBC_RND": sbc_rnd, "SBC_GA": sbc_ga,
+            "SBC": sbc, "AMORT_COGS_PRODUCT": am_cp, "AMORT_SM": am_sm, "AMORT_RND": am_rnd,
+            "ACQ_EXPENSE": acq, "RESTRUCTURING": restr, "IMPAIRMENT": imp,
+            "GAAP_PRODUCT_COGS": product_cogs + sbc_cp + am_cp, "GAAP_SERVICES_COGS": proserv + sbc_ps,
+            "GAAP_SM_OPEX": sm + sbc_sm + am_sm, "GAAP_RND_OPEX": rnd + sbc_rnd + am_rnd,
+            "GAAP_GA_OPEX": ga + sbc_ga + acq + restr + imp, "GAAP_OP_INCOME": gaap_oi,
+            "INTEREST_INCOME": interest, "INCOME_TAX": tax,
+            "GAAP_NET_INCOME": gaap_oi + interest - tax, "NONGAAP_NET_INCOME": nongaap_oi + interest - tax,
+            "PAYROLL_TAX_EQUITY": payroll_tax, "ADJUSTED_FCF": fcf + payroll_tax,
             "HEADCOUNT": total_hc, "BILLINGS": bill_total, "CAPACITY_BILLINGS": billings[m],
             "BOOKINGS": bookings[m], "DEFERRED_REV": dr_tot[m], "RPO": rpo_tot[m], "CRPO": crpo_tot[m],
             "COLLECTIONS": collections, "CAPEX": capex, "FREE_CASH_FLOW": fcf, "ENDING_CASH": cash,
@@ -776,7 +846,7 @@ def run(drivers: dict, opening: dict) -> list[dict]:
     kpi = kpis(d, opening, custs, vints)
     for r in rows_out:
         k = kpi.get(r["FISCAL_YEAR"], {})
-        is_ye = r["PERIOD"].endswith("-12-01")
+        is_ye = r["PERIOD"].endswith("-01-01")
         r["NRR"] = k.get("NRR") if is_ye else None
         r["CUSTOMERS_1M"] = k.get("CUSTOMERS_1M") if is_ye else None
         r["G2000_CUSTOMERS"] = k.get("G2000") if is_ye else None
@@ -794,7 +864,7 @@ def kpis(d, opening, custs, vints) -> dict:
         num = den = c1m = g2k = capn = 0.0
         for c, rows in custs:
             cur = sum(_prod(r) for r in rows[m0:m1])
-            prev = c["rev_2026"] if y == 0 else sum(_prod(r) for r in rows[m0 - 12:m0])
+            prev = c["rev_prior_fy"] if y == 0 else sum(_prod(r) for r in rows[m0 - 12:m0])
             if not c["on_demand"]:
                 num += cur; den += prev
                 surv = rows[m1 - 1]["surv"]
@@ -827,24 +897,37 @@ def annual_summary(rows: list[dict]) -> list[dict]:
         yr = [r for r in rows if r["FISCAL_YEAR"] == fy]
         s = {k: sum(r[k] for r in yr) for k in ("PRODUCT_REV", "AI_REV", "SERVICES_REV", "TOTAL_REV", "PRODUCT_COGS",
                                                 "GROSS_PROFIT", "TOTAL_OPEX", "NONGAAP_OP_INCOME", "SBC",
-                                                "GAAP_OP_INCOME", "BILLINGS", "FREE_CASH_FLOW")}
+                                                "GAAP_OP_INCOME", "BILLINGS", "FREE_CASH_FLOW", "ADJUSTED_FCF",
+                                                "GAAP_PRODUCT_COGS", "AMORT_COGS_PRODUCT", "SBC_COGS_PRODUCT",
+                                                "GAAP_NET_INCOME", "NONGAAP_NET_INCOME")}
         last = yr[-1]
         s.update(FISCAL_YEAR=fy, RPO=last["RPO"], CRPO=last["CRPO"], DEFERRED_REV=last["DEFERRED_REV"],
                  ENDING_CASH=last["ENDING_CASH"], HEADCOUNT=last["HEADCOUNT"], NRR=last["NRR"],
                  CUSTOMERS_1M=last["CUSTOMERS_1M"], G2000_CUSTOMERS=last["G2000_CUSTOMERS"],
                  PRODUCT_GROSS_MARGIN=(s["PRODUCT_REV"] - s["PRODUCT_COGS"]) / s["PRODUCT_REV"] if s["PRODUCT_REV"] else 0.0,
                  NONGAAP_OP_MARGIN=s["NONGAAP_OP_INCOME"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0,
+                 GAAP_PRODUCT_GROSS_MARGIN=(s["PRODUCT_REV"] - s["GAAP_PRODUCT_COGS"]) / s["PRODUCT_REV"] if s["PRODUCT_REV"] else 0.0,
+                 GAAP_OP_MARGIN=s["GAAP_OP_INCOME"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0,
+                 SBC_PCT_REV=s["SBC"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0,
                  FCF_MARGIN=s["FREE_CASH_FLOW"] / s["TOTAL_REV"] if s["TOTAL_REV"] else 0.0)
         out.append(s)
     return out
 
 
-COLS = ["PERIOD", "FISCAL_YEAR", "COMPUTE_REV", "STORAGE_REV", "TRANSFER_REV", "AI_REV", "PRODUCT_REV",
-        "SERVICES_REV", "TOTAL_REV", "CREDITS", "STORAGE_TB", "HOSTING_COGS", "AI_COGS", "SUPPORT_COGS",
-        "PRODUCT_COGS", "SERVICES_COGS", "GROSS_PROFIT", "SM_OPEX", "RND_OPEX", "GA_OPEX", "TOTAL_OPEX", "DA",
-        "NONGAAP_OP_INCOME", "SBC", "GAAP_OP_INCOME", "HEADCOUNT", "BILLINGS", "CAPACITY_BILLINGS",
-        "BOOKINGS", "DEFERRED_REV", "RPO", "CRPO", "COLLECTIONS", "CAPEX", "FREE_CASH_FLOW", "ENDING_CASH",
-        "DELTA_DEFERRED_REV", "NRR", "CUSTOMERS_1M", "G2000_CUSTOMERS", "CAPACITY_CUSTOMERS"]
+OUTPUT_COLUMNS = ["PERIOD", "FISCAL_YEAR", "FISCAL_QUARTER", "COMPUTE_REV", "STORAGE_REV", "TRANSFER_REV", "AI_REV",
+                  "PRODUCT_REV", "SERVICES_REV", "TOTAL_REV", "CREDITS", "STORAGE_TB", "HOSTING_COGS", "AI_COGS",
+                  "SUPPORT_COGS", "PRODUCT_COGS", "SERVICES_COGS", "GROSS_PROFIT", "SM_OPEX", "RND_OPEX", "GA_OPEX",
+                  "TOTAL_OPEX", "DA", "NONGAAP_OP_INCOME", "SBC_COGS_PRODUCT", "SBC_COGS_SERVICES", "SBC_SM", "SBC_RND",
+                  "SBC_GA", "SBC", "AMORT_COGS_PRODUCT", "AMORT_SM", "AMORT_RND", "ACQ_EXPENSE", "RESTRUCTURING",
+                  "IMPAIRMENT", "GAAP_PRODUCT_COGS", "GAAP_SERVICES_COGS", "GAAP_SM_OPEX", "GAAP_RND_OPEX",
+                  "GAAP_GA_OPEX", "GAAP_OP_INCOME", "INTEREST_INCOME", "INCOME_TAX", "GAAP_NET_INCOME",
+                  "NONGAAP_NET_INCOME", "PAYROLL_TAX_EQUITY", "ADJUSTED_FCF", "HEADCOUNT", "BILLINGS",
+                  "CAPACITY_BILLINGS", "BOOKINGS", "DEFERRED_REV", "RPO", "CRPO", "COLLECTIONS", "CAPEX",
+                  "FREE_CASH_FLOW", "ENDING_CASH", "DELTA_DEFERRED_REV", "NRR", "CUSTOMERS_1M", "G2000_CUSTOMERS",
+                  "CAPACITY_CUSTOMERS"]
+
+
+COLS = OUTPUT_COLUMNS   # defined in fpa_model
 SCENARIO_KEYS = ("optimization_pct", "price_change", "bc_mix_shift", "hosting_cost_change", "ai_ramp",
                  "top_customer_downsell")
 BOUNDS = {"optimization_pct": (-0.5, 0.6), "price_change": (-0.3, 0.3), "bc_mix_shift": (0.0, 1.0),
@@ -873,7 +956,8 @@ import json
 def summary(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell):
     drivers, opening = load_inputs(session, optimization_pct, price_change, bc_mix_shift, hosting_cost_change, ai_ramp, top_customer_downsell)
     years = annual_summary(run(drivers, opening))
-    ratio = ("PRODUCT_GROSS_MARGIN", "NONGAAP_OP_MARGIN", "FCF_MARGIN", "NRR")
+    ratio = ("PRODUCT_GROSS_MARGIN", "GAAP_PRODUCT_GROSS_MARGIN", "NONGAAP_OP_MARGIN", "GAAP_OP_MARGIN", "SBC_PCT_REV",
+             "FCF_MARGIN", "NRR")
     out = {
         "inputs": {k: drivers[k] for k in SCENARIO_KEYS},
         "units": "USD; rates and margins as decimals; NRR as a ratio (1.25 = 125%)",
@@ -896,6 +980,7 @@ SELECT 'BASE' AS scenario, * FROM TABLE(RESULT_SCAN(LAST_QUERY_ID()));
 
 SELECT fiscal_year, ROUND(SUM(product_rev), 0) AS product_revenue, ROUND(SUM(total_rev), 0) AS revenue,
        ROUND(SUM(nongaap_op_income) / SUM(total_rev), 4) AS nongaap_op_margin,
+       ROUND(SUM(gaap_op_income) / SUM(total_rev), 4) AS gaap_op_margin,
        ROUND(SUM(free_cash_flow), 0) AS fcf, ROUND(MAX_BY(rpo, period), 0) AS rpo,
        ROUND(MAX(nrr), 4) AS nrr
 FROM PLAN.FORECAST_BASE GROUP BY fiscal_year ORDER BY fiscal_year;
