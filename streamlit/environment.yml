@@ -1,0 +1,10 @@
+# Warehouse runtime dependencies (Snowflake Anaconda channel only).
+name: fpa_app
+channels:
+  - https://repo.anaconda.com/pkgs/snowflake
+  - nodefaults
+dependencies:
+  - python=3.11
+  - streamlit=1.52.2
+  - pandas
+  - snowflake-snowpark-python

@@ -1,0 +1,4 @@
+[sqlfluff]
+dialect = snowflake
+max_line_length = 200
+exclude_rules = LT01,LT02,LT05,LT14,CP01,CP02,CP03,RF04,AL01,AM04,ST06,LT09,AL05,RF02,RF03,ST09,CV11,CV06,LT08

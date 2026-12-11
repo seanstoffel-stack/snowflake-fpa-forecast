@@ -1,0 +1,28 @@
+# secrets and local config - never commit
+.env
+.env.*
+*.pem
+*.p8
+*.key
+*.pfx
+rsa_key*
+connections.toml
+config.toml
+.snowflake/
+snowflake.yml.local
+*credentials*
+*secret*
+!SECURITY.md
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
+# scratch
+*.log
+scratch/
