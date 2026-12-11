@@ -282,9 +282,9 @@ def render_grid(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], **k
 
 
 def money_column(label: str, unit: str = "$"):
-    """st.column_config for a plain st.dataframe money column (no parentheses support in column_config)."""
-    fmt = {"$": "$%,.0f", "$K": "$%,.0fK", "$M": "$%,.1fM"}[unit]
-    return st.column_config.NumberColumn(label, format=fmt)
+    """st.column_config money column for st.dataframe (values in dollars). Uses Streamlit's built-in "dollar"
+    format; printf-style "%,.0f" is not valid in st.column_config. For $K / $M grids use render_grid instead."""
+    return st.column_config.NumberColumn(label, format="dollar")
 
 
 # ---------------------------------------------------------------- charts
