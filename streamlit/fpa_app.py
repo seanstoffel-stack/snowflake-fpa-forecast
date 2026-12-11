@@ -1,444 +1,883 @@
-"""FP&A Copilot - Streamlit in Snowflake app for the FPA_LAB demo (synthetic data).
+"""Snowflake Jr. Planning - FP&A app modeled on Workday Adaptive Planning (Streamlit in Snowflake, synthetic data).
 
-Snowflake Jr. (Demo) is a consumption-priced cloud data platform: customers prepay capacity
-or pay on demand, and product revenue is recognized as credits, storage and transfer are consumed.
+Layout: global filters in the left sidebar (version, fiscal year, time, level, basis, currency) and Adaptive-style
+navigation: Dashboards, Reports, Sheets, Planning, Assistant, plus an Operations group for any pages in streamlit/pages/.
 
-Tabs:
-  1. Scenario controls   - optimization, price per credit, edition mix, hosting cost, AI ramp, top-customer downsell
-  2. P&L / cash forecast - 36-month forecast from PLAN.FORECAST_SCENARIO (revenue, margins, RPO, FCF)
-  3. P&L: GAAP vs non-GAAP - filter by basis, period grain, version, P&L line, % of revenue
-  4. Bridge              - GAAP to non-GAAP waterfall by adjustment type (Snowflake's release categories)
-  5. ML forecast vs plan - SNOWFLAKE.ML.FORECAST band vs the driver plan, hosting-spend anomalies
-  6. Ask the agent       - Cortex Agent (Analyst + Search + scenario procedure)
-
-Security:
-  * Runs inside Snowflake with the app owner's role (FPA_APP: read-only). No credentials in code.
-  * Every query uses bind parameters; user input is never formatted into SQL.
-  * Model output is rendered as plain text: no unsafe_allow_html, and "$" is escaped for st.markdown.
-  * The app never writes data.
+Security: runs with the app owner's read-only role (FPA_APP). Queries use bind parameters (fpa_data.py); no SQL,
+tracebacks or debug output is shown; the app never writes data (what-ifs are session-only).
 """
-import json
+from __future__ import annotations
+
+import glob
+import os
 
 import altair as alt
-from typing import Optional, Sequence
-
 import pandas as pd
 import streamlit as st
-from snowflake.snowpark.context import get_active_session
 
-AGENT = "FPA_LAB.AI.FPA_AGENT"
-PLAN = {"optimization_pct": 0.0, "price_change": 0.0, "bc_mix_shift": 0.0, "hosting_cost_change": 0.0,
-        "ai_ramp": 1.0, "top_customer_downsell": 0.0}
+import fpa_data as Q
+import theme as T
 
-st.set_page_config(page_title="FP&A Copilot", layout="wide")
+st.set_page_config(page_title=T.APP_TITLE, layout="wide", initial_sidebar_state="expanded")
+T.inject_css()
 
-
-def _open_session():
-    """Warehouse runtime: the active Snowpark session. Container runtime: the app's Snowflake connection."""
-    try:
-        return get_active_session()
-    except Exception:
-        return st.connection("snowflake").session()
-
-
-session = _open_session()
-
-
-def md_safe(text: str) -> str:
-    """Escape characters Streamlit markdown would interpret (dollar signs become LaTeX)."""
-    return str(text).replace("\\", "\\\\").replace("$", "\\$")
-
-
-@st.cache_data(ttl=300)
-def query(sql: str, params: Optional[Sequence] = None) -> pd.DataFrame:
-    return session.sql(sql, params=list(params) if params else None).to_pandas()
-
-
-@st.cache_data(ttl=300)
-def scenario(opt: float, price: float, bc_mix: float, hosting: float, ai_ramp: float, downsell: float) -> pd.DataFrame:
-    return session.sql(
-        "CALL FPA_LAB.PLAN.FORECAST_SCENARIO(?, ?, ?, ?, ?, ?)",
-        params=[float(opt), float(price), float(bc_mix), float(hosting), float(ai_ramp), float(downsell)],
-    ).to_pandas()
-
-
-def annual(df: pd.DataFrame) -> pd.DataFrame:
-    g = df.groupby("FISCAL_YEAR").agg(
-        product_revenue=("PRODUCT_REV", "sum"), ai_revenue=("AI_REV", "sum"), revenue=("TOTAL_REV", "sum"),
-        product_cogs=("PRODUCT_COGS", "sum"), nongaap_op_income=("NONGAAP_OP_INCOME", "sum"),
-        free_cash_flow=("FREE_CASH_FLOW", "sum"), rpo=("RPO", "last"), crpo=("CRPO", "last"),
-        gaap_op_income=("GAAP_OP_INCOME", "sum"), gaap_product_cogs=("GAAP_PRODUCT_COGS", "sum"), nrr=("NRR", "max"), customers_1m=("CUSTOMERS_1M", "max"), ending_cash=("ENDING_CASH", "last"),
-        headcount=("HEADCOUNT", "last"))
-    g["product_gm_pct"] = (100 * (g["product_revenue"] - g["product_cogs"]) / g["product_revenue"]).round(1)
-    g["nongaap_op_margin_pct"] = (100 * g["nongaap_op_income"] / g["revenue"]).round(1)
-    g["gaap_product_gm_pct"] = (100 * (g["product_revenue"] - g["gaap_product_cogs"]) / g["product_revenue"]).round(1)
-    g["gaap_op_margin_pct"] = (100 * g["gaap_op_income"] / g["revenue"]).round(1)
-    g["nrr_pct"] = (100 * g["nrr"]).round(1)
-    return g.drop(columns=["nrr", "gaap_product_cogs"]).round(1)
-
-
-st.title("FP&A Copilot - Snowflake Jr. (Demo)")
-st.caption("Synthetic data for a demo, modeled on a public consumption business model. "
-           "Driver-based plan + Snowflake ML + Cortex AI, all inside Snowflake.")
-
-tab_ctl, tab_pnl, tab_gaap, tab_bridge, tab_ml, tab_chat = st.tabs(
-    ["Scenario controls", "P&L / cash forecast", "P&L: GAAP vs non-GAAP", "Bridge", "ML forecast vs plan", "Ask the agent"])
-
-with tab_ctl:
-    c1, c2 = st.columns(2)
-    opt = c1.slider("Consumption optimization / slowdown (cut to compute)", -0.20, 0.40, PLAN["optimization_pct"], 0.01, format="%.2f")
-    price = c1.slider("Price per credit change at renewal", -0.20, 0.20, PLAN["price_change"], 0.01, format="%.2f")
-    bc_mix = c1.slider("Enterprise consumption moving to Business Critical", 0.0, 1.0, PLAN["bc_mix_shift"], 0.05, format="%.2f")
-    hosting = c2.slider("Hyperscaler hosting cost change", -0.30, 0.30, PLAN["hosting_cost_change"], 0.01, format="%.2f")
-    ai_ramp = c2.slider("AI services usage ramp (1 = plan)", 0.0, 3.0, PLAN["ai_ramp"], 0.25, format="%.2f")
-    downsell = c2.slider("Largest customer downsell from month 7 (1 = churn)", 0.0, 1.0, PLAN["top_customer_downsell"], 0.05, format="%.2f")
-    inputs = (opt, price, bc_mix, hosting, ai_ramp, downsell)
-    base = annual(scenario(*PLAN.values()))
-    scen = annual(scenario(*inputs))
-    fy = 2028
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("FY2028 product revenue", f"{scen.loc[fy, 'product_revenue']:,.0f}", f"{scen.loc[fy, 'product_revenue'] - base.loc[fy, 'product_revenue']:,.0f}")
-    m2.metric("FY2028 NRR %", f"{scen.loc[fy, 'nrr_pct']:.1f}", f"{scen.loc[fy, 'nrr_pct'] - base.loc[fy, 'nrr_pct']:.1f}")
-    m3.metric("FY2028 product GM %", f"{scen.loc[fy, 'product_gm_pct']:.1f}", f"{scen.loc[fy, 'product_gm_pct'] - base.loc[fy, 'product_gm_pct']:.1f}")
-    m4.metric("FY2028 non-GAAP op margin %", f"{scen.loc[fy, 'nongaap_op_margin_pct']:.1f}", f"{scen.loc[fy, 'nongaap_op_margin_pct'] - base.loc[fy, 'nongaap_op_margin_pct']:.1f}")
-    m5, m6, m7, m8 = st.columns(4)
-    m5.metric("FY2028 RPO", f"{scen.loc[fy, 'rpo']:,.0f}", f"{scen.loc[fy, 'rpo'] - base.loc[fy, 'rpo']:,.0f}")
-    m6.metric("FY2028 cRPO", f"{scen.loc[fy, 'crpo']:,.0f}", f"{scen.loc[fy, 'crpo'] - base.loc[fy, 'crpo']:,.0f}")
-    m7.metric("FY2028 FCF", f"{scen.loc[fy, 'free_cash_flow']:,.0f}", f"{scen.loc[fy, 'free_cash_flow'] - base.loc[fy, 'free_cash_flow']:,.0f}")
-    m8.metric("Customers > 1M (FY2028)", f"{scen.loc[fy, 'customers_1m']:.1f}", f"{scen.loc[fy, 'customers_1m'] - base.loc[fy, 'customers_1m']:.1f}")
-    st.subheader("Scenario vs plan by year")
-    st.dataframe((scen - base).add_suffix("_vs_plan").join(scen), use_container_width=True)
-
-with tab_pnl:
-    df = scenario(*inputs)
-    st.subheader("Annual P&L, KPIs and cash")
-    st.dataframe(annual(df), use_container_width=True)
-    st.subheader("Monthly product revenue, non-GAAP operating income and billings")
-    st.line_chart(df.set_index("PERIOD")[["PRODUCT_REV", "NONGAAP_OP_INCOME", "BILLINGS"]])
-    st.subheader("Deferred revenue, RPO and cash")
-    st.line_chart(df.set_index("PERIOD")[["DEFERRED_REV", "RPO", "CRPO", "ENDING_CASH"]])
-    with st.expander("Monthly detail"):
-        st.dataframe(df, use_container_width=True, hide_index=True)
-
-# ---------------------------------------------------------------- GAAP / non-GAAP helpers
-VERSIONS = {"Actual": "ACTUAL", "Budget (FY2027)": "BUDGET_FY2027", "Forecast (base)": "FORECAST_BASE",
-            "Scenario (sliders on the first tab)": "SCENARIO"}
-GRAINS = ["Month", "Quarter", "Fiscal year", "TTM"]
-LINES = ["Product revenue", "Professional services revenue", "Cost of product revenue", "Cost of professional services",
-         "Sales and marketing", "Research and development", "General and administrative", "Interest income", "Income taxes"]
-LINE_GROUP = dict(zip(LINES, ["REVENUE", "REVENUE", "COST_OF_REVENUE", "COST_OF_REVENUE", "OPEX", "OPEX", "OPEX", "OTHER", "OTHER"]))
-PNL_COLS = {"PRODUCT_REV": "Product revenue", "SERVICES_REV": "Professional services revenue",
+LINE_ORDER = ["Product revenue", "Professional services revenue", "Cost of product revenue", "Cost of professional services",
+              "Sales and marketing", "Research and development", "General and administrative", "Interest income", "Income taxes"]
+FC_LINES = {"PRODUCT_REV": "Product revenue", "SERVICES_REV": "Professional services revenue",
             "GAAP_PRODUCT_COGS": "Cost of product revenue", "GAAP_SERVICES_COGS": "Cost of professional services",
             "GAAP_SM_OPEX": "Sales and marketing", "GAAP_RND_OPEX": "Research and development",
             "GAAP_GA_OPEX": "General and administrative", "INTEREST_INCOME": "Interest income", "INCOME_TAX": "Income taxes"}
-ADJ_COLS = {"SBC_COGS_PRODUCT": ("SBC_RELATED", "Cost of product revenue"), "SBC_COGS_SERVICES": ("SBC_RELATED", "Cost of professional services"),
-            "SBC_SM": ("SBC_RELATED", "Sales and marketing"), "SBC_RND": ("SBC_RELATED", "Research and development"),
-            "SBC_GA": ("SBC_RELATED", "General and administrative"),
-            "AMORT_COGS_PRODUCT": ("AMORT_INTANGIBLES", "Cost of product revenue"), "AMORT_SM": ("AMORT_INTANGIBLES", "Sales and marketing"),
-            "AMORT_RND": ("AMORT_INTANGIBLES", "Research and development"), "ACQ_EXPENSE": ("ACQ_RELATED", "General and administrative"),
-            "RESTRUCTURING": ("RESTRUCTURING", "General and administrative"), "IMPAIRMENT": ("OFFICE_IMPAIRMENT", "General and administrative")}
-KEYS = ["VERSION", "PERIOD", "FISCAL_YEAR", "FISCAL_QUARTER"]
+FC_ADJ = {"SBC_COGS_PRODUCT": ("SBC_RELATED", "Cost of product revenue"), "SBC_COGS_SERVICES": ("SBC_RELATED", "Cost of professional services"),
+          "SBC_SM": ("SBC_RELATED", "Sales and marketing"), "SBC_RND": ("SBC_RELATED", "Research and development"),
+          "SBC_GA": ("SBC_RELATED", "General and administrative"), "AMORT_COGS_PRODUCT": ("AMORT_INTANGIBLES", "Cost of product revenue"),
+          "AMORT_SM": ("AMORT_INTANGIBLES", "Sales and marketing"), "AMORT_RND": ("AMORT_INTANGIBLES", "Research and development"),
+          "ACQ_EXPENSE": ("ACQ_RELATED", "General and administrative"), "RESTRUCTURING": ("RESTRUCTURING", "General and administrative"),
+          "IMPAIRMENT": ("OFFICE_IMPAIRMENT", "General and administrative")}
+ADJ_LABELS = {"SBC_RELATED": "Stock-based compensation-related charges", "AMORT_INTANGIBLES": "Amortization of acquired intangibles",
+              "ACQ_RELATED": "Acquisition-related expenses", "RESTRUCTURING": "Restructuring, net",
+              "OFFICE_IMPAIRMENT": "Office exit impairment"}
+SCN_DEFAULT = {"opt": 0.0, "price": 0.0, "mix": 0.0, "host": 0.0, "ai": 1.0, "down": 0.0}
 
 
-def frames_from_forecast(df: pd.DataFrame, version: str):
-    """Long GAAP / non-GAAP P&L and adjustment frames from FORECAST_SCENARIO output (mirror of sql/09b)."""
-    base = df[["PERIOD", "FISCAL_YEAR", "FISCAL_QUARTER"]].assign(VERSION=version)
-    adj = pd.concat([base.assign(ADJ_TYPE=t, PNL_LINE=line, AMOUNT_USD=df[c].astype(float))
-                     for c, (t, line) in ADJ_COLS.items()], ignore_index=True)
-    adj_line = adj.groupby(KEYS + ["PNL_LINE"], as_index=False)["AMOUNT_USD"].sum().rename(columns={"AMOUNT_USD": "ADJ"})
-    gaap = pd.concat([base.assign(PNL_LINE=line, AMOUNT_USD=df[c].astype(float)) for c, line in PNL_COLS.items()], ignore_index=True)
-    gaap = gaap.merge(adj_line, on=KEYS + ["PNL_LINE"], how="left").fillna({"ADJ": 0.0})
-    ng = gaap.assign(AMOUNT_USD=gaap["AMOUNT_USD"] - gaap["ADJ"])
-    out = pd.concat([gaap.assign(BASIS="GAAP"), ng.assign(BASIS="NON_GAAP")], ignore_index=True).drop(columns=["ADJ"])
-    return out, adj
+# =============================================================== data shaping
+@st.cache_data(ttl=600, show_spinner=False)
+def forecast_frame(params: tuple | None = None) -> pd.DataFrame:
+    return Q.scenario(*params) if params else Q.forecast()
 
 
-@st.cache_data(ttl=300)
-def stored_frames():
-    """ACTUAL and BUDGET rows from the P&L fact and adjustment table built in sql/09b."""
-    pnl = query("SELECT version, period, fiscal_year, fiscal_quarter, basis, pnl_line, amount_usd "
-                "FROM FPA_LAB.PLAN.FCT_PNL WHERE version IN (?, ?)", ("ACTUAL", "BUDGET_FY2027"))
-    adj = query("SELECT version, period, fiscal_year, fiscal_quarter, adj_type, pnl_line, amount_usd "
-                "FROM FPA_LAB.PLAN.FCT_PNL_ADJUSTMENT WHERE version IN (?, ?)", ("ACTUAL", "BUDGET_FY2027"))
-    return pnl, adj
+def scenario_params() -> tuple:
+    s = st.session_state.get("scn", SCN_DEFAULT)
+    return (s["opt"], s["price"], s["mix"], s["host"], s["ai"], s["down"])
 
 
-@st.cache_data(ttl=300)
-def adjustment_types() -> pd.DataFrame:
-    return query("SELECT adj_type, adj_label FROM FPA_LAB.PLAN.DIM_ADJUSTMENT_TYPE ORDER BY sort_order")
+def long_from_forecast(fc: pd.DataFrame, version: str) -> pd.DataFrame:
+    """Forecast rows -> long P&L frame: one non-adjusted row per line plus one row per adjustment type."""
+    if fc.empty:
+        return pd.DataFrame()
+    rows = []
+    for _, r in fc.iterrows():
+        adj_by_line = {}
+        for col, (t, line) in FC_ADJ.items():
+            val = float(r.get(col, 0) or 0)
+            if val:
+                rows.append((version, r["PERIOD"], line, ADJ_LABELS[t], "ALL", t, val))
+                adj_by_line[line] = adj_by_line.get(line, 0.0) + val
+        for col, line in FC_LINES.items():
+            rows.append((version, r["PERIOD"], line, line, "ALL", None, float(r.get(col, 0) or 0) - adj_by_line.get(line, 0.0)))
+    return pd.DataFrame(rows, columns=["VERSION", "PERIOD", "PNL_LINE", "ACCOUNT", "DEPT_ID", "ADJ_TYPE", "AMOUNT"])
 
 
-def frames(version: str, scen_df: pd.DataFrame):
-    if version == "SCENARIO":
-        return frames_from_forecast(scen_df, "SCENARIO")
-    if version == "FORECAST_BASE":
-        return frames_from_forecast(scenario(*PLAN.values()), "FORECAST_BASE")
-    pnl, adj = stored_frames()
-    return pnl[pnl["VERSION"] == version].copy(), adj[adj["VERSION"] == version].copy()
-
-
-def aggregate(df: pd.DataFrame, value: str, keys: list, grain: str) -> pd.DataFrame:
-    """Sum `value` by `keys` at the chosen period grain; adds a PERIOD_LABEL column."""
-    d = df.copy()
-    d["PERIOD"] = pd.to_datetime(d["PERIOD"])
-    if grain == "TTM":   # rolling 12-month sum ending at each month (needs 12 months of history)
-        months = pd.date_range(d["PERIOD"].min(), d["PERIOD"].max(), freq="MS")
-        monthly = d.groupby(keys + ["PERIOD"], as_index=False)[value].sum()
-        parts = []
-        for k, g in (monthly.groupby(keys) if keys else [((), monthly)]):
-            k = k if isinstance(k, tuple) else (k,)
-            ser = g.set_index("PERIOD")[value].reindex(months, fill_value=0.0)
-            part = ser.rolling(12, min_periods=12).sum().dropna().rename(value).rename_axis("PERIOD").reset_index()
-            for name, val in zip(keys, k):
-                part[name] = val
-            parts.append(part)
-        out = pd.concat(parts, ignore_index=True)
-        out["PERIOD_LABEL"] = "TTM to " + out["PERIOD"].dt.strftime("%Y-%m")
-        return out.drop(columns="PERIOD")
-    if grain == "Month":
-        d["PERIOD_LABEL"] = d["PERIOD"].dt.strftime("%Y-%m")
-    elif grain == "Quarter":
-        d["PERIOD_LABEL"] = "FY" + d["FISCAL_YEAR"].astype(int).astype(str) + " Q" + d["FISCAL_QUARTER"].astype(int).astype(str)
+@st.cache_data(ttl=600, show_spinner=False)
+def long_pnl(version: str, params: tuple | None = None) -> pd.DataFrame:
+    """Unified long P&L: VERSION, PERIOD, PNL_LINE, ACCOUNT, DEPT_ID, ADJ_TYPE, AMOUNT (natural sign) + fiscal columns.
+    GAAP = all rows; non-GAAP = rows without an adjustment type."""
+    if version in ("ACTUAL", "BUDGET_FY2027"):
+        g = Q.gl()
+        if g.empty:
+            return g
+        g = g[(g["VERSION"] == version) & g["PNL_LINE"].isin(LINE_ORDER)]
+        df = pd.DataFrame({"VERSION": version, "PERIOD": g["PERIOD"], "PNL_LINE": g["PNL_LINE"],
+                           "ACCOUNT": g["ACCOUNT_NAME"], "DEPT_ID": g["DEPT_ID"],
+                           "ADJ_TYPE": g["ADJ_TYPE"].where(g["ADJ_TYPE"].notna(), None), "AMOUNT": g["AMOUNT_USD"].astype(float)})
     else:
-        d["PERIOD_LABEL"] = "FY" + d["FISCAL_YEAR"].astype(int).astype(str)
-    return d.groupby(["PERIOD_LABEL"] + keys, as_index=False)[value].sum()
+        df = long_from_forecast(forecast_frame(params if version == "SCENARIO" else None), version)
+    return T.add_period_columns(df) if not df.empty else df
 
 
-def period_choices(df: pd.DataFrame, value: str, grain: str) -> list:
-    return sorted(aggregate(df, value, [], grain)["PERIOD_LABEL"].drop_duplicates().tolist())
+def version_frame(f: T.Filters) -> pd.DataFrame:
+    return long_pnl(f.version, scenario_params() if f.version == "SCENARIO" else None)
 
 
-def common_filters(prefix: str):
-    c1, c2, c3 = st.columns(3)
-    vlabel = c1.selectbox("Version", list(VERSIONS), key=prefix + "_ver")
-    grain = c2.selectbox("Period grain", GRAINS, index=1, key=prefix + "_grain")
-    pct = c3.checkbox("Show as % of revenue", key=prefix + "_pct")
-    return VERSIONS[vlabel], grain, pct
+def apply_basis(df: pd.DataFrame, basis: str) -> pd.DataFrame:
+    return df if basis == "GAAP" else df[df["ADJ_TYPE"].isna()]
 
 
-def pnl_table(p: pd.DataFrame, label: str) -> pd.DataFrame:
-    """Statement layout for one period: rows = lines and subtotals, columns = basis."""
-    t = p[p["PERIOD_LABEL"] == label].pivot_table(index="PNL_LINE", columns="BASIS", values="AMOUNT_USD", aggfunc="sum").reindex(LINES).fillna(0.0)
-    for b in ("GAAP", "NON_GAAP"):
-        if b not in t.columns:
-            t[b] = 0.0
-    rev = t.loc[["Product revenue", "Professional services revenue"]].sum()
-    cor = t.loc[["Cost of product revenue", "Cost of professional services"]].sum()
-    opx = t.loc[["Sales and marketing", "Research and development", "General and administrative"]].sum()
+def col_label(df: pd.DataFrame, grain: str) -> pd.Series:
+    return df[{"Month": "LBL_MONTH", "Quarter": "LBL_QUARTER", "Year": "LBL_YEAR"}[grain]]
+
+
+def period_scope(df: pd.DataFrame, f: T.Filters) -> pd.DataFrame:
+    return df if f.grain == "Year" else df[df["FY"] == f.fiscal_year]
+
+
+def ordered_cols(df: pd.DataFrame, grain: str) -> list:
+    tmp = df.assign(_c=col_label(df, grain)).groupby("_c")["PERIOD"].min().sort_values()
+    return list(tmp.index)
+
+
+def statement(df: pd.DataFrame, cols: list, with_accounts: bool, unit_total: bool = True) -> pd.DataFrame:
+    """P&L statement rows (label, level, style, fmt) x period columns, from a long frame with a _c column."""
+    piv = df.pivot_table(index=["PNL_LINE", "ACCOUNT"], columns="_c", values="AMOUNT", aggfunc="sum", fill_value=0.0)
+    piv = piv.reindex(columns=cols, fill_value=0.0)
+    line = piv.groupby(level=0).sum().reindex(LINE_ORDER, fill_value=0.0)
+    out = []
+
+    def add(label, vals, lvl=0, style="", fmt="money"):
+        out.append(dict(Line=label, _lvl=lvl, _style=style, _fmt=fmt, **{c: vals.get(c, 0.0) for c in cols}))
+
+    def lines(names, lvl=1):
+        for n in names:
+            add(n, line.loc[n], lvl, "")
+            if with_accounts and n in piv.index.get_level_values(0):
+                sub = piv.loc[n]
+                if len(sub) > 1 or sub.index[0] != n:
+                    for acct, vals in sub.iterrows():
+                        if abs(vals).sum() > 0.5:
+                            add(acct, vals, lvl + 1, "")
+
+    rev = line.loc[["Product revenue", "Professional services revenue"]].sum()
+    cor = line.loc[["Cost of product revenue", "Cost of professional services"]].sum()
+    opx = line.loc[["Sales and marketing", "Research and development", "General and administrative"]].sum()
+    gp, oi = rev - cor, rev - cor - opx
+    ni = oi + line.loc["Interest income"] - line.loc["Income taxes"]
+    safe = rev.replace(0, float("nan"))
+    add("Revenue", {}, 0, "hdr"); lines(["Product revenue", "Professional services revenue"]); add("Total revenue", rev, 0, "sub")
+    add("Cost of revenue", {}, 0, "hdr"); lines(["Cost of product revenue", "Cost of professional services"]); add("Total cost of revenue", cor, 0, "sub")
+    add("Gross profit", gp, 0, "tot"); add("Gross margin %", gp / safe, 1, "pct", "pct")
+    add("Operating expenses", {}, 0, "hdr"); lines(["Sales and marketing", "Research and development", "General and administrative"])
+    add("Total operating expenses", opx, 0, "sub")
+    add("Operating income (loss)", oi, 0, "tot"); add("Operating margin %", oi / safe, 1, "pct", "pct")
+    add("Other", {}, 0, "hdr"); lines(["Interest income", "Income taxes"])
+    add("Net income (loss)", ni, 0, "tot")
+    return pd.DataFrame(out)
+
+
+def totals(df: pd.DataFrame) -> dict:
+    s = df.groupby("PNL_LINE")["AMOUNT"].sum().reindex(LINE_ORDER, fill_value=0.0)
+    rev = s["Product revenue"] + s["Professional services revenue"]
+    cor = s["Cost of product revenue"] + s["Cost of professional services"]
+    opx = s["Sales and marketing"] + s["Research and development"] + s["General and administrative"]
     oi = rev - cor - opx
-    ni = oi + t.loc["Interest income"] - t.loc["Income taxes"]
-    rows = {"Product revenue": t.loc["Product revenue"], "Professional services revenue": t.loc["Professional services revenue"],
-            "Total revenue": rev, "Cost of product revenue": t.loc["Cost of product revenue"],
-            "Cost of professional services": t.loc["Cost of professional services"], "Gross profit": rev - cor,
-            "Sales and marketing": t.loc["Sales and marketing"], "Research and development": t.loc["Research and development"],
-            "General and administrative": t.loc["General and administrative"], "Operating income (loss)": oi,
-            "Interest income": t.loc["Interest income"], "Income taxes": t.loc["Income taxes"], "Net income (loss)": ni}
-    return pd.DataFrame(rows).T[["GAAP", "NON_GAAP"]]
+    return dict(rev=rev, prod=s["Product revenue"], pgp=s["Product revenue"] - s["Cost of product revenue"], gp=rev - cor,
+                opx=opx, oi=oi, ni=oi + s["Interest income"] - s["Income taxes"], lines=s)
 
 
-SUBTOTALS = ["Total revenue", "Gross profit", "Operating income (loss)", "Net income (loss)"]
+def ctx(f: T.Filters) -> str:
+    return f.context + "  ·  " + f.unit
 
-with tab_gaap:
-    st.caption("Fiscal year ends Jan 31 (FY2027 = Feb 2026 - Jan 2027). Non-GAAP excludes the adjustment types shown on the Bridge tab.")
-    version, grain, pct = common_filters("pl")
-    p, _a = frames(version, scen_df=scenario(*inputs))
-    choices = period_choices(p, "AMOUNT_USD", grain)
-    default_i = max(len(choices) - 1, 0)
-    if version == "ACTUAL" and grain == "Quarter" and "FY2027 Q3" in choices:
-        default_i = choices.index("FY2027 Q3")
-    f1, f2 = st.columns([1, 2])
-    label = f1.selectbox("Period", choices, index=default_i, key="pl_period")
-    basis = f2.radio("Basis", ["GAAP", "Non-GAAP", "Side by side (with gap)"], horizontal=True, key="pl_basis")
-    shown = st.multiselect("P&L lines (subtotals always shown)", LINES, default=LINES, key="pl_lines")
-    agg = aggregate(p, "AMOUNT_USD", ["BASIS", "PNL_LINE"], grain)
-    t = pnl_table(agg, label)
-    rev = t.loc["Total revenue"]
-    keep = [r for r in t.index if r in SUBTOTALS or r in shown]
-    t = t.loc[keep]
-    t["GAP (non-GAAP - GAAP)"] = t["NON_GAAP"] - t["GAAP"]
-    show = t.copy()
-    if pct:
-        for c in ("GAAP", "NON_GAAP"):
-            show[c] = 100 * t[c] / rev[c] if rev[c] else 0.0
-        show["GAP (non-GAAP - GAAP)"] = show["NON_GAAP"] - show["GAAP"]
-    cols = {"GAAP": ["GAAP"], "Non-GAAP": ["NON_GAAP"]}.get(basis, ["GAAP", "NON_GAAP", "GAP (non-GAAP - GAAP)"])
-    unit = "% of revenue (gap in points)" if pct else "USD"
-    st.subheader(md_safe(f"{label} - {basis} ({unit})"))
-    k1, k2, k3, k4 = st.columns(4)
-    pgm = lambda c: 100 * (t.loc["Product revenue", c] - t.loc["Cost of product revenue", c]) / t.loc["Product revenue", c] if "Cost of product revenue" in t.index and t.loc["Product revenue", c] else float("nan")
-    if "Product revenue" in t.index and "Cost of product revenue" in t.index:
-        k1.metric("Product GM % (GAAP)", f"{pgm('GAAP'):.1f}")
-        k2.metric("Product GM % (non-GAAP)", f"{pgm('NON_GAAP'):.1f}", f"{pgm('NON_GAAP') - pgm('GAAP'):.1f} pts")
-    k3.metric("Operating margin % (GAAP)", f"{100 * t.loc['Operating income (loss)', 'GAAP'] / rev['GAAP']:.1f}")
-    k4.metric("Operating margin % (non-GAAP)", f"{100 * t.loc['Operating income (loss)', 'NON_GAAP'] / rev['NON_GAAP']:.1f}",
-              f"{100 * (t.loc['Operating income (loss)', 'NON_GAAP'] / rev['NON_GAAP'] - t.loc['Operating income (loss)', 'GAAP'] / rev['GAAP']):.1f} pts")
-    st.dataframe(show[cols].round(1 if pct else 0), use_container_width=True)
-    detail = show.loc[[r for r in show.index if r not in SUBTOTALS], cols].reset_index().rename(columns={"index": "Line"})
-    long = detail.melt(id_vars="Line", var_name="Basis", value_name="Amount")
-    st.altair_chart(alt.Chart(long).mark_bar().encode(
-        x=alt.X("Line:N", sort=None, title=None), y=alt.Y("Amount:Q", title=unit), color="Basis:N",
-        xOffset="Basis:N", tooltip=["Line", "Basis", alt.Tooltip("Amount:Q", format=",.1f")]).properties(height=320),
-        use_container_width=True)
-    st.subheader("Trend")
-    trend = aggregate(p, "AMOUNT_USD", ["BASIS", "PNL_LINE"], grain)
-    opi = []
-    for lb in sorted(trend["PERIOD_LABEL"].unique()):
-        tt = pnl_table(trend, lb)
-        for b in ("GAAP", "NON_GAAP"):
-            r_ = tt.loc["Total revenue", b]
-            opi.append({"Period": lb, "Basis": b, "Operating margin %": 100 * tt.loc["Operating income (loss)", b] / r_ if r_ else None})
-    tr = pd.DataFrame(opi)
-    st.altair_chart(alt.Chart(tr).mark_line(point=True).encode(
-        x=alt.X("Period:N", sort=None), y="Operating margin %:Q", color="Basis:N",
-        tooltip=["Period", "Basis", alt.Tooltip("Operating margin %:Q", format=".1f")]).properties(height=280),
-        use_container_width=True)
 
-MEASURES = {"Operating income": "OPERATING_INCOME", "Product gross profit": "PRODUCT_GROSS_PROFIT",
-            "Net income": "NET_INCOME", "Free cash flow (forecast / scenario only)": "FREE_CASH_FLOW"}
+def need(df: pd.DataFrame, msg: str = "No data for the selected filters.") -> bool:
+    if df is None or df.empty:
+        T.empty_state(msg)
+        return False
+    return True
 
-with tab_bridge:
-    st.caption("Reconciliation in the format of Snowflake's earnings release: GAAP, each adjustment, then non-GAAP.")
-    version, grain, pct = common_filters("br")
-    p, a = frames(version, scen_df=scenario(*inputs))
-    choices = period_choices(p, "AMOUNT_USD", grain)
-    default_i = max(len(choices) - 1, 0)
-    if version == "ACTUAL" and grain == "Quarter" and "FY2027 Q3" in choices:
-        default_i = choices.index("FY2027 Q3")
-    b1, b2, b3 = st.columns(3)
-    label = b1.selectbox("Period", choices, index=default_i, key="br_period")
-    mlabel = b2.selectbox("Measure", list(MEASURES), key="br_measure")
-    direction = b3.radio("Basis / direction", ["GAAP to non-GAAP", "Non-GAAP to GAAP", "Side by side (table)"], key="br_dir")
-    types = adjustment_types()
-    st.markdown("**Adjustment types**")
-    tcols = st.columns(len(types))
-    chosen = [r.ADJ_TYPE for (_, r), col in zip(types.iterrows(), tcols)
-              if col.checkbox(r.ADJ_LABEL.split(",")[0].split(" related")[0][:42], value=True, key="br_t_" + r.ADJ_TYPE)]
-    fn = st.multiselect("P&L line or function the adjustments come from", LINES[:7], default=LINES[:7], key="br_lines")
-    measure = MEASURES[mlabel]
-    pa = aggregate(p, "AMOUNT_USD", ["BASIS", "PNL_LINE"], grain)
-    tt = pnl_table(pa, label)
-    revenue = tt.loc["Total revenue", "GAAP"]
-    if measure == "FREE_CASH_FLOW":
-        base_df = scenario(*inputs) if version == "SCENARIO" else scenario(*PLAN.values())
-        if version in ("ACTUAL", "BUDGET_FY2027"):
-            st.info("Free cash flow is modeled for forecast and scenario versions only.")
-            st.stop()
-        fc = base_df.assign(VERSION=version)[KEYS + ["FREE_CASH_FLOW", "PAYROLL_TAX_EQUITY"]]
-        f1_ = aggregate(fc, "FREE_CASH_FLOW", [], grain).set_index("PERIOD_LABEL")["FREE_CASH_FLOW"]
-        f2_ = aggregate(fc, "PAYROLL_TAX_EQUITY", [], grain).set_index("PERIOD_LABEL")["PAYROLL_TAX_EQUITY"]
-        start = float(f1_.get(label, 0.0)); steps = [("Employer payroll tax on employee stock transactions", float(f2_.get(label, 0.0)))]
-        start_label, end_label = "Free cash flow", "Adjusted free cash flow"
-    else:
-        aa = a[a["ADJ_TYPE"].isin(chosen) & a["PNL_LINE"].isin(fn)].copy()
-        if measure == "PRODUCT_GROSS_PROFIT":
-            aa = aa[aa["PNL_LINE"] == "Cost of product revenue"]
-        agg_a = aggregate(aa, "AMOUNT_USD", ["ADJ_TYPE"], grain) if len(aa) else pd.DataFrame(columns=["PERIOD_LABEL", "ADJ_TYPE", "AMOUNT_USD"])
-        agg_a = agg_a[agg_a["PERIOD_LABEL"] == label].set_index("ADJ_TYPE")["AMOUNT_USD"]
-        gaap = tt["GAAP"]
-        start = {"OPERATING_INCOME": gaap["Operating income (loss)"], "NET_INCOME": gaap["Net income (loss)"],
-                 "PRODUCT_GROSS_PROFIT": gaap["Product revenue"] - gaap["Cost of product revenue"]}[measure]
-        steps = [(r.ADJ_LABEL, float(agg_a.get(r.ADJ_TYPE, 0.0))) for _, r in types.iterrows() if r.ADJ_TYPE in chosen]
-        nm = mlabel.lower()
-        start_label, end_label = f"GAAP {nm}", (f"Non-GAAP {nm}" if len(chosen) == len(types) and len(fn) == 7 else f"GAAP {nm} + selected adjustments")
-    total = start + sum(v for _, v in steps)
-    scale = (100.0 / revenue) if (pct and revenue) else 1.0
-    if direction == "Non-GAAP to GAAP":
-        seq = [("Non-GAAP " + mlabel.lower() if measure != "FREE_CASH_FLOW" else end_label, total)] + [(l, -v) for l, v in steps] + [(start_label, start)]
-    else:
-        seq = [(start_label, start)] + steps + [(end_label, total)]
-    wf, run_ = [], 0.0
-    for i, (lab, v) in enumerate(seq):
-        v = v * scale
-        if i == 0 or i == len(seq) - 1:
-            lo, hi = 0.0, v
-            run_ = v if i == 0 else run_
-            kind = "Total"
+
+# =============================================================== charts
+def waterfall(steps: list, unit: str, title: str = "") -> alt.Chart:
+    """steps: [(label, value, kind)] kind in start/delta/end."""
+    rows, run = [], 0.0
+    for i, (lbl, val, kind) in enumerate(steps):
+        val = float(val) / T.UNITS[unit]
+        if kind == "delta":
+            y0, y1, run = run, run + val, run + val
+            color = "Increase" if val >= 0 else "Decrease"
         else:
-            lo, hi = run_, run_ + v
-            run_ += v
-            kind = "Increase" if v >= 0 else "Decrease"
-        wf.append({"Step": lab, "Order": i, "Start": lo, "End": hi, "Amount": v, "Kind": kind})
-    wfd = pd.DataFrame(wf)
-    unit = "% of revenue" if pct else "USD"
-    st.subheader(md_safe(f"{label}: {mlabel} bridge ({unit})"))
-    if direction.startswith("Side"):
-        st.dataframe(pd.DataFrame({"Step": [s for s, _ in seq], unit: [round(v * scale, 2 if pct else 0) for _, v in seq]}),
-                     use_container_width=True, hide_index=True)
+            y0, y1, run = 0.0, val, val
+            color = "Total"
+        rows.append(dict(i=i, step=lbl, y0=y0, y1=y1, color=color, amount=T.fmt_num(val * T.UNITS[unit], unit)))
+    d = pd.DataFrame(rows)
+    order = list(d["step"])
+    enc_x = alt.X("step:N", sort=order, title=None, axis=alt.Axis(labelAngle=0, labelLimit=140,
+                  labelExpr="split(datum.label, ' ')"))
+    bars = alt.Chart(d).mark_bar(size=46).encode(
+        x=enc_x, y=alt.Y("y0:Q", title=unit, axis=alt.Axis(format=T.axis_format(unit))), y2="y1:Q",
+        color=alt.Color("color:N", scale=alt.Scale(domain=["Total", "Increase", "Decrease"], range=[T.NAVY, T.TEAL, T.RED]), legend=None),
+        tooltip=["step", "amount"])
+    text = alt.Chart(d).mark_text(dy=-8, fontSize=10, color=T.TEXT).encode(x=enc_x, y=alt.Y("y1:Q"), text="amount:N")
+    rule = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=T.BORDER).encode(y="y:Q")
+    return T.style_chart((rule + bars + text).properties(title=title), 320)
+
+
+# =============================================================== pages
+def page_dashboard():
+    f = T.get_filters()
+    T.page_header("Executive dashboard", "Dashboards", ctx(f))
+    fy = f.fiscal_year
+    act, bud, fc = long_pnl("ACTUAL"), long_pnl("BUDGET_FY2027"), long_pnl("FORECAST_BASE")
+    if not need(act, "Financial data is not loaded yet. Run the setup scripts through sql/14."):
+        return
+    allv = pd.concat([act, fc], ignore_index=True)
+    src = allv[allv["FY"].isin([fy, fy - 1])]
+    cur, prev = apply_basis(src[src["FY"] == fy], "GAAP"), src[src["FY"] == fy - 1]
+    tg, tp = totals(cur), totals(prev)
+    tn = totals(apply_basis(src[src["FY"] == fy], "NON_GAAP"))
+    fcd = Q.forecast()
+    hc = Q.hc_monthly()
+    kpi = Q.kpi_annual()
+    nrr = None
+    if not kpi.empty:
+        k = kpi[(kpi["FISCAL_YEAR"] == fy) & (kpi["VERSION"] == ("ACTUAL" if fy <= 2027 else "FORECAST_BASE"))]
+        nrr = float(k["NRR"].iloc[0]) if not k.empty and pd.notna(k["NRR"].iloc[0]) else None
+    fcf_lbl, fcf_val = "Free cash flow", None
+    if not fcd.empty:
+        y = fcd[fcd["FISCAL_YEAR"] == max(fy, 2028)]
+        fcf_val = y["FREE_CASH_FLOW"].sum()
+        if fy <= 2027:
+            fcf_lbl = "FCF (FY2028 forecast)"
+    end_hc, avg_hc = None, None
+    if not hc.empty and fy <= 2028:
+        h = hc[hc["FISCAL_YEAR"] == fy].groupby("PERIOD")["ENDING_HEADCOUNT"].sum()
+        end_hc, avg_hc = (float(h.iloc[-1]), float(h.mean())) if len(h) else (None, None)
+    elif not fcd.empty:
+        h = fcd[fcd["FISCAL_YEAR"] == fy]["HEADCOUNT"]
+        end_hc, avg_hc = float(h.iloc[-1]), float(h.mean())
+    growth = tg["prod"] / tp["prod"] - 1 if tp["prod"] else None
+    T.kpi_tiles([
+        {"label": "Revenue FY%d" % fy, "value": T.fmt_num(tg["rev"], "$M"), "delta": "%s YoY" % T.fmt_pct(tg["rev"] / tp["rev"] - 1) if tp["rev"] else ""},
+        {"label": "Product revenue growth", "value": T.fmt_pct(growth) if growth is not None else "–", "good": (growth or 0) > 0},
+        {"label": "Net revenue retention", "value": T.fmt_pct(nrr, 0) if nrr else "–"},
+        {"label": "GAAP operating margin", "value": T.fmt_pct(tg["oi"] / tg["rev"]) if tg["rev"] else "–", "good": tg["oi"] > 0},
+        {"label": "Non-GAAP operating margin", "value": T.fmt_pct(tn["oi"] / tn["rev"]) if tn["rev"] else "–", "good": tn["oi"] > 0},
+        {"label": fcf_lbl, "value": T.fmt_num(fcf_val, "$M") if fcf_val is not None else "–"},
+        {"label": "Ending headcount", "value": T.fmt_count(end_hc) if end_hc else "–"},
+        {"label": "Revenue per employee", "value": T.fmt_num(tg["rev"] / avg_hc, "$K") if avg_hc else "–"},
+    ])
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        T.card_title("Revenue: actual, budget and working forecast (monthly)")
+        parts = []
+        for name, d in (("Actual", act), ("Budget FY2027", bud), ("Working Forecast", fc)):
+            if not d.empty:
+                r = d[d["PNL_LINE"].isin(["Product revenue", "Professional services revenue"])].groupby("PERIOD")["AMOUNT"].sum().reset_index()
+                parts.append(r.assign(Version=name))
+        rv = pd.concat(parts)
+        rv["Value"] = rv["AMOUNT"] / T.UNITS[f.unit]
+        ch = alt.Chart(rv).mark_line(strokeWidth=2.2).encode(
+            x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+            y=alt.Y("Value:Q", title=f.unit, axis=alt.Axis(format=T.axis_format(f.unit))),
+            color=alt.Color("Version:N", scale=alt.Scale(domain=list(T.VERSION_COLORS)[:3], range=list(T.VERSION_COLORS.values())[:3])),
+            strokeDash=alt.condition(alt.datum.Version == "Budget FY2027", alt.value([5, 3]), alt.value([1, 0])),
+            tooltip=[alt.Tooltip("PERIOD:T", format="%b %Y"), "Version:N", alt.Tooltip("Value:Q", format=",.1f")])
+        st.altair_chart(T.style_chart(ch, 300), use_container_width=True)
+    with c2:
+        T.card_title("FY2027 operating income: budget to actual (%s)" % f.basis_label.replace("Side by side", "GAAP"))
+        b = "NON_GAAP" if f.basis == "NON_GAAP" else "GAAP"
+        if not bud.empty:
+            ta, tb = totals(apply_basis(act[act["FY"] == 2027], b)), totals(apply_basis(bud[bud["FY"] == 2027], b))
+            steps = [("Budget", tb["oi"], "start")]
+            for lbl, names, sign in (("Revenue", ["Product revenue", "Professional services revenue"], 1),
+                                     ("Cost of revenue", ["Cost of product revenue", "Cost of professional services"], -1),
+                                     ("S&M", ["Sales and marketing"], -1), ("R&D", ["Research and development"], -1),
+                                     ("G&A", ["General and administrative"], -1)):
+                steps.append((lbl, sign * (ta["lines"][names].sum() - tb["lines"][names].sum()), "delta"))
+            steps.append(("Actual", ta["oi"], "end"))
+            st.altair_chart(waterfall(steps, f.unit), use_container_width=True)
+    c3, c4 = st.columns(2)
+    with c3:
+        T.card_title("Operating expenses by department, FY%d" % min(fy, 2027))
+        g = Q.gl()
+        if need(g):
+            o = g[(g["VERSION"] == "ACTUAL") & (g["PERIOD"].map(T.fiscal_year) == min(fy, 2027)) & (g["DEPT_ID"] != "CORP")
+                  & g["PNL_LINE"].isin(["Sales and marketing", "Research and development", "General and administrative",
+                                        "Cost of product revenue", "Cost of professional services"])]
+            o = o.groupby("DEPT_ID")["AMOUNT_USD"].sum().reset_index()
+            o["Department"] = o["DEPT_ID"].map(T.DEPT_NAMES)
+            o["Value"] = o["AMOUNT_USD"] / T.UNITS[f.unit]
+            ch = alt.Chart(o).mark_bar(color=T.BLUE, size=22).encode(
+                y=alt.Y("Department:N", sort="-x", title=None, axis=alt.Axis(labelLimit=200)), x=alt.X("Value:Q", title=f.unit, axis=alt.Axis(format=T.axis_format(f.unit))),
+                tooltip=["Department", alt.Tooltip("Value:Q", format=",.1f")])
+            st.altair_chart(T.style_chart(ch, 260), use_container_width=True)
+    with c4:
+        T.card_title("Headcount: actual and working forecast")
+        if need(hc, "Headcount data is not loaded yet (sql/09c_headcount.sql)."):
+            h = hc.groupby(["PERIOD", "DEPT_ID"])["ENDING_HEADCOUNT"].sum().reset_index()
+            h["Department"] = h["DEPT_ID"].map(T.DEPT_NAMES)
+            ch = alt.Chart(h[h["PERIOD"] >= "2024-02-01"]).mark_area(opacity=0.9).encode(
+                x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("ENDING_HEADCOUNT:Q", title="Employees", stack=True),
+                color=alt.Color("Department:N", scale=alt.Scale(range=T.PALETTE)), tooltip=["Department", "ENDING_HEADCOUNT", alt.Tooltip("PERIOD:T", format="%b %Y")])
+            rule = alt.Chart(pd.DataFrame({"x": [pd.Timestamp("2027-02-01")]})).mark_rule(strokeDash=[4, 3], color=T.GREY).encode(x="x:T")
+            st.altair_chart(T.style_chart(ch + rule, 260), use_container_width=True)
+    T.note(T.as_of())
+
+
+def page_pnl():
+    f = T.get_filters()
+    T.page_header("Income statement", "Reports", ctx(f))
+    df = version_frame(f)
+    if not need(df):
+        return
+    if f.dept and f.version in ("ACTUAL", "BUDGET_FY2027"):
+        df = df[df["DEPT_ID"] == f.dept]
+    elif f.dept:
+        T.note("Department detail is available for Actual and Budget; the forecast is planned by function.")
+    show_accts = st.toggle("Show account detail", value=f.version in ("ACTUAL", "BUDGET_FY2027"))
+    df = period_scope(df, f)
+    if f.basis == "BOTH":
+        df = df.assign(_c="")
+        g = statement(df.assign(_c="GAAP"), ["GAAP"], show_accts)
+        n = statement(apply_basis(df, "NON_GAAP").assign(_c="Non-GAAP"), ["Non-GAAP"], show_accts)
+        m = g.merge(n[["Line", "_lvl", "Non-GAAP"]].drop_duplicates(["Line", "_lvl"]), on=["Line", "_lvl"], how="left")
+        m["Adjustments"] = m["Non-GAAP"] - m["GAAP"]
+        m.loc[m["_fmt"] == "pct", "Adjustments"] = m["Non-GAAP"] - m["GAAP"]
+        T.render_grid(m, "Line", ["GAAP", "Adjustments", "Non-GAAP"], unit=f.unit, level_col="_lvl", style_col="_style",
+                      fmt_col="_fmt", total_cols=["Non-GAAP"])
+        T.note("FY%d. Adjustments follow Snowflake's non-GAAP categories (SBC-related, amortization, acquisition, restructuring, impairment)." % f.fiscal_year)
+        return
+    df = apply_basis(df, f.basis).assign(_c=lambda d: col_label(d, f.grain))
+    cols = ordered_cols(df, f.grain)
+    stmt = statement(df, cols, show_accts)
+    if f.grain != "Year":
+        stmt["FY%d" % f.fiscal_year] = stmt[cols].sum(axis=1)
+        tot = stmt[stmt["_fmt"] != "pct"]
+        rev = stmt.loc[stmt["Line"] == "Total revenue", "FY%d" % f.fiscal_year].iloc[0]
+        for lbl, num in (("Gross margin %", "Gross profit"), ("Operating margin %", "Operating income (loss)")):
+            stmt.loc[stmt["Line"] == lbl, "FY%d" % f.fiscal_year] = stmt.loc[stmt["Line"] == num, "FY%d" % f.fiscal_year].iloc[0] / rev if rev else None
+        cols = cols + ["FY%d" % f.fiscal_year]
+    T.render_grid(stmt, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", total_cols=cols[-1:], max_height=1400)
+    csv = stmt.drop(columns=["_lvl", "_style", "_fmt"]).to_csv(index=False).encode()
+    st.download_button("Export to CSV", csv, file_name="income_statement.csv", mime="text/csv")
+
+
+def page_gaap():
+    f = T.get_filters()
+    T.page_header("GAAP vs non-GAAP", "Reports", ctx(f))
+    df = version_frame(f)
+    if not need(df):
+        return
+    if f.dept and f.version in ("ACTUAL", "BUDGET_FY2027"):
+        df = df[df["DEPT_ID"] == f.dept]
+    fyd = df[df["FY"] == f.fiscal_year]
+    qs = ["Full year"] + ["Q%d" % q for q in sorted(fyd["FQ"].unique())]
+    default = "Q3" if f.fiscal_year == 2027 and "Q3" in qs else "Full year"
+    per = st.segmented_control("Period", qs, default=default, key="gaap_q") or "Full year"
+    sel = fyd if per == "Full year" else fyd[fyd["FQ"] == int(per[1])]
+    pct = st.toggle("Show % of revenue", value=False)
+    g, n = totals(sel), totals(apply_basis(sel, "NON_GAAP"))
+    T.kpi_tiles([
+        {"label": "Product gross margin · GAAP", "value": T.fmt_pct(g["pgp"] / g["prod"]) if g["prod"] else "–"},
+        {"label": "Product gross margin · non-GAAP", "value": T.fmt_pct(n["pgp"] / n["prod"]) if n["prod"] else "–"},
+        {"label": "Operating margin · GAAP", "value": T.fmt_pct(g["oi"] / g["rev"]) if g["rev"] else "–", "good": g["oi"] > 0},
+        {"label": "Operating margin · non-GAAP", "value": T.fmt_pct(n["oi"] / n["rev"]) if n["rev"] else "–", "good": n["oi"] > 0},
+        {"label": "Total adjustments", "value": T.fmt_num(n["oi"] - g["oi"], f.unit)},
+    ])
+    gs = statement(sel.assign(_c="GAAP"), ["GAAP"], False)
+    ns = statement(apply_basis(sel, "NON_GAAP").assign(_c="Non-GAAP"), ["Non-GAAP"], False)
+    m = gs.merge(ns[["Line", "Non-GAAP"]], on="Line")
+    m["Adjustments"] = m["Non-GAAP"] - m["GAAP"]
+    cols = ["GAAP", "Adjustments", "Non-GAAP"]
+    if pct:
+        rev = m.loc[m["Line"] == "Total revenue", "GAAP"].iloc[0] or float("nan")
+        for c in ("GAAP", "Non-GAAP"):
+            m[c + " %"] = m[c] / rev
+        cols += ["GAAP %", "Non-GAAP %"]
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        T.card_title("%s %s" % (per if per != "Full year" else "", "FY%d" % f.fiscal_year))
+        html_rows = m.copy()
+        T.render_grid(html_rows[[c for c in m.columns if not c.endswith(" %")]], "Line", ["GAAP", "Adjustments", "Non-GAAP"], unit=f.unit,
+                      level_col="_lvl", style_col="_style", fmt_col="_fmt", total_cols=["Non-GAAP"])
+        if pct:
+            pr = m[m["_fmt"] != "pct"][["Line", "_lvl", "_style", "GAAP %", "Non-GAAP %"]].assign(_fmt="pct")
+            T.render_grid(pr, "Line", ["GAAP %", "Non-GAAP %"], level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=420)
+    with c2:
+        T.card_title("Operating margin by quarter")
+        q = []
+        for (fy_, fq_), d in df.groupby(["FY", "FQ"]):
+            a, b = totals(d), totals(apply_basis(d, "NON_GAAP"))
+            if a["rev"]:
+                q += [dict(Q="Q%d FY%s" % (fq_, str(fy_)[2:]), o=fy_ * 10 + fq_, Basis="GAAP", m=a["oi"] / a["rev"]),
+                      dict(Q="Q%d FY%s" % (fq_, str(fy_)[2:]), o=fy_ * 10 + fq_, Basis="Non-GAAP", m=b["oi"] / b["rev"])]
+        qd = pd.DataFrame(q)
+        if need(qd):
+            ch = alt.Chart(qd).mark_line(point=True, strokeWidth=2).encode(
+                x=alt.X("Q:N", sort=alt.SortField("o"), title=None, axis=alt.Axis(labelAngle=-45)),
+                y=alt.Y("m:Q", title="Operating margin", axis=alt.Axis(format="%")),
+                color=alt.Color("Basis:N", scale=alt.Scale(domain=["GAAP", "Non-GAAP"], range=[T.NAVY, T.SKY])),
+                tooltip=["Q", "Basis", alt.Tooltip("m:Q", format=".1%")])
+            zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=T.GREY).encode(y="y:Q")
+            st.altair_chart(T.style_chart(zero + ch, 330), use_container_width=True)
+
+
+def page_bridge():
+    f = T.get_filters()
+    T.page_header("GAAP to non-GAAP bridge", "Reports", ctx(f))
+    df = version_frame(f)
+    if not need(df):
+        return
+    fyd = df[df["FY"] == f.fiscal_year]
+    c1, c2, c3 = st.columns([2, 2, 3])
+    qs = ["Full year"] + ["Q%d" % q for q in sorted(fyd["FQ"].unique())]
+    per = c1.segmented_control("Period", qs, default="Q3" if (f.fiscal_year == 2027 and "Q3" in qs) else "Full year", key="br_q") or "Full year"
+    measure = c2.selectbox("Measure", ["Operating income", "Product gross profit", "Net income"], key="br_m")
+    types = [t for t in ADJ_LABELS if t in set(fyd["ADJ_TYPE"].dropna())]
+    chosen = c3.pills("Adjustments included", types, selection_mode="multi", default=types,
+                      format_func=lambda t: ADJ_LABELS[t].replace("Stock-based compensation-related charges", "SBC-related"), key="br_t") or []
+    sel = fyd if per == "Full year" else fyd[fyd["FQ"] == int(per[1])]
+    g = totals(sel)
+    key = {"Operating income": "oi", "Product gross profit": "pgp", "Net income": "ni"}[measure]
+    lines = {"oi": LINE_ORDER[2:7], "pgp": ["Cost of product revenue"], "ni": LINE_ORDER[2:7]}[key]
+    adj = sel[sel["ADJ_TYPE"].isin(chosen) & sel["PNL_LINE"].isin(lines)].groupby("ADJ_TYPE")["AMOUNT"].sum()
+    steps = [("GAAP " + measure.lower(), g[key], "start")]
+    for t in types:
+        if t in chosen:
+            steps.append((ADJ_LABELS[t].replace("Stock-based compensation-related charges", "SBC-related charges"), adj.get(t, 0.0), "delta"))
+    end = g[key] + adj.sum()
+    steps.append(("Non-GAAP " + measure.lower(), end, "end"))
+    rev = g["rev"] if key != "pgp" else g["prod"]
+    T.kpi_tiles([{"label": "GAAP " + measure.lower(), "value": T.fmt_num(g[key], f.unit), "delta": T.fmt_pct(g[key] / rev) + " of revenue" if rev else ""},
+                 {"label": "Adjustments", "value": T.fmt_num(adj.sum(), f.unit)},
+                 {"label": "Non-GAAP " + measure.lower(), "value": T.fmt_num(end, f.unit), "delta": T.fmt_pct(end / rev) + " of revenue" if rev else ""}])
+    st.altair_chart(waterfall(steps, f.unit), use_container_width=True)
+    tbl = pd.DataFrame([dict(Line=s[0], _lvl=0 if s[2] != "delta" else 1, _style="tot" if s[2] != "delta" else "", _fmt="money",
+                             Amount=s[1], **{"% of revenue": s[1] / rev if rev else None}) for s in steps])
+    T.render_grid(tbl, "Line", ["Amount"], unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+    T.note("Reconciliation in the format of Snowflake's Q3 FY27 earnings release. Untick an adjustment to see the bridge without it.")
+
+
+def page_cash():
+    f = T.get_filters()
+    T.page_header("Cash & balance sheet", "Reports", ctx(f))
+    fc = forecast_frame(scenario_params() if f.version == "SCENARIO" else None)
+    kpi = Q.kpi_annual()
+    if not kpi.empty:
+        k = kpi[(kpi["VERSION"] == "ACTUAL") & (kpi["FISCAL_YEAR"] == 2027)]
+        if not k.empty:
+            r = k.iloc[0]
+            T.kpi_tiles([{"label": "Deferred revenue · Jan 31 2027", "value": T.fmt_num(r["DEFERRED_REVENUE_USD"], "$M")},
+                         {"label": "RPO · Jan 31 2027", "value": T.fmt_num(r["RPO_USD"], "$M")},
+                         {"label": "Current RPO · Jan 31 2027", "value": T.fmt_num(r["CRPO_USD"], "$M")},
+                         {"label": "Opening cash", "value": "$30.0M"}])
+    if not need(fc):
+        return
+    fy = f.fiscal_year if f.fiscal_year >= 2028 else 2028
+    if f.fiscal_year < 2028:
+        T.note("Cash and balance-sheet detail is planned in the forecast; showing FY2028.")
+    d = T.add_period_columns(fc[fc["FISCAL_YEAR"] == fy] if f.grain != "Year" else fc)
+    d["_c"] = col_label(d, f.grain)
+    cols = ordered_cols(d, f.grain)
+    flow = {"Billings": "BILLINGS", "Collections": "COLLECTIONS", "Capital expenditures": "CAPEX", "Free cash flow": "FREE_CASH_FLOW",
+            "Employer payroll tax on equity": "PAYROLL_TAX_EQUITY", "Adjusted free cash flow": "ADJUSTED_FCF"}
+    bal = {"Ending cash": "ENDING_CASH", "Deferred revenue": "DEFERRED_REV", "Remaining performance obligations": "RPO", "Current RPO": "CRPO"}
+    rows = [dict(Line="Cash flow", _lvl=0, _style="hdr", _fmt="money")]
+    for lbl, c in flow.items():
+        s = d.groupby("_c")[c].sum()
+        rows.append(dict(Line=lbl, _lvl=1, _style="tot" if lbl == "Adjusted free cash flow" else ("sub" if lbl == "Free cash flow" else ""), _fmt="money", **s.to_dict()))
+    rows.append(dict(Line="Balances (end of period)", _lvl=0, _style="hdr", _fmt="money"))
+    for lbl, c in bal.items():
+        s = d.sort_values("PERIOD").groupby("_c")[c].last()
+        rows.append(dict(Line=lbl, _lvl=1, _style="sub" if lbl == "Ending cash" else "", _fmt="money", **s.to_dict()))
+    T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+    ch = alt.Chart(fc.assign(Value=fc["ENDING_CASH"] / T.UNITS[f.unit])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
+        x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("Value:Q", title="Ending cash " + f.unit, axis=alt.Axis(format=T.axis_format(f.unit))))
+    st.altair_chart(T.style_chart(ch, 220), use_container_width=True)
+
+
+def page_revenue():
+    f = T.get_filters()
+    T.page_header("Revenue drivers", "Sheets", ctx(f))
+    if f.version in ("ACTUAL", "BUDGET_FY2027"):
+        c = Q.consumption()
+        if not need(c):
+            return
+        c = T.add_period_columns(c)
+        c = period_scope(c, f)
+        c["_c"] = col_label(c, f.grain)
+        cols = ordered_cols(c, f.grain)
+        g = c.groupby("_c").agg(cust=("ACTIVE_CUSTOMERS", "sum"), cr=("COMPUTE_CREDITS", "sum"), tb=("STORAGE_TB", "sum"),
+                                rev=("PRODUCT_REV_USD", "sum"), ai=("AI_REV_USD", "sum"))
+        months = c.groupby("_c")["PERIOD"].nunique()
+        g["cust"] = g["cust"] / months
+        g["tb"] = g["tb"] / months
+        rows = [dict(Line="Volume drivers", _style="hdr", _lvl=0, _fmt="count"),
+                dict(Line="Active customers (avg)", _lvl=1, _style="", _fmt="count", **g["cust"].round(0).to_dict()),
+                dict(Line="Compute credits consumed", _lvl=1, _style="", _fmt="count", **g["cr"].to_dict()),
+                dict(Line="Storage TB (avg)", _lvl=1, _style="", _fmt="count", **g["tb"].to_dict()),
+                dict(Line="Revenue", _style="hdr", _lvl=0, _fmt="money"),
+                dict(Line="AI services revenue", _lvl=1, _style="", _fmt="money", **g["ai"].to_dict()),
+                dict(Line="Product revenue", _lvl=0, _style="sub", _fmt="money", **g["rev"].to_dict()),
+                dict(Line="Product revenue per credit", _lvl=1, _style="pct", _fmt="money2", **(g["rev"] / g["cr"]).to_dict())]
+        df = pd.DataFrame(rows)
+        df.loc[df["_fmt"] == "money2", cols] = df.loc[df["_fmt"] == "money2", cols]
+        money2 = df[df["_fmt"] == "money2"].copy()
+        df = df[df["_fmt"] != "money2"]
+        T.render_grid(df, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+        T.note("Average realized product revenue per credit: %s" % ", ".join(
+            "%s %s" % (k, T.fmt_num(money2.iloc[0][k], "$", 2)) for k in cols[-3:]))
+        tier = c.groupby(["PERIOD", "SIZE_TIER"])["PRODUCT_REV_USD"].sum().reset_index()
     else:
-        color = alt.Color("Kind:N", scale=alt.Scale(domain=["Total", "Increase", "Decrease"], range=["#1f77b4", "#2ca02c", "#d62728"]))
-        base_chart = alt.Chart(wfd).encode(x=alt.X("Step:N", sort=alt.EncodingSortField("Order"), title=None,
-                                                    axis=alt.Axis(labelAngle=-30, labelLimit=180)))
-        bars = base_chart.mark_bar().encode(y=alt.Y("Start:Q", title=unit), y2="End:Q", color=color,
-                                            tooltip=["Step", alt.Tooltip("Amount:Q", format=",.2f"), "Kind"])
-        labels = base_chart.mark_text(dy=-6).encode(y="End:Q", text=alt.Text("Amount:Q", format=",.1f" if pct else ",.0f"))
-        st.altair_chart((bars + labels).properties(height=380), use_container_width=True)
-        st.dataframe(pd.DataFrame({"Step": wfd["Step"], unit: wfd["Amount"].round(2 if pct else 0)}), use_container_width=True, hide_index=True)
-    if measure != "FREE_CASH_FLOW":
-        ng = tt["NON_GAAP"]
-        chk = {"OPERATING_INCOME": ng["Operating income (loss)"], "NET_INCOME": ng["Net income (loss)"],
-               "PRODUCT_GROSS_PROFIT": ng["Product revenue"] - ng["Cost of product revenue"]}[measure]
-        st.caption(md_safe(f"Check: non-GAAP {mlabel.lower()} from the P&L fact = {chk:,.0f}; "
-                           f"bridge with the selected adjustments ends at {total:,.0f}."))
+        fc = forecast_frame(scenario_params() if f.version == "SCENARIO" else None)
+        if not need(fc):
+            return
+        d = T.add_period_columns(fc)
+        d = period_scope(d, f)
+        d["_c"] = col_label(d, f.grain)
+        cols = ordered_cols(d, f.grain)
+        g = d.groupby("_c").agg(cust=("CAPACITY_CUSTOMERS", "mean"), cr=("CREDITS", "sum"), tb=("STORAGE_TB", "mean"),
+                                comp=("COMPUTE_REV", "sum"), sto=("STORAGE_REV", "sum"), tr=("TRANSFER_REV", "sum"), ai=("AI_REV", "sum"),
+                                rev=("PRODUCT_REV", "sum"), nrr=("NRR", "max"))
+        rows = [dict(Line="Volume drivers", _style="hdr", _lvl=0, _fmt="count"),
+                dict(Line="Capacity customers (avg)", _lvl=1, _style="", _fmt="count", **g["cust"].round(0).to_dict()),
+                dict(Line="Compute credits", _lvl=1, _style="", _fmt="count", **g["cr"].to_dict()),
+                dict(Line="Storage TB (avg)", _lvl=1, _style="", _fmt="count", **g["tb"].to_dict()),
+                dict(Line="Product revenue", _style="hdr", _lvl=0, _fmt="money"),
+                dict(Line="Compute", _lvl=1, _style="", _fmt="money", **g["comp"].to_dict()),
+                dict(Line="Storage", _lvl=1, _style="", _fmt="money", **g["sto"].to_dict()),
+                dict(Line="Data transfer", _lvl=1, _style="", _fmt="money", **g["tr"].to_dict()),
+                dict(Line="AI services", _lvl=1, _style="", _fmt="money", **g["ai"].to_dict()),
+                dict(Line="Total product revenue", _lvl=0, _style="sub", _fmt="money", **g["rev"].to_dict()),
+                dict(Line="Net revenue retention", _lvl=1, _style="pct", _fmt="pct", **g["nrr"].to_dict())]
+        T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+        tier = d.melt(id_vars=["PERIOD"], value_vars=["COMPUTE_REV", "STORAGE_REV", "TRANSFER_REV", "AI_REV"], var_name="SIZE_TIER", value_name="PRODUCT_REV_USD")
+        tier["SIZE_TIER"] = tier["SIZE_TIER"].str.replace("_REV", "").str.title()
+    T.card_title("Product revenue mix")
+    tier["Value"] = tier["PRODUCT_REV_USD"] / T.UNITS[f.unit]
+    ch = alt.Chart(tier).mark_bar().encode(x=alt.X("yearmonth(PERIOD):T", title=None), y=alt.Y("Value:Q", title=f.unit, stack=True),
+                                           color=alt.Color("SIZE_TIER:N", title=None, scale=alt.Scale(range=T.PALETTE)))
+    st.altair_chart(T.style_chart(ch, 240), use_container_width=True)
 
 
-with tab_ml:
-    ml = query("SELECT period, plan_product_rev, ml_forecast, ml_lower_90, ml_upper_90, check_flag "
-               "FROM FPA_LAB.ML.V_ML_VS_PLAN ORDER BY period")
-    st.subheader("FY2028 product revenue: driver plan vs ML forecast (90% band)")
-    if ml.empty:
-        st.warning("Run sql/08_ml_forecast_anomaly.sql first.")
-    else:
-        st.line_chart(ml.set_index("PERIOD")[["PLAN_PRODUCT_REV", "ML_FORECAST", "ML_LOWER_90", "ML_UPPER_90"]])
-        st.dataframe(ml, use_container_width=True, hide_index=True)
-    st.subheader("Hyperscaler hosting-spend anomalies flagged in FY2027")
-    an = query("SELECT cloud, spend_date, amount_usd, upper_bound, distance FROM FPA_LAB.ML.HOSTING_ANOMALIES "
-               "WHERE is_anomaly AND amount_usd > upper_bound ORDER BY distance DESC LIMIT ?", (10,))
-    st.dataframe(an, use_container_width=True, hide_index=True)
+def page_opex():
+    f = T.get_filters()
+    T.page_header("Operating expense sheet", "Sheets", ctx(f))
+    g = Q.gl()
+    if not need(g):
+        return
+    ver = f.version if f.version in ("ACTUAL", "BUDGET_FY2027") else "ACTUAL"
+    if ver != f.version:
+        T.note("Opex is planned by account for Actual and Budget; showing Actual.")
+    fy = min(f.fiscal_year, 2027)
+    d = g[(g["VERSION"] == ver) & (g["DEPT_ID"] != "CORP")].copy()
+    d = T.add_period_columns(d)
+    d = d[d["FY"] == fy] if f.grain != "Year" else d
+    if f.dept:
+        d = d[d["DEPT_ID"] == f.dept]
+    if f.basis == "NON_GAAP":
+        d = d[d["ADJ_TYPE"].isna()]
+    d["_c"] = col_label(d, f.grain)
+    cols = ordered_cols(d, f.grain)
+    if not need(d):
+        return
+    piv = d.pivot_table(index=["DEPT_ID", "ACCOUNT_NAME"], columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
+    rows = []
+    for dept in [x for x in T.DEPT_NAMES if x in piv.index.get_level_values(0)]:
+        sub = piv.loc[dept]
+        rows.append(dict(Line=T.DEPT_NAMES[dept], _lvl=0, _style="sub", **sub.sum().to_dict()))
+        for a, vals in sub.iterrows():
+            rows.append(dict(Line=a, _lvl=1, _style="", **vals.to_dict()))
+    rows.append(dict(Line="Total", _lvl=0, _style="tot", **piv.sum().to_dict()))
+    out = pd.DataFrame(rows)
+    show = list(cols)
+    if f.grain != "Year":
+        out["Total FY%d" % fy] = out[cols].sum(axis=1)
+        show.append("Total FY%d" % fy)
+        if ver == "ACTUAL" and fy == 2027:
+            b = g[(g["VERSION"] == "BUDGET_FY2027") & (g["DEPT_ID"] != "CORP")]
+            if f.dept:
+                b = b[b["DEPT_ID"] == f.dept]
+            if f.basis == "NON_GAAP":
+                b = b[b["ADJ_TYPE"].isna()]
+            bd = b.groupby("DEPT_ID")["AMOUNT_USD"].sum()
+            ba = b.groupby(["DEPT_ID", "ACCOUNT_NAME"])["AMOUNT_USD"].sum()
+            bud, cur = [], None
+            for r in rows:
+                if r["_style"] == "sub":
+                    cur = [k for k, v_ in T.DEPT_NAMES.items() if v_ == r["Line"]][0]
+                    bud.append(bd.get(cur, 0.0))
+                elif r["_style"] == "tot":
+                    bud.append(bd.sum())
+                else:
+                    bud.append(ba.get((cur, r["Line"]), 0.0))
+            out["Budget FY2027"] = bud
+            out["Var (fav/(unfav))"] = out["Budget FY2027"] - out["Total FY2027"]
+            show += ["Budget FY2027", "Var (fav/(unfav))"]
+    T.render_grid(out.assign(_fmt="money"), "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
+                  total_cols=[c for c in show if c.startswith("Total") or c.startswith("Budget")])
 
 
-def ask_agent(question: str, history: list) -> tuple:
-    messages = [{"role": m["role"], "content": [{"type": "text", "text": m["content"]}]} for m in history]
-    messages.append({"role": "user", "content": [{"type": "text", "text": question}]})
-    raw = session.sql("SELECT SNOWFLAKE.CORTEX.DATA_AGENT_RUN(?, ?) AS r",
-                      params=[AGENT, json.dumps({"messages": messages})]).collect()[0]["R"]
-    resp = json.loads(raw)
-    texts, sql_used = [], []
-    for part in resp.get("content", []):
-        if part.get("type") == "text":
-            texts.append(part.get("text", ""))
-        if part.get("type") == "tool_result":
-            for c in part.get("tool_result", {}).get("content", []):
-                j = c.get("json") or {}
-                if isinstance(j, dict) and j.get("sql"):
-                    sql_used.append(j["sql"])
-    return ("\n\n".join(t for t in texts if t) or "(no text returned)"), (sql_used[-1] if sql_used else None)
+def page_headcount():
+    f = T.get_filters()
+    T.page_header("Workforce planning", "Sheets", ctx(f))
+    hc, reqs, ros = Q.hc_monthly(), Q.open_reqs(), Q.roster()
+    if not need(hc, "Headcount data is not loaded yet. Run sql/09c_headcount.sql."):
+        return
+    depts = [f.dept] if f.dept else list(T.DEPT_NAMES)[:-1]
+    hcd = hc[hc["DEPT_ID"].isin(depts)]
+    rq = reqs[reqs["DEPT_ID"].isin(depts)].copy() if not reqs.empty else reqs
+    rec = Q.hc_gl_recon()
+    # ---------------- what-if (session only)
+    with st.expander("What-if: hiring timing and freeze (session only, nothing is saved)", expanded=True):
+        c1, c2, c3 = st.columns(3)
+        months = list(pd.date_range("2027-02-01", "2028-01-01", freq="MS"))
+        delay = c1.slider("Delay all open reqs (months)", 0, 6, 0, key="hc_delay")
+        freeze = c2.selectbox("Hiring freeze from", ["No freeze"] + [m.strftime("%b %Y") for m in months], key="hc_freeze")
+        fsel = c3.selectbox("Freeze applies to", ["All departments in view"] + [T.DEPT_NAMES[d] for d in depts], key="hc_fd")
+        fdepts = [T.DEPT_NAMES[d] for d in depts] if fsel == "All departments in view" else [fsel]
+    base_fc = Q.forecast()
+
+    def plan(delay_m, freeze_lbl):
+        if rq.empty:
+            return pd.DataFrame()
+        r = rq.copy()
+        r["START"] = r["PLANNED_START_MONTH"] + pd.DateOffset(months=delay_m)
+        if freeze_lbl != "No freeze":
+            fz = pd.Timestamp(pd.to_datetime(freeze_lbl, format="%b %Y"))
+            mask = r["DEPT_ID"].map(T.DEPT_NAMES).isin(fdepts) & (r["START"] >= fz)
+            r.loc[mask, "START"] = pd.Timestamp("2099-01-01")
+        out = []
+        for m in months:
+            a = r[r["START"] <= m]
+            cost = (a["BASE_SALARY_USD"] * (1 + a["BONUS_TARGET_PCT"]) * (1 + a["BENEFITS_LOAD_PCT"]) / 12 * 1.035 ** (m.year - 2026)).sum()
+            out.append(dict(PERIOD=m, reqs=len(a), cost=float(cost)))
+        return pd.DataFrame(out)
+
+    base_p, what_p = plan(0, "No freeze"), plan(delay, freeze)
+    cur = hcd[hcd["PERIOD"] == "2027-01-01"]["ENDING_HEADCOUNT"].sum()
+    save = (base_p["cost"].sum() - what_p["cost"].sum()) if not base_p.empty else 0.0
+    fy28 = base_fc[base_fc["FISCAL_YEAR"] == 2028] if not base_fc.empty else base_fc
+    rev28 = fy28["TOTAL_REV"].sum() if not fy28.empty else 0
+    m_base = fy28["NONGAAP_OP_INCOME"].sum() / rev28 if rev28 else None
+    m_new = (fy28["NONGAAP_OP_INCOME"].sum() + save) / rev28 if rev28 else None
+    tie = rec[rec["FISCAL_YEAR"] == 2027] if not rec.empty else rec
+    tie_pct = (tie["GL_PEOPLE_COST_USD"].sum() / tie["ROSTER_PEOPLE_COST_USD"].sum() - 1) if not tie.empty else None
+    T.kpi_tiles([
+        {"label": "Current headcount · Jan 2027", "value": T.fmt_count(cur)},
+        {"label": "Open reqs (FY2028)", "value": T.fmt_count(len(rq))},
+        {"label": "FY2028 ending HC · plan → what-if", "value": "%s → %s" % (T.fmt_count(cur + (base_p["reqs"].iloc[-1] if not base_p.empty else 0)),
+                                                                              T.fmt_count(cur + (what_p["reqs"].iloc[-1] if not what_p.empty else 0)))},
+        {"label": "FY2028 people-cost saving", "value": T.fmt_num(save, f.unit), "good": save > 0 if save else None},
+        {"label": "FY2028 non-GAAP op margin", "value": "%s → %s" % (T.fmt_pct(m_base), T.fmt_pct(m_new)) if m_base is not None else "–"},
+        {"label": "Roster vs GL people cost FY2027", "value": T.fmt_pct(tie_pct, 2) if tie_pct is not None else "–", "delta": "GL accounts 6000/5100/5200"},
+    ])
+    t1, t2, t3, t4, t5 = st.tabs(["Workforce plan", "Roster", "Open requisitions", "Hires vs plan & attrition", "GL tie-out"])
+    with t1:
+        wf = hcd[hcd["FISCAL_YEAR"].isin([2027, 2028])].copy()
+        wf = T.add_period_columns(wf)
+        sel_fy = 2028 if f.fiscal_year >= 2028 else 2027
+        wf = wf[wf["FY"] == sel_fy]
+        wf["_c"] = col_label(wf, "Quarter" if f.grain == "Year" else f.grain)
+        cols = ordered_cols(wf, "Quarter" if f.grain == "Year" else f.grain)
+        hcp = wf.sort_values("PERIOD").groupby(["DEPT_ID", "_c"])["ENDING_HEADCOUNT"].last().unstack().reindex(columns=cols)
+        cst = wf.groupby(["DEPT_ID", "_c"])["PEOPLE_COST_USD"].sum().unstack().reindex(columns=cols)
+        rows = [dict(Line="Ending headcount", _lvl=0, _style="hdr", _fmt="count")]
+        for dpt in hcp.index:
+            rows.append(dict(Line=T.DEPT_NAMES[dpt], _lvl=1, _style="", _fmt="count", **hcp.loc[dpt].to_dict()))
+        rows.append(dict(Line="Total headcount", _lvl=0, _style="sub", _fmt="count", **hcp.sum().to_dict()))
+        rows.append(dict(Line="People cost (salary, bonus, benefits)", _lvl=0, _style="hdr", _fmt="money"))
+        for dpt in cst.index:
+            rows.append(dict(Line=T.DEPT_NAMES[dpt], _lvl=1, _style="", _fmt="money", **cst.loc[dpt].to_dict()))
+        rows.append(dict(Line="Total people cost", _lvl=0, _style="tot", _fmt="money", **cst.sum().to_dict()))
+        T.card_title("FY%d %s" % (sel_fy, "working forecast (roster + open reqs)" if sel_fy == 2028 else "actual"))
+        T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+        if not base_p.empty:
+            ch_d = pd.concat([base_p.assign(Plan="Working forecast"), what_p.assign(Plan="What-if")])
+            ch_d["Headcount"] = cur + ch_d["reqs"]
+            c1, c2 = st.columns(2)
+            with c1:
+                T.card_title("FY2028 headcount: plan vs what-if")
+                ch = alt.Chart(ch_d).mark_line(point=True).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+                    y=alt.Y("Headcount:Q", scale=alt.Scale(zero=False)), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
+                st.altair_chart(T.style_chart(ch, 240), use_container_width=True)
+            with c2:
+                T.card_title("New-hire people cost by month")
+                ch_d["Value"] = ch_d["cost"] / T.UNITS[f.unit]
+                ch = alt.Chart(ch_d).mark_bar(opacity=0.85).encode(x=alt.X("yearmonth(PERIOD):T", title=None), xOffset="Plan:N",
+                    y=alt.Y("Value:Q", title=f.unit), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
+                st.altair_chart(T.style_chart(ch, 240), use_container_width=True)
+    with t2:
+        if need(ros, "Roster is not available."):
+            r = ros[ros["DEPT_ID"].isin(depts)].copy()
+            r["Department"] = r["DEPT_ID"].map(T.DEPT_NAMES)
+            masked = r["BASE_SALARY_USD"].isna().all()
+            r["Compensation"] = "Restricted" if masked else r["BASE_SALARY_USD"].map(lambda x: T.fmt_num(x, "$"))
+            st.dataframe(r[["EMPLOYEE_ID", "EMPLOYEE_NAME", "Department", "JOB_TITLE", "JOB_LEVEL", "LOCATION", "START_DATE", "Compensation", "STATUS"]],
+                         hide_index=True, width="stretch", height=420,
+                         column_config={"EMPLOYEE_ID": "ID", "EMPLOYEE_NAME": "Name", "JOB_TITLE": "Role", "JOB_LEVEL": "Level",
+                                        "LOCATION": "Location", "START_DATE": st.column_config.DateColumn("Start date", format="MMM D, YYYY"),
+                                        "STATUS": "Status"})
+            if masked:
+                T.note("Individual compensation is masked by policy for this app's read-only role; plans use department totals.")
+    with t3:
+        if need(rq, "No open requisitions."):
+            r = rq.copy()
+            r["Department"] = r["DEPT_ID"].map(T.DEPT_NAMES)
+            r["Annual loaded cost"] = r["BASE_SALARY_USD"] * (1 + r["BONUS_TARGET_PCT"]) * (1 + r["BENEFITS_LOAD_PCT"])
+            st.dataframe(r[["REQ_ID", "Department", "JOB_TITLE", "JOB_LEVEL", "LOCATION", "STATUS", "PLANNED_START_MONTH", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]],
+                         hide_index=True, width="stretch", height=420,
+                         column_config={"REQ_ID": "Req", "JOB_TITLE": "Role", "JOB_LEVEL": "Level", "LOCATION": "Location", "STATUS": "Status",
+                                        "PLANNED_START_MONTH": st.column_config.DateColumn("Planned start", format="MMM YYYY"),
+                                        "BASE_SALARY_USD": T.money_column("Base salary"), "Annual loaded cost": T.money_column("Annual loaded cost"),
+                                        "SBC_GRANT_USD": T.money_column("SBC grant (4-yr)")})
+    with t4:
+        hv, at = Q.hires_vs_plan(), Q.attrition()
+        c1, c2 = st.columns(2)
+        with c1:
+            T.card_title("FY2027 hires: actual vs plan")
+            if need(hv):
+                h = hv[(hv["FISCAL_YEAR"] == 2027) & hv["DEPT_ID"].isin(depts)].groupby("DEPT_ID")[["ACTUAL_HIRES", "PLANNED_HIRES"]].sum().reset_index()
+                h["Department"] = h["DEPT_ID"].map(T.DEPT_NAMES)
+                m = h.melt(id_vars="Department", value_vars=["ACTUAL_HIRES", "PLANNED_HIRES"], var_name="k", value_name="Hires")
+                m["k"] = m["k"].map({"ACTUAL_HIRES": "Actual", "PLANNED_HIRES": "Plan"})
+                ch = alt.Chart(m).mark_bar().encode(y=alt.Y("Department:N", title=None), x="Hires:Q", yOffset="k:N",
+                                                    color=alt.Color("k:N", scale=alt.Scale(domain=["Actual", "Plan"], range=[T.NAVY, T.GREY])))
+                st.altair_chart(T.style_chart(ch, 260), use_container_width=True)
+        with c2:
+            T.card_title("Planned attrition, FY2028 (backfilled)")
+            if need(at):
+                a = at[(at["FISCAL_YEAR"] == 2028) & at["DEPT_ID"].isin(depts)].copy()
+                a["Department"] = a["DEPT_ID"].map(T.DEPT_NAMES)
+                st.dataframe(a[["Department", "ANNUAL_ATTRITION_PCT", "AVG_HEADCOUNT", "EXPECTED_DEPARTURES"]], hide_index=True, width="stretch",
+                             column_config={"ANNUAL_ATTRITION_PCT": st.column_config.NumberColumn("Attrition rate", format="percent"),
+                                            "AVG_HEADCOUNT": st.column_config.NumberColumn("Avg headcount", format="%.1f"),
+                                            "EXPECTED_DEPARTURES": st.column_config.NumberColumn("Expected departures", format="%.1f")})
+                T.note("The synthetic roster holds current employees only, so recorded attrition is zero; the plan uses these rates.")
+    with t5:
+        if need(rec, "Tie-out is not available."):
+            r = rec[rec["DEPT_ID"].isin(depts)].groupby("FISCAL_YEAR")[["ROSTER_PEOPLE_COST_USD", "GL_PEOPLE_COST_USD", "DIFFERENCE_USD"]].sum().reset_index()
+            r["Line"] = "FY" + r["FISCAL_YEAR"].astype(str)
+            r["Difference %"] = r["DIFFERENCE_USD"] / r["ROSTER_PEOPLE_COST_USD"]
+            out = r.rename(columns={"ROSTER_PEOPLE_COST_USD": "Roster people cost", "GL_PEOPLE_COST_USD": "GL people cost", "DIFFERENCE_USD": "Difference"})
+            T.render_grid(out.assign(_fmt="money"), "Line", ["Roster people cost", "GL people cost", "Difference"], unit=f.unit, fmt_col="_fmt")
+            T.note("GL people cost = accounts 6000 (S&M, R&D, G&A), 5100 (Support) and 5200 (Professional services). "
+                   "Differences are monthly accrual true-ups in the synthetic GL (within ±0.6% by department).")
 
 
-with tab_chat:
-    st.caption("Answers come from governed data and documents. The agent cannot change anything.")
+def page_scenarios():
+    f = T.get_filters()
+    T.page_header("Scenario planning", "Planning", ctx(f))
+    s = dict(st.session_state.get("scn", SCN_DEFAULT))
+    with st.form("scn_form", border=True):
+        c1, c2, c3 = st.columns(3)
+        s["opt"] = c1.slider("Customer optimization (% of compute)", 0.0, 0.30, s["opt"], 0.01, format="%.2f")
+        s["price"] = c1.slider("Price per credit change", -0.10, 0.10, s["price"], 0.01, format="%.2f")
+        s["mix"] = c2.slider("Business Critical mix shift", 0.0, 0.40, s["mix"], 0.05, format="%.2f")
+        s["host"] = c2.slider("Hyperscaler hosting cost change", -0.10, 0.20, s["host"], 0.01, format="%.2f")
+        s["ai"] = c3.slider("AI (Cortex) adoption multiplier", 0.5, 3.0, s["ai"], 0.25)
+        s["down"] = c3.slider("Top customer downsell", 0.0, 0.8, s["down"], 0.1, format="%.1f")
+        a, b, _ = st.columns([1, 1, 4])
+        run = a.form_submit_button("Run scenario", type="primary")
+        reset = b.form_submit_button("Reset")
+    if run:
+        st.session_state["scn"] = s
+    if reset:
+        st.session_state["scn"] = dict(SCN_DEFAULT)
+    base, scn = forecast_frame(None), forecast_frame(scenario_params())
+    if not need(base, "The forecast is not available yet (sql/06)."):
+        return
+
+    def ann(d):
+        g = d.groupby("FISCAL_YEAR").agg(prod=("PRODUCT_REV", "sum"), rev=("TOTAL_REV", "sum"), ng=("NONGAAP_OP_INCOME", "sum"),
+                                         ga=("GAAP_OP_INCOME", "sum"), fcf=("FREE_CASH_FLOW", "sum"), nrr=("NRR", "max"), cash=("ENDING_CASH", "last"))
+        g["ngm"], g["gam"] = g["ng"] / g["rev"], g["ga"] / g["rev"]
+        return g
+
+    A, B = ann(base), ann(scn if not scn.empty else base)
+    y = 2028
+    T.kpi_tiles([
+        {"label": "FY2028 product revenue", "value": T.fmt_num(B.loc[y, "prod"], "$M"), "delta": "%s vs base" % T.fmt_num(B.loc[y, "prod"] - A.loc[y, "prod"], "$M"),
+         "good": B.loc[y, "prod"] >= A.loc[y, "prod"]},
+        {"label": "FY2028 NRR", "value": T.fmt_pct(B.loc[y, "nrr"], 0), "delta": "base %s" % T.fmt_pct(A.loc[y, "nrr"], 0)},
+        {"label": "FY2028 non-GAAP op margin", "value": T.fmt_pct(B.loc[y, "ngm"]), "delta": "base %s" % T.fmt_pct(A.loc[y, "ngm"]), "good": B.loc[y, "ngm"] >= A.loc[y, "ngm"]},
+        {"label": "FY2028 GAAP op margin", "value": T.fmt_pct(B.loc[y, "gam"]), "delta": "base %s" % T.fmt_pct(A.loc[y, "gam"])},
+        {"label": "FY2030 ending cash", "value": T.fmt_num(B.loc[2030, "cash"], "$M"), "delta": "base %s" % T.fmt_num(A.loc[2030, "cash"], "$M")},
+    ])
+    rows = []
+    for lbl, k, fmt in (("Product revenue", "prod", "money"), ("Total revenue", "rev", "money"), ("Non-GAAP operating income", "ng", "money"),
+                        ("Non-GAAP operating margin", "ngm", "pct"), ("GAAP operating income", "ga", "money"), ("GAAP operating margin", "gam", "pct"),
+                        ("Free cash flow", "fcf", "money"), ("Net revenue retention", "nrr", "pct")):
+        r = dict(Line=lbl, _fmt=fmt, _style="pct" if fmt == "pct" else "", _lvl=0)
+        for yy in A.index:
+            r["FY%d base" % yy] = A.loc[yy, k]
+            r["FY%d scenario" % yy] = B.loc[yy, k]
+        rows.append(r)
+    cols = [c for c in rows[0] if c.startswith("FY")]
+    T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, fmt_col="_fmt", style_col="_style", level_col="_lvl")
+    d = pd.concat([base.assign(Version="Working Forecast"), scn.assign(Version="Scenario")])
+    d["Value"] = d["PRODUCT_REV"] / T.UNITS[f.unit]
+    ch = alt.Chart(d).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+        y=alt.Y("Value:Q", title="Product revenue " + f.unit), color=alt.Color("Version:N", scale=alt.Scale(domain=["Working Forecast", "Scenario"], range=[T.BLUE, T.AMBER])))
+    st.altair_chart(T.style_chart(ch, 260), use_container_width=True)
+    T.note("The scenario runs the Snowpark forecast procedure with your inputs; nothing is saved. Pick Version → Scenario in the sidebar to see it in every report.")
+
+
+def page_ml():
+    f = T.get_filters()
+    T.page_header("ML forecast & anomalies", "Planning", ctx(f))
+    ml, an = Q.ml_vs_plan(), Q.anomalies()
+    c1, c2 = st.columns(2)
+    with c1:
+        T.card_title("FY2028 product revenue: driver plan vs ML forecast (90% band)")
+        if need(ml, "Run sql/08 to train the forecast model."):
+            m = ml.copy()
+            for c in ("PLAN_PRODUCT_REV", "ML_FORECAST", "ML_LOWER_90", "ML_UPPER_90"):
+                m[c] = m[c] / T.UNITS[f.unit]
+            band = alt.Chart(m).mark_area(color=T.SKY, opacity=0.18).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+                                                                            y=alt.Y("ML_LOWER_90:Q", title=f.unit), y2="ML_UPPER_90:Q")
+            lines = alt.Chart(m.melt(id_vars="PERIOD", value_vars=["PLAN_PRODUCT_REV", "ML_FORECAST"], var_name="s", value_name="v").replace(
+                {"PLAN_PRODUCT_REV": "Driver plan", "ML_FORECAST": "ML forecast"})).mark_line(strokeWidth=2).encode(
+                x="PERIOD:T", y="v:Q", color=alt.Color("s:N", title=None, scale=alt.Scale(range=[T.NAVY, T.SKY])))
+            st.altair_chart(T.style_chart(band + lines, 300), use_container_width=True)
+            inside = (ml["CHECK_FLAG"] == "WITHIN BAND").mean()
+            T.note("%s of plan months fall inside the ML 90%% band." % T.fmt_pct(inside, 0))
+    with c2:
+        T.card_title("Daily hyperscaler hosting spend and flagged anomalies")
+        if need(an, "Run sql/08 to score hosting spend."):
+            a = an.copy()
+            base = alt.Chart(a).mark_line(strokeWidth=1).encode(x=alt.X("SPEND_DATE:T", title=None), y=alt.Y("AMOUNT_USD:Q", title="$ per day"),
+                                                               color=alt.Color("CLOUD:N", title=None, scale=alt.Scale(range=[T.BLUE, T.TEAL, T.AMBER])))
+            pts = alt.Chart(a[a["IS_ANOMALY"] & (a["AMOUNT_USD"] > a["UPPER_BOUND"])]).mark_point(color=T.RED, size=90, filled=True).encode(
+                x="SPEND_DATE:T", y="AMOUNT_USD:Q", tooltip=["CLOUD", alt.Tooltip("SPEND_DATE:T"), alt.Tooltip("AMOUNT_USD:Q", format="$,.0f")])
+            st.altair_chart(T.style_chart(base + pts, 300), use_container_width=True)
+            top = a[a["IS_ANOMALY"] & (a["AMOUNT_USD"] > a["UPPER_BOUND"])].sort_values("DISTANCE", ascending=False).head(5)
+            st.dataframe(top[["CLOUD", "SPEND_DATE", "AMOUNT_USD", "UPPER_BOUND"]], hide_index=True, width="stretch",
+                         column_config={"CLOUD": "Cloud", "SPEND_DATE": st.column_config.DateColumn("Date"),
+                                        "AMOUNT_USD": T.money_column("Spend"), "UPPER_BOUND": T.money_column("Expected max")})
+
+
+def page_agent():
+    T.page_header("Ask the agent", "Assistant", "Cortex Agent · governed data and documents · read-only")
     if "chat" not in st.session_state:
         st.session_state.chat = []
+    if not st.session_state.chat:
+        T.note("Try: “What was the GAAP to non-GAAP operating income bridge in Q3 FY2027?” or "
+               "“If customers optimize 15% of compute, what happens to FY2028 product revenue and non-GAAP operating margin?”")
     for m in st.session_state.chat:
         with st.chat_message(m["role"]):
-            st.markdown(md_safe(m["content"]))
+            st.markdown(T.md_safe(m["content"]))
             if m.get("sql"):
-                st.code(m["sql"], language="sql")
-    q = st.chat_input("e.g. If customers optimize 15% of compute, what happens to FY2028 product revenue and NRR?")
+                with st.expander("How this was calculated", expanded=False):
+                    for s in m["sql"]:
+                        st.code(s, language="sql")
+    q = st.chat_input("Ask about the plan, actuals, the bridge, headcount or a scenario")
     if q:
         q = q[:2000]
         with st.chat_message("user"):
-            st.markdown(md_safe(q))
+            st.markdown(T.md_safe(q))
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
                     hist = [{"role": m["role"], "content": m["content"]} for m in st.session_state.chat[-6:]]
-                    a, sql_used = ask_agent(q, hist)
-                except Exception:  # do not echo internal error text to a guest
-                    a, sql_used = "The agent could not answer that. Try rephrasing.", None
-            st.markdown(md_safe(a))
+                    a, sql_used = Q.ask_agent(q, hist)
+                except Exception:
+                    a, sql_used = "The agent could not answer that right now. Try rephrasing the question.", []
+            st.markdown(T.md_safe(a))
             if sql_used:
-                st.code(sql_used, language="sql")
+                with st.expander("How this was calculated", expanded=False):
+                    for s in sql_used:
+                        st.code(s, language="sql")
         st.session_state.chat += [{"role": "user", "content": q}, {"role": "assistant", "content": a, "sql": sql_used}]
-    if st.button("Clear chat"):
+    if st.session_state.chat and st.button("Clear conversation"):
         st.session_state.chat = []
         st.rerun()
+
+
+# =============================================================== navigation
+T.sidebar_filters(extra_versions=["Scenario"])
+nav = {
+    "Dashboards": [st.Page(page_dashboard, title="Executive dashboard", icon=":material/dashboard:", url_path="dashboard", default=True)],
+    "Reports": [st.Page(page_pnl, title="Income statement", icon=":material/table_chart:", url_path="pnl"),
+                st.Page(page_gaap, title="GAAP vs non-GAAP", icon=":material/compare_arrows:", url_path="gaap"),
+                st.Page(page_bridge, title="Non-GAAP bridge", icon=":material/waterfall_chart:", url_path="bridge"),
+                st.Page(page_cash, title="Cash & balance sheet", icon=":material/account_balance:", url_path="cash")],
+    "Sheets": [st.Page(page_revenue, title="Revenue drivers", icon=":material/trending_up:", url_path="revenue"),
+               st.Page(page_headcount, title="Headcount", icon=":material/groups:", url_path="headcount"),
+               st.Page(page_opex, title="Opex", icon=":material/receipt_long:", url_path="opex")],
+    "Planning": [st.Page(page_scenarios, title="Scenarios", icon=":material/tune:", url_path="scenarios"),
+                 st.Page(page_ml, title="ML forecast & anomalies", icon=":material/insights:", url_path="ml")],
+    "Assistant": [st.Page(page_agent, title="Ask the agent", icon=":material/chat:", url_path="agent")],
+}
+_here = os.path.dirname(os.path.abspath(__file__))
+ops = sorted(glob.glob(os.path.join(_here, "pages", "*.py")))
+if ops:
+    nav["Operations"] = [st.Page(os.path.relpath(p, _here)) for p in ops if not os.path.basename(p).startswith("_")]
+st.navigation(nav, expanded=True).run()

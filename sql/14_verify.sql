@@ -1,5 +1,5 @@
 /* =====================================================================
-   14_verify.sql  --  run as FPA_ADMIN after 00-13. Every row should say PASS.
+   14_verify.sql  --  run as FPA_ADMIN after 00-13 (including 09b and 09c). Every row should say PASS.
    Expected values come from scripts/verify_local.py (same model code).
    ML / AI outputs are probabilistic and are checked loosely or by eye.
    ===================================================================== */
@@ -64,6 +64,21 @@ WITH base AS (
   UNION ALL SELECT 'FY2028 FCF (base)', (SELECT fcf FROM base WHERE fiscal_year = 2028), 15553944.95, 5
   UNION ALL SELECT 'FY2028 adjusted FCF (base)',    (SELECT adj_fcf FROM base WHERE fiscal_year = 2028), 16156370.92, 5
   UNION ALL SELECT 'FY2030 ending cash (base)',     (SELECT cash FROM base WHERE fiscal_year = 2030), 84111488.28, 5
+  UNION ALL SELECT 'Headcount Jan 2027 (roster)', (SELECT SUM(ending_headcount) FROM PLAN.HC_MONTHLY WHERE period = '2027-01-01'), 100, 0
+  UNION ALL SELECT 'Open reqs', (SELECT COUNT(*) FROM PLAN.HC_OPEN_REQS), 25, 0
+  UNION ALL SELECT 'FY2028 ending headcount (roster + reqs) = base forecast',
+        (SELECT SUM(ending_headcount) FROM PLAN.HC_MONTHLY WHERE period = '2028-01-01')
+        - (SELECT MAX_BY(headcount, period) FROM PLAN.FORECAST_BASE WHERE fiscal_year = 2028), 0, 0.5
+  UNION ALL SELECT 'FY2027 actual hires', (SELECT SUM(actual_hires) FROM PLAN.V_HC_HIRES_VS_PLAN WHERE fiscal_year = 2027), 14, 0
+  UNION ALL SELECT 'FY2027 planned hires', (SELECT SUM(planned_hires) FROM PLAN.V_HC_HIRES_VS_PLAN WHERE fiscal_year = 2027), 17, 0
+  UNION ALL SELECT 'FY2027 roster people cost', (SELECT SUM(roster_people_cost_usd) FROM PLAN.V_HC_GL_RECON WHERE fiscal_year = 2027), 21076957.37, 5
+  UNION ALL SELECT 'FY2027 GL people cost (6000/5100/5200)', (SELECT SUM(gl_people_cost_usd) FROM PLAN.V_HC_GL_RECON WHERE fiscal_year = 2027), 21117399.89, 1
+  UNION ALL SELECT 'Roster vs GL people cost, max |diff %| by FY and dept (<= 1%)',
+        (SELECT MAX(ABS(d)) FROM (SELECT SUM(difference_usd) / SUM(roster_people_cost_usd) AS d FROM PLAN.V_HC_GL_RECON GROUP BY fiscal_year, dept_id)), 0, 0.01
+  UNION ALL SELECT 'SBC run-rate Jan 2027 = GL SBC Jan 2027',
+        (SELECT SUM(sbc_run_rate_usd) FROM PLAN.HC_MONTHLY WHERE period = '2027-01-01')
+        - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE period = '2027-01-01' AND account_id = '6050'), 0, 1
+  UNION ALL SELECT 'FY2028 people cost (roster + reqs)', (SELECT SUM(people_cost_usd) FROM PLAN.HC_MONTHLY WHERE fiscal_year = 2028), 26223253.60, 5
   UNION ALL SELECT 'Price per credit UDF',  PLAN.PRICE_PER_CREDIT('ENTERPRISE', 'EU', 0.15), 3.315, 0.0001
   UNION ALL SELECT 'ML forecast rows (3 tiers x 12)', (SELECT COUNT(*) FROM ML.PRODUCT_REVENUE_FORECAST), 36, 0
   UNION ALL SELECT 'Seeded hosting spikes flagged (of 3)', (SELECT COUNT(*) FROM ML.HOSTING_ANOMALIES WHERE is_anomaly AND (

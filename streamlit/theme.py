@@ -142,14 +142,21 @@ html, body, [class*="css"], .stApp { font-family: "Inter", "Segoe UI", -apple-sy
 [data-testid="stToolbar"] { right: 1rem; }
 [data-testid="stToolbar"] * { color: #FFFFFF !important; }
 .block-container { padding-top: 3.6rem !important; padding-bottom: 2rem; max-width: 1500px; }
-section[data-testid="stSidebar"] { background: %(LIGHT)s; border-right: 1px solid %(BORDER)s; }
+section[data-testid="stSidebar"] { background: %(LIGHT)s; border-right: 1px solid %(BORDER)s; top: 3rem !important; }
+span[data-baseweb="tag"] { background-color: %(BLUE)s !important; }
+div[data-baseweb="slider"] div[role="slider"] { background-color: %(BLUE)s !important; border-color: %(BLUE)s !important; }
+div[data-testid="stSliderThumbValue"] { color: %(BLUE)s !important; }
+button[kind="segmented_controlActive"], button[kind="pillsActive"] { background: #E6F0FA !important; color: %(NAVY)s !important; border-color: %(BLUE)s !important; }
+button[kind="primary"], button[kind="primaryFormSubmit"] { background: %(BLUE)s !important; border-color: %(BLUE)s !important; }
+label[data-baseweb="checkbox"] div[role="checkbox"] { }
+
 section[data-testid="stSidebar"] .stMarkdown p { font-size: 0.82rem; }
 [data-testid="stSidebarNav"] a span, [data-testid="stSidebarNavLink"] span { font-size: 0.9rem; }
 [data-testid="stSidebarNavSeparator"] { margin: 0.3rem 0; }
 [data-testid="stNavSectionHeader"] { color: %(NAVY)s; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; font-size: 0.72rem; }
 h1, h2, h3 { color: %(NAVY)s; font-weight: 650; letter-spacing: -0.01em; }
 h3 { font-size: 1.05rem; margin-top: .6rem; }
-.sj-appbar { position: fixed; top: 0; left: 0; right: 0; height: 3rem; z-index: 999990; display: flex; align-items: center;
+.sj-appbar { position: fixed; top: 0; left: 0; right: 0; height: 3rem; z-index: 1000100; display: flex; align-items: center;
   padding: 0 1.2rem; background: %(NAVY)s; color: #FFFFFF; font-size: 0.95rem; pointer-events: none; }
 .sj-appbar b { font-weight: 700; letter-spacing: .02em; }
 .sj-appbar .sj-dot { color: %(SKY)s; margin: 0 .55rem; }
@@ -256,7 +263,7 @@ def grid_html(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], unit:
             elif fmt == "pct":
                 txt = fmt_pct(v)
             elif fmt == "count":
-                txt = fmt_count(v, 1 if (pd.notna(v) and float(v) % 1) else 0)
+                txt = fmt_count(v, 1 if (pd.notna(v) and float(v) % 1 and abs(float(v)) < 100) else 0)
             else:
                 txt = fmt_num(v, unit)
             neg = pd.notna(v) and style != "hdr" and isinstance(v, (int, float)) and float(v) < 0

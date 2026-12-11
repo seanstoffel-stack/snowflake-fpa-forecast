@@ -82,10 +82,45 @@ effect on adjustments, no debt (so no debt-cost adjustments), and the free-cash-
 | `PLAN.V_PNL_MARGINS` | Annual GAAP and non-GAAP margins |
 | Semantic view | Same objects, so Cortex Analyst can answer "what was the GAAP to non-GAAP bridge in Q3?" |
 
-**Streamlit filters** (tabs *P&L: GAAP vs non-GAAP* and *Bridge*): basis (GAAP / non-GAAP / side by side with a gap column; on the
-bridge: GAAP→non-GAAP, non-GAAP→GAAP or table), period grain (month / quarter / fiscal year / TTM) with a period picker, version
-(actual / budget / forecast / scenario from the sliders), P&L line or function, adjustment-type checkboxes that live-update the
-waterfall, measure (operating income, product gross profit, net income, FCF), and a % of revenue toggle.
+The app's *GAAP vs non-GAAP* report and *Non-GAAP bridge* (below) show the same reconciliation with filters.
+
+## The app: Snowflake Jr. Planning (modeled on Workday Adaptive Planning)
+`streamlit/fpa_app.py` (pages), `streamlit/theme.py` (shared CSS, number formatting, sidebar filters, report grids),
+`streamlit/fpa_data.py` (every query, cached; no SQL is ever shown in the UI).
+
+**Global filters (left sidebar, kept across pages):** Version (Actual, Budget FY2027, Working Forecast, Scenario),
+Fiscal year (Feb–Jan, FY ends Jan 31), Time (month / quarter / year), Level (all departments or one department),
+Basis (GAAP / non-GAAP / side by side), Currency display ($, $K, $M). Negatives show in parentheses; subtotals are bold;
+accounts are indented under their P&L line.
+
+| Section | Page | What it shows |
+|---|---|---|
+| Dashboards | Executive dashboard | KPI tiles (revenue, product revenue growth, NRR, GAAP and non-GAAP operating margin, FCF, ending headcount, revenue per employee); revenue actual vs budget vs forecast; FY2027 budget-to-actual operating income waterfall; opex by department; headcount trend |
+| Reports | Income statement | Accounts as rows, periods as columns, FY total; account drill-down; department filter; CSV export |
+| Reports | GAAP vs non-GAAP | GAAP, adjustments and non-GAAP side by side for a quarter or year; % of revenue; operating margin by quarter on both bases |
+| Reports | Non-GAAP bridge | Waterfall from GAAP to non-GAAP (operating income, product gross profit, net income); adjustment types toggle live |
+| Reports | Cash & balance sheet | Billings, collections, capex, FCF, adjusted FCF; ending cash, deferred revenue, RPO, cRPO |
+| Sheets | Revenue drivers | Customers, credits, storage, revenue per credit (actuals) or the driver forecast; revenue mix |
+| Sheets | Headcount | Workforce plan by department and month, roster (pay masked by policy), open reqs, hires vs plan, planned attrition, roster-to-GL tie-out, and a session-only what-if (delay hires, hiring freeze) that flows to FY2028 opex and non-GAAP margin |
+| Sheets | Opex | Department × account grid with FY2027 budget and variance |
+| Planning | Scenarios | The six forecast drivers; base vs scenario by year; pick Version → Scenario to see it in every report |
+| Planning | ML forecast & anomalies | ML.FORECAST band vs the driver plan; hosting-spend anomalies |
+| Assistant | Ask the agent | Cortex Agent chat; any SQL it ran sits in a collapsed "How this was calculated" expander |
+| Operations | `streamlit/pages/*.py` | Finance-operations pages (close, reconciliations, journals, AP, collections, controls) appear here automatically when present |
+
+### Headcount planning (`sql/09c_headcount.sql`, `data/headcount/`)
+* `CORE.HC_ROSTER` (100 employees: department, role, level, location, start date, salary, bonus, 22% benefits load, SBC grant)
+  has the same masking and row-access policies as `CORE.EMPLOYEES`; the app reads `CORE.V_HC_ROSTER` and sees pay as NULL.
+* `PLAN.HC_OPEN_REQS` (25 reqs, Feb 2027 – Jan 2028) takes headcount from 100 to 125, matching the base forecast's FY2028 ending headcount.
+* `PLAN.HC_MONTHLY` (department × month, aggregated by FPA_ADMIN) and views `V_HC_MONTHLY_HEADCOUNT`, `V_HC_PEOPLE_COST`,
+  `V_HC_HIRES_VS_PLAN`, `V_HC_ATTRITION`, `V_HC_GL_RECON`.
+* People cost ties to GL accounts 6000 (S&M, R&D, G&A), 5100 (Support) and 5200 (Professional services): FY2027 roster
+  $21,076,957 vs GL $21,117,400 (+0.19%; every fiscal year and department within ±0.6%). The roster's SBC run-rate equals
+  January 2027 GL SBC exactly. `sql/14_verify.sql` checks all of this.
+* Planned attrition uses department rates (9–18%, backfilled). The synthetic roster has current employees only, so recorded attrition is zero.
+
+Local smoke test (no Snowflake): `PYTHONPATH=tools/local_mock streamlit run streamlit/fpa_app.py` builds every query result
+from `data/` and the Python model.
 
 ## Architecture
 ```mermaid
@@ -138,7 +173,8 @@ flowchart LR
 | Semantic view (Cortex Analyst) | `sql/10` | Ask plan-vs-actual, GAAP vs non-GAAP, bridge, consumption and KPI questions in English |
 | Cortex Search | `sql/11` | Find the pricing policy, contract term or optimization note behind an answer |
 | Cortex Agent with Analyst, Search and a **procedure tool** | `sql/12` | "If customers optimize 15%, what happens to product revenue and NRR?" |
-| Streamlit in Snowflake | `sql/13`, `streamlit/` | Scenario sliders, P&L/RPO/cash, GAAP vs non-GAAP P&L, waterfall bridge, ML vs plan, chat |
+| Workforce planning tables, governed roster, GL tie-out | `sql/09c` | Headcount, people cost, hires vs plan, attrition |
+| Streamlit in Snowflake | `sql/13`, `streamlit/` | Adaptive-style planning app: dashboards, reports, sheets, scenarios, headcount, agent |
 | Marketplace (optional note) | below | Public macro data to enrich drivers |
 
 **Trial notes.** Built for an Enterprise-edition trial in AWS US West (Oregon). Masking and row access
@@ -148,9 +184,9 @@ policies need Enterprise. Cortex AI features need a payment method on trial acco
 
 ## Run it (about 20 minutes)
 1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). If you fork, change the GitHub owner in 00 and 02.
-2. Files `01` to `14` in order (including `09b`) as **FPA_ADMIN** (each starts with `USE ROLE`).
+2. Files `01` to `14` in order (including `09b` and `09c`) as **FPA_ADMIN** (each starts with `USE ROLE`).
    If the repo is private, upload `data/` to `@FPA_LAB.RAW.LANDING` in Snowsight instead of the Git steps.
-3. Open **Projects › Streamlit › FP&A Copilot**.
+3. Open **Projects › Streamlit › FP&A Copilot (Snowflake Jr. Planning)**.
 4. `sql/99_teardown.sql` removes everything.
 
 Local: `python3 scripts/generate_data.py` (rebuild CSVs), `python3 scripts/verify_local.py` (expected
@@ -169,9 +205,9 @@ numbers), `python3 -m unittest discover -s snowpark -p 'test_*.py'` (model and a
 
 ## Run it (about 20 minutes)
 1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). If you fork, change the GitHub owner in 00 and 02.
-2. Files `01` to `14` in order (including `09b`) as **FPA_ADMIN** (each starts with `USE ROLE`).
+2. Files `01` to `14` in order (including `09b` and `09c`) as **FPA_ADMIN** (each starts with `USE ROLE`).
    If the repo is private, upload `data/` to `@FPA_LAB.RAW.LANDING` in Snowsight instead of the Git steps.
-3. Open **Projects › Streamlit › FP&A Copilot**.
+3. Open **Projects › Streamlit › FP&A Copilot (Snowflake Jr. Planning)**.
 4. `sql/99_teardown.sql` removes everything.
 
 Local: `python3 scripts/generate_data.py` (rebuild CSVs), `python3 scripts/verify_local.py` (expected
@@ -184,10 +220,10 @@ numbers), `python3 -m unittest discover -s snowpark -p 'test_*.py'` (model and a
 2. **(1 min) Governance.** In `sql/05`, query `CORE.V_ROSTER` as FPA_ADMIN, FPA_VIEWER and FPA_EMEA_OWNER:
    full salaries, NULLs, then 35 EMEA rows in 10K bands.
 3. **(1 min) Close refresh.** In `sql/04`, load the January 2027 file, `EXECUTE TASK`, show 48 periods.
-4. **(2 min) GAAP vs non-GAAP.** App tab *P&L: GAAP vs non-GAAP*: Actual, Quarter, **FY2027 Q3**, side by side. Product gross margin
+4. **(2 min) GAAP vs non-GAAP.** App page *Reports › GAAP vs non-GAAP*: Actual, FY2027, **Q3**. Product gross margin
    is lower on GAAP (SBC and amortization in cost of revenue); operating margin is −13.3% GAAP vs +16.4% non-GAAP. Switch to Fiscal
    year, then TTM; tick "% of revenue".
-5. **(2 min) Bridge.** Tab *Bridge*: operating income, Q3 FY2027. The waterfall goes from the GAAP operating loss of
+5. **(2 min) Bridge.** Page *Reports › Non-GAAP bridge*: operating income, Q3 FY2027. The waterfall goes from the GAAP operating loss of
    −$1.67M through SBC-related charges (+$3.42M), amortization (+$0.28M) and acquisition items (+$0.02M) to non-GAAP operating income
    of +$2.05M. Untick SBC to show what the bridge looks like without it; switch the measure to product gross profit.
 6. **(1 min) Scenario.** Set optimization to 15% and the version to Scenario: FY2028 product revenue falls about $7.4M, NRR drops
