@@ -1,6 +1,5 @@
 # Snowflake FP&A Forecast: driver-based plan + ML + Cortex AI
 
-<!-- AUTHOR LINE: pending owner approval. Optional: "Sean Stoffel, 20/20 Solutions (2020solutions.ai)" -->
 
 > **All data is synthetic.** "Fabrikam Simulation" is a fictional ~100-person company. Customers,
 > suppliers, employees, salaries, contracts and tariff notices are invented for this demo.
