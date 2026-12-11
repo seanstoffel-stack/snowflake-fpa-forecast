@@ -228,7 +228,7 @@ BEGIN
     total := total + 1;
     IF (n = 0) THEN passed := passed + 1; END IF;
   END FOR;
-  RETURN passed || ' of ' || total || ' controls passed (run ' || run || ')';
+  RETURN passed || ' of ' || total || ' controls passed (run ' || test_run || ')';
 END;
 $$;
 
