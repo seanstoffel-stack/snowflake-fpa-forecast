@@ -62,8 +62,8 @@ CREATE OR REPLACE PROCEDURE PLAN.FORECAST_SCENARIO(
   RUNTIME_VERSION = '3.11'
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'main'
-  EXECUTE AS CALLER
   COMMENT = 'Consumption-model FY2028-FY2030 forecast. NULL inputs keep the plan driver. Read-only.'
+  EXECUTE AS CALLER
 AS $$
 """Driver-based operating plan for "Snowflake Jr. (Demo)", a fictional ~100-person data platform company
 that runs a CONSUMPTION business model like the one Snowflake describes in its public filings.
@@ -516,8 +516,8 @@ CREATE OR REPLACE PROCEDURE PLAN.SCENARIO_SUMMARY(
   RUNTIME_VERSION = '3.11'
   PACKAGES = ('snowflake-snowpark-python')
   HANDLER = 'summary'
-  EXECUTE AS CALLER
   COMMENT = 'Annual FY2028-FY2030 summary and KPIs as JSON. Agent tool. Read-only.'
+  EXECUTE AS CALLER
 AS $$
 """Driver-based operating plan for "Snowflake Jr. (Demo)", a fictional ~100-person data platform company
 that runs a CONSUMPTION business model like the one Snowflake describes in its public filings.
