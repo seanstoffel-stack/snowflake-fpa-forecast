@@ -974,22 +974,41 @@ def page_agent():
 
 # =============================================================== navigation
 T.sidebar_filters(extra_versions=["Scenario"])
+def _sp(f, title, icon, url):
+    return st.Page(os.path.join("sys_pages", f), title=title, icon=icon, url_path=url)
+
+
+def _op(f, title, icon):
+    return st.Page(os.path.join("ops_pages", f), title=title, icon=icon)
+
+
 nav = {
-    "Dashboards": [st.Page(page_dashboard, title="Executive dashboard", icon=":material/dashboard:", url_path="dashboard", default=True)],
-    "Reports": [st.Page(page_pnl, title="Income statement", icon=":material/table_chart:", url_path="pnl"),
-                st.Page(page_gaap, title="GAAP vs non-GAAP", icon=":material/compare_arrows:", url_path="gaap"),
-                st.Page(page_bridge, title="Non-GAAP bridge", icon=":material/waterfall_chart:", url_path="bridge"),
-                st.Page(page_cash, title="Cash & balance sheet", icon=":material/account_balance:", url_path="cash"),
-                st.Page(page_plan_compare, title="Budget cases & forecasts", icon=":material/stacked_line_chart:", url_path="plan_compare")],
-    "Sheets": [st.Page(page_revenue, title="Revenue drivers", icon=":material/trending_up:", url_path="revenue"),
-               st.Page(page_headcount, title="Headcount", icon=":material/groups:", url_path="headcount"),
-               st.Page(page_opex, title="Opex", icon=":material/receipt_long:", url_path="opex")],
-    "Planning": [st.Page(page_scenarios, title="Scenarios", icon=":material/tune:", url_path="scenarios"),
-                 st.Page(page_ml, title="ML forecast & anomalies", icon=":material/insights:", url_path="ml")],
+    "Reporting": [st.Page(page_dashboard, title="Executive dashboard", icon=":material/dashboard:", url_path="dashboard", default=True),
+                  st.Page(page_pnl, title="Income statement", icon=":material/table_chart:", url_path="pnl"),
+                  _sp("r_statements.py", "Statements explorer & drill", ":material/account_tree:", "statements"),
+                  st.Page(page_gaap, title="GAAP vs non-GAAP", icon=":material/compare_arrows:", url_path="gaap"),
+                  st.Page(page_bridge, title="Non-GAAP bridge", icon=":material/waterfall_chart:", url_path="bridge"),
+                  st.Page(page_cash, title="Cash & balance sheet", icon=":material/account_balance:", url_path="cash"),
+                  st.Page(page_revenue, title="Revenue & KPIs", icon=":material/trending_up:", url_path="revenue")],
+    "Finance": [st.Page(page_plan_compare, title="Budget cases & forecasts", icon=":material/stacked_line_chart:", url_path="plan_compare"),
+                _sp("f_planning.py", "Line-item planning", ":material/edit_note:", "line_items"),
+                st.Page(page_scenarios, title="Scenarios", icon=":material/tune:", url_path="scenarios"),
+                st.Page(page_headcount, title="Headcount", icon=":material/groups:", url_path="headcount"),
+                _sp("f_headcount.py", "Headcount detail", ":material/badge:", "headcount_detail"),
+                st.Page(page_opex, title="Opex", icon=":material/receipt_long:", url_path="opex"),
+                _sp("f_cloud.py", "Cloud spend", ":material/cloud:", "cloud"),
+                _sp("f_assets.py", "Fixed assets & assumptions", ":material/inventory_2:", "assets"),
+                st.Page(page_ml, title="ML forecast & anomalies", icon=":material/insights:", url_path="ml")],
+    "Accounting": [_sp("a_journals.py", "Journal entries", ":material/menu_book:", "journals"),
+                   _sp("a_subledgers.py", "Rev rec, leases, tax, treasury", ":material/account_balance_wallet:", "subledgers")],
+    "Admin": [_sp("m_master.py", "Master data", ":material/schema:", "master_data"),
+              _sp("m_versions.py", "Versions", ":material/lock:", "versions"),
+              _sp("m_security.py", "Users, roles & SOX", ":material/admin_panel_settings:", "security"),
+              _sp("m_inbox.py", "Comments & mentions", ":material/forum:", "mentions")],
     "Assistant": [st.Page(page_agent, title="Ask the agent", icon=":material/chat:", url_path="agent")],
 }
 _here = os.path.dirname(os.path.abspath(__file__))
 ops = sorted(glob.glob(os.path.join(_here, "ops_pages", "*.py")))
 if ops:
-    nav["Operations"] = [st.Page(os.path.relpath(p, _here)) for p in ops if not os.path.basename(p).startswith("_")]
+    nav["Accounting"] = [st.Page(os.path.relpath(p, _here)) for p in ops if not os.path.basename(p).startswith("_")] + nav["Accounting"]
 st.navigation(nav, expanded=True).run()

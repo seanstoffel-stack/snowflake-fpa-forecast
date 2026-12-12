@@ -138,7 +138,7 @@ WITH base AS (
   UNION ALL SELECT 'SYS GL accounts with attributes', (SELECT COUNT(*) FROM CORE.DIM_ACCOUNT d JOIN ADM.ACCOUNTS a ON a.account_id = d.account_id), 27, 0
   UNION ALL SELECT 'SYS assumptions with owners', (SELECT COUNT(*) FROM FIN.ASSUMPTIONS a JOIN ADM.APP_USERS u ON u.user_id = a.owner), 82, 0
   UNION ALL SELECT 'SYS fixed assets in service', (SELECT COUNT(*) FROM FIN.FIXED_ASSETS WHERE status = 'IN_SERVICE'), 156, 0
-  UNION ALL SELECT 'SYS comment mentions resolve to users', (SELECT COUNT(*) FROM ADM.COMMENTS c JOIN ADM.APP_USERS u ON POSITION(u.user_id IN c.mentions) > 0), 10, 0
+  UNION ALL SELECT 'SYS comments with @mentions that resolve to no user', (SELECT COUNT(*) FROM ADM.COMMENTS WHERE COALESCE(mentions, '') <> '') - (SELECT COUNT(DISTINCT c.comment_id) FROM ADM.COMMENTS c JOIN ADM.APP_USERS u ON POSITION(u.user_id IN c.mentions) > 0), 0, 0
   -- <<< SYSTEM CHECKS
 )
 SELECT check_name, ROUND(actual, 4) AS actual, expected,

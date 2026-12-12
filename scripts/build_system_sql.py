@@ -51,7 +51,7 @@ def ddl(t):
     sc = SCHEMA_OF[t]
     cols = ",\n  ".join(f"{c.lower()} {ty}" for c, ty in S[t])
     return (f"CREATE OR REPLACE TABLE FPA_LAB.{sc}.{t.upper()} (\n  {cols}\n);\n"
-            f"COPY INTO FPA_LAB.{sc}.{t.upper()} FROM @FPA_LAB.RAW.LANDING/system/ FILES = ('{t}.csv') FILE_FORMAT = FPA_LAB.RAW.CSV_STD ON_ERROR = ABORT_STATEMENT FORCE = TRUE;\n")
+            f"COPY INTO FPA_LAB.{sc}.{t.upper()} FROM @FPA_LAB.RAW.LANDING/system/ FILES = ('{t}.csv') FILE_FORMAT = (FORMAT_NAME = 'FPA_LAB.RAW.CSV_STD') ON_ERROR = ABORT_STATEMENT FORCE = TRUE;\n")
 
 
 def main():
