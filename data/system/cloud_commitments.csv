@@ -1,0 +1,4 @@
+COMMITMENT_ID,VENDOR,START_DATE,END_DATE,TOTAL_COMMIT_USD,TERMS
+CMT-AWS-2023,AWS,2023-06-01,2028-05-31,37630000.0,"Aggregate spend commitment, no annual minimum; shortfall payable at end (mirrors a 10-K disclosed structure)"
+CMT-AZURE-2025,AZURE,2025-11-01,2030-10-31,12310000.0,Aggregate spend commitment over five years; up to 20% creditable for 12 months after end
+CMT-GCP-2024,GCP,2024-08-01,2027-07-31,3530000.0,"Committed-use discount agreement, three years"

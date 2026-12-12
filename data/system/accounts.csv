@@ -1,0 +1,43 @@
+ACCOUNT_ID,ACCOUNT_NAME,ACCOUNT_TYPE,NORMAL_BALANCE,STATEMENT,STATEMENT_LINE,EXTERNAL_LINE,ADJ_TYPE,NON_GAAP_EXCLUDED,SOX_IN_SCOPE,OWNER,SORT_ORDER
+4000,Compute consumption revenue,Revenue,CREDIT,IS,Product revenue,Product revenue,,False,True,maya.lindqvist,10
+4010,Storage revenue,Revenue,CREDIT,IS,Product revenue,Product revenue,,False,True,maya.lindqvist,11
+4020,Data transfer revenue,Revenue,CREDIT,IS,Product revenue,Product revenue,,False,True,maya.lindqvist,12
+4030,AI services revenue,Revenue,CREDIT,IS,Product revenue,Product revenue,,False,True,maya.lindqvist,13
+4100,Professional services revenue,Revenue,CREDIT,IS,Professional services revenue,Professional services and other revenue,,False,True,maya.lindqvist,20
+5000,Hosting - compute (AWS/Azure/GCP),Cost of revenue,DEBIT,IS,Cost of product revenue,Cost of revenue - product,,False,True,maya.lindqvist,30
+5010,Hosting - storage,Cost of revenue,DEBIT,IS,Cost of product revenue,Cost of revenue - product,,False,True,maya.lindqvist,31
+5020,Hosting - data transfer,Cost of revenue,DEBIT,IS,Cost of product revenue,Cost of revenue - product,,False,True,maya.lindqvist,32
+5030,AI inference (GPU),Cost of revenue,DEBIT,IS,Cost of product revenue,Cost of revenue - product,,False,True,maya.lindqvist,33
+5100,Support and SRE personnel,Cost of revenue,DEBIT,IS,Cost of product revenue,Cost of revenue - product,,False,True,maya.lindqvist,34
+5200,Professional services delivery,Cost of revenue,DEBIT,IS,Cost of services revenue,Cost of revenue - professional services,,False,True,maya.lindqvist,40
+5300,Amortization of acquired intangibles (cost of product revenue),Cost of revenue,DEBIT,IS,Amortization of acquired intangibles,Allocated by function,AMORT_INTANGIBLES,True,True,maya.lindqvist,45
+6000,Salaries and benefits,Operating expense,DEBIT,IS,People cost,Allocated by function,,False,True,maya.lindqvist,50
+6050,Stock-based compensation-related charges,Operating expense,DEBIT,IS,Stock-based compensation,Allocated by function,SBC_RELATED,True,True,maya.lindqvist,55
+6100,Software and tools,Operating expense,DEBIT,IS,Other opex,Allocated by function,,False,True,maya.lindqvist,60
+6200,Marketing programs,Operating expense,DEBIT,IS,Other opex,Allocated by function,,False,True,maya.lindqvist,61
+6300,Travel and entertainment,Operating expense,DEBIT,IS,Other opex,Allocated by function,,False,True,maya.lindqvist,62
+6400,Rent and facilities,Operating expense,DEBIT,IS,Other opex,Allocated by function,,False,True,maya.lindqvist,63
+6500,Professional fees,Operating expense,DEBIT,IS,Other opex,Allocated by function,,False,True,maya.lindqvist,64
+6600,Sales commissions,Operating expense,DEBIT,IS,Other opex,Allocated by function,,False,True,maya.lindqvist,65
+6700,R&D cloud environments,Operating expense,DEBIT,IS,Other opex,Allocated by function,,False,True,maya.lindqvist,66
+6800,Amortization of acquired intangibles (opex),Operating expense,DEBIT,IS,Amortization of acquired intangibles,Allocated by function,AMORT_INTANGIBLES,True,True,maya.lindqvist,67
+7000,Interest income,Other,CREDIT,IS,Interest income,Interest income,,False,True,priya.raman,90
+7100,Expenses (benefits) associated with acquisitions,Operating expense,DEBIT,IS,"Acquisition, restructuring and impairment",Allocated by function,ACQ_RELATED,True,True,maya.lindqvist,91
+7200,Restructuring,Operating expense,DEBIT,IS,"Acquisition, restructuring and impairment",Allocated by function,RESTRUCTURING,True,True,maya.lindqvist,92
+7300,Asset impairment related to office facility exits,Operating expense,DEBIT,IS,"Acquisition, restructuring and impairment",Allocated by function,OFFICE_IMPAIRMENT,True,True,maya.lindqvist,93
+7500,Income taxes,Other,DEBIT,IS,Income taxes,Provision for income taxes,,False,True,priya.raman,95
+1000,Cash and cash equivalents,Asset,DEBIT,BS,Cash,Cash,,False,True,priya.raman,100
+1010,Short-term investments,Asset,DEBIT,BS,Investments,Investments,,False,True,priya.raman,101
+1200,Accounts receivable,Asset,DEBIT,BS,Accounts receivable,Accounts receivable,,False,True,priya.raman,102
+1300,Prepaid expenses,Asset,DEBIT,BS,Prepaids and other,Prepaids and other,,False,True,priya.raman,103
+1500,Property and equipment,Asset,DEBIT,BS,"Property and equipment, net","Property and equipment, net",,False,True,priya.raman,104
+1510,Accumulated depreciation,Asset,CREDIT,BS,"Property and equipment, net","Property and equipment, net",,False,True,priya.raman,105
+1600,Operating lease right-of-use assets,Asset,DEBIT,BS,ROU assets,ROU assets,,False,True,priya.raman,106
+2000,Accounts payable,Liability,CREDIT,BS,Accounts payable,Accounts payable,,False,True,priya.raman,110
+2100,Accrued expenses,Liability,CREDIT,BS,Accrued expenses,Accrued expenses,,False,True,priya.raman,111
+2200,Accrued compensation,Liability,CREDIT,BS,Accrued expenses,Accrued expenses,,False,True,priya.raman,112
+2300,Deferred revenue,Liability,CREDIT,BS,Deferred revenue,Deferred revenue,,False,True,priya.raman,113
+2400,Operating lease liabilities,Liability,CREDIT,BS,Operating lease liabilities,Operating lease liabilities,,False,True,priya.raman,114
+2500,Indirect taxes payable,Liability,CREDIT,BS,Accrued expenses,Accrued expenses,,False,True,priya.raman,115
+2600,Income taxes payable,Liability,CREDIT,BS,Accrued expenses,Accrued expenses,,False,True,priya.raman,116
+3000,Additional paid-in capital,Equity,CREDIT,BS,Stockholders' equity,Stockholders' equity,,False,True,priya.raman,120

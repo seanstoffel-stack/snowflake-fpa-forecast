@@ -1,0 +1,9 @@
+BANK_ACCOUNT_ID,BANK_NAME,ENTITY_ID,CURRENCY,ACCOUNT_PURPOSE,ACCOUNT_MASK
+BA-US-OP,First Coastal Bank,SFJR-US,USD,Operating,x1000
+BA-US-PAY,First Coastal Bank,SFJR-US,USD,Payroll,x1037
+BA-US-MM,Harbor Trust,SFJR-US,USD,Money market sweep,x1074
+BA-UK-OP,Thames Commercial,SFJR-UK,GBP,Operating,x1111
+BA-NL-OP,Lowlands Bank,SFJR-NL,EUR,Operating,x1148
+BA-DE-OP,Lowlands Bank,SFJR-DE,EUR,Operating,x1185
+BA-AU-OP,Southern Cross Bank,SFJR-AU,AUD,Operating,x1222
+BA-JP-OP,Pacific Ginko,SFJR-JP,JPY,Operating,x1259

@@ -110,6 +110,36 @@ WITH base AS (
   UNION ALL SELECT 'Seeded hosting spikes flagged (of 3)', (SELECT COUNT(*) FROM ML.HOSTING_ANOMALIES WHERE is_anomaly AND (
         (cloud = 'AWS' AND spend_date = '2026-08-14') OR (cloud = 'AZURE' AND spend_date = '2026-10-02')
         OR (cloud = 'GCP' AND spend_date = '2026-11-20'))), 3, 0
+  -- >>> SYSTEM CHECKS (sql/system_checks.sql; deployed by sql/30_full_system.sql)
+  UNION ALL SELECT 'SYS GL detail cells not tying to GL actuals', (SELECT COUNT(*) FROM (SELECT g.period, g.account_id, g.dept_id, g.amount_usd, d.amt FROM CORE.FCT_GL_ACTUALS g LEFT JOIN (SELECT period, account_id, dept_id, SUM(amount_usd) amt FROM ACCT.GL_DETAIL GROUP BY 1, 2, 3) d ON d.period = g.period AND d.account_id = g.account_id AND d.dept_id = g.dept_id WHERE ABS(g.amount_usd - COALESCE(d.amt, 0)) > 0.005) x)::FLOAT, 0::FLOAT, 0::FLOAT
+  UNION ALL SELECT 'SYS GL detail lines', (SELECT COUNT(*) FROM ACCT.GL_DETAIL)::FLOAT, 20388, 0
+  UNION ALL SELECT 'SYS drill: Q3 FY2027 Sales salaries detail = GL cell', (SELECT SUM(amount_usd) FROM ACCT.GL_DETAIL WHERE account_id = '6000' AND dept_id = 'SALES' AND period BETWEEN '2026-08-01' AND '2026-10-01') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id = '6000' AND dept_id = 'SALES' AND period BETWEEN '2026-08-01' AND '2026-10-01'), 0, 0.005
+  UNION ALL SELECT 'SYS drill: FY2027 S&M rollup detail = GL', (SELECT SUM(d.amount_usd) FROM ACCT.GL_DETAIL d JOIN ADM.DEPARTMENTS t ON t.dept_id = d.dept_id WHERE t.external_rollup = 'S&M' AND d.period BETWEEN '2026-02-01' AND '2027-01-01') - (SELECT SUM(g.amount_usd) FROM CORE.FCT_GL_ACTUALS g JOIN ADM.DEPARTMENTS t ON t.dept_id = g.dept_id WHERE t.external_rollup = 'S&M' AND g.period BETWEEN '2026-02-01' AND '2027-01-01'), 0, 0.01
+  UNION ALL SELECT 'SYS cloud spend cells not tying to GL hosting', (SELECT COUNT(*) FROM (SELECT g.period, g.account_id, g.dept_id FROM CORE.FCT_GL_ACTUALS g LEFT JOIN (SELECT period, account_id, dept_id, SUM(amount_usd) amt FROM FIN.CLOUD_SPEND GROUP BY 1, 2, 3) c ON c.period = g.period AND c.account_id = g.account_id AND c.dept_id = g.dept_id WHERE g.account_id IN ('5000', '5010', '5020', '5030', '6700') AND ABS(g.amount_usd - COALESCE(c.amt, 0)) > 0.005) x), 0, 0
+  UNION ALL SELECT 'SYS cloud categories (top 10)', (SELECT COUNT(DISTINCT category) FROM FIN.CLOUD_SPEND), 10, 0
+  UNION ALL SELECT 'SYS plan line items not tying to BUDGET_FY2027 cells', (SELECT COUNT(*) FROM (SELECT b.period, b.account_id, b.dept_id FROM CORE.FCT_BUDGET b LEFT JOIN FIN.V_PLAN_ROLLUP r ON r.version_id = 'BUDGET_FY2027' AND r.period = b.period AND r.account_id = b.account_id AND r.dept_id = b.dept_id WHERE ABS(b.amount_usd - COALESCE(r.amount_usd, 0)) > 0.005) x), 0, 0
+  UNION ALL SELECT 'SYS plan line items not tying to FCST_Q3_FY2027 cells', (SELECT COUNT(*) FROM (SELECT b.period FROM CORE.FCT_PLAN_VERSIONS b LEFT JOIN FIN.V_PLAN_ROLLUP r ON r.version_id = 'FCST_Q3_FY2027' AND r.period = b.period AND r.account_id = b.account_id AND r.dept_id = b.dept_id WHERE b.version = 'FCST_Q3_FY2027' AND ABS(b.amount_usd - COALESCE(r.amount_usd, 0)) > 0.005) x), 0, 0
+  UNION ALL SELECT 'SYS locked versions editable by anyone', (SELECT COUNT(*) FROM ADM.V_EDIT_PERMISSION WHERE status = 'LOCKED' AND can_edit), 0, 0
+  UNION ALL SELECT 'SYS locked-version edit attempts rejected in audit log (>=1)', LEAST((SELECT COUNT(*) FROM ADM.AUDIT_LOG WHERE action = 'SAVE_PLAN_LINES' AND outcome = 'REJECTED'), 1), 1, 0
+  UNION ALL SELECT 'SYS open versions', (SELECT COUNT(*) FROM ADM.VERSIONS WHERE status = 'OPEN'), 1, 0
+  UNION ALL SELECT 'SYS posted JEs unbalanced', (SELECT COUNT(*) FROM (SELECT je_id FROM ACCT.V_JE_LINES GROUP BY je_id HAVING ABS(SUM(debit_usd) - SUM(credit_usd)) > 0.005) x), 0, 0
+  UNION ALL SELECT 'SYS pending manual JEs unbalanced', (SELECT COUNT(*) FROM (SELECT je_id FROM ACCT.JE_LINES_PENDING GROUP BY je_id HAVING ABS(SUM(debit_usd) - SUM(credit_usd)) > 0.005) x), 0, 0
+  UNION ALL SELECT 'SYS manual JEs pending approval', (SELECT COUNT(*) FROM ACCT.JE_HEADER WHERE status = 'PENDING_APPROVAL'), 6, 0
+  UNION ALL SELECT 'SYS deferred revenue: product revenue vs GL (FY2027)', (SELECT SUM(product_revenue_usd) FROM ACCT.DEFERRED_REVENUE_ROLLFORWARD WHERE period BETWEEN '2026-02-01' AND '2027-01-01') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id IN ('4000', '4010', '4020', '4030') AND period BETWEEN '2026-02-01' AND '2027-01-01'), 0, 5
+  UNION ALL SELECT 'SYS deferred revenue rollforward breaks', (SELECT COUNT(*) FROM ACCT.DEFERRED_REVENUE_ROLLFORWARD WHERE ABS(opening_usd + billings_capacity_usd - recognized_from_deferred_usd - closing_usd) > 0.02), 0, 0
+  UNION ALL SELECT 'SYS indirect tax base = product revenue (FY2027)', (SELECT SUM(taxable_sales_usd) FROM ACCT.INDIRECT_TAX WHERE period BETWEEN '2026-02-01' AND '2027-01-01') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id IN ('4000', '4010', '4020', '4030') AND period BETWEEN '2026-02-01' AND '2027-01-01'), 0, 5
+  UNION ALL SELECT 'SYS tax provision lines = GL income taxes', (SELECT SUM(amount_usd) FROM ACCT.GL_DETAIL WHERE account_id = '7500') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id = '7500'), 0, 0.01
+  UNION ALL SELECT 'SYS interest income by security = GL interest', (SELECT SUM(amount_usd) FROM ACCT.GL_DETAIL WHERE account_id = '7000' AND source = 'TREASURY') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id = '7000'), 0, 0.01
+  UNION ALL SELECT 'SYS lease schedule periods with negative liability', (SELECT COUNT(*) FROM ACCT.LEASE_SCHEDULE WHERE liability_end_usd < 0), 0, 0
+  UNION ALL SELECT 'SYS cash at Jan 2027 across 8 bank accounts', (SELECT SUM(balance_usd) FROM ACCT.BANK_BALANCES WHERE period = '2027-01-01'), 3.0e7 * (1 + 0.015 * 23), 0.01
+  UNION ALL SELECT 'SYS SoD conflicts detected', (SELECT COUNT(*) FROM ADM.V_SOD_CONFLICTS), 4, 0
+  UNION ALL SELECT 'SYS active app users', (SELECT COUNT(*) FROM ADM.APP_USERS WHERE status = 'ACTIVE'), 16, 0
+  UNION ALL SELECT 'SYS cost centers mapped to entity', (SELECT COUNT(*) FROM ADM.COST_CENTERS c JOIN ADM.ENTITIES e ON e.entity_id = c.entity_id), 19, 0
+  UNION ALL SELECT 'SYS GL accounts with attributes', (SELECT COUNT(*) FROM CORE.DIM_ACCOUNT d JOIN ADM.ACCOUNTS a ON a.account_id = d.account_id), 27, 0
+  UNION ALL SELECT 'SYS assumptions with owners', (SELECT COUNT(*) FROM FIN.ASSUMPTIONS a JOIN ADM.APP_USERS u ON u.user_id = a.owner), 82, 0
+  UNION ALL SELECT 'SYS fixed assets in service', (SELECT COUNT(*) FROM FIN.FIXED_ASSETS WHERE status = 'IN_SERVICE'), 156, 0
+  UNION ALL SELECT 'SYS comment mentions resolve to users', (SELECT COUNT(*) FROM ADM.COMMENTS c JOIN ADM.APP_USERS u ON POSITION(u.user_id IN c.mentions) > 0), 10, 0
+  -- <<< SYSTEM CHECKS
 )
 SELECT check_name, ROUND(actual, 4) AS actual, expected,
        CASE WHEN expected IS NULL THEN 'INFO' WHEN ABS(actual - expected) <= tol THEN 'PASS' ELSE 'FAIL' END AS result

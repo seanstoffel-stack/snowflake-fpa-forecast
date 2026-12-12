@@ -1,0 +1,9 @@
+COMMENT_ID,VERSION_ID,PERIOD,ACCOUNT_ID,DEPT_ID,LINE_ITEM_ID,NOTE_TEXT,MENTIONS,STATUS,AUTHOR,CREATED_AT
+CMT-0001,ACTUAL,2026-10-01,6200,MARKETING,,Q3 events overspend: two conferences moved from Q4. @diego.marin please confirm Q4 offset.,diego.marin,OPEN,maya.lindqvist,2026-11-10 10:12:00
+CMT-0002,ACTUAL,2026-10-01,5000,CORP,,Compute cost per credit up 4% vs Q2; memory/cache instances growing faster than compute. @hana.kim can we move cache to committed use?,"hana.kim,theo.okafor",OPEN,maya.lindqvist,2026-11-12 15:40:00
+CMT-0003,FCST_Q4_FY2027_WIP,2027-01-01,6000,SALES,,Two AE reqs slipping to March. @grace.ellison update start months in the line items.,grace.ellison,OPEN,theo.okafor,2027-02-02 09:05:00
+CMT-0004,ACTUAL,2026-08-01,7200,SALES,,Restructuring charge is non-GAAP excluded; bridge reviewed. @priya.raman FYI,priya.raman,RESOLVED,theo.okafor,2026-09-08 11:00:00
+CMT-0005,ACTUAL,2027-01-01,6500,GA,,Legal accrual reversal posted with January close; @lucas.moreau approved.,lucas.moreau,RESOLVED,nina.sato,2027-02-03 17:22:00
+CMT-0006,BUDGET_FY2027,2026-02-01,4000,CORP,,Base budget assumes 26% mid-tier growth (ASM-002). @maya.lindqvist owner.,maya.lindqvist,OPEN,victor.chen,2026-01-25 08:30:00
+CMT-0007,FCST_Q4_FY2027_WIP,2027-01-01,5030,CORP,,GPU hours forecast raised for AI inference ramp. @hana.kim @theo.okafor review.,"hana.kim,theo.okafor",OPEN,maya.lindqvist,2027-02-02 10:15:00
+CMT-0008,ACTUAL,2026-12-01,6100,RND,,Tooling true-up; prepaid amortization looks right. @omar.haddad,omar.haddad,RESOLVED,priya.raman,2027-01-06 13:00:00

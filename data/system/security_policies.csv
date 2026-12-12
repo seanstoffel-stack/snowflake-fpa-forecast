@@ -1,0 +1,6 @@
+POLICY_NAME,POLICY_TYPE,APPLIES_TO,COLUMN_OR_KEY,LOGIC
+CORE.MP_COMPENSATION,MASKING,CORE.EMPLOYEES / roster,salary columns,Full value for FPA_ADMIN; salary bands for budget owners; NULL otherwise
+CORE.MP_PCT,MASKING,CORE roster,bonus / benefits %,Full value for FPA_ADMIN only
+CORE.RAP_REGION,ROW ACCESS,CORE roster views,REGION,FPA_EMEA_OWNER sees EMEA rows only; admins and viewers see all
+Managed access schemas,SCHEMA,"RAW, CORE, PLAN, OPS, CTRL, FIN, ACCT, ADM",-,Only FPA_ADMIN issues grants; object owners cannot re-grant
+Write procedures,PROCEDURE,"ADM.SP_SAVE_PLAN_LINES, SP_ADD_COMMENT, SP_SET_COMMENT_STATUS, SP_VERSION_ACTION",-,Owner's rights; check version lock and app role; every call writes ADM.AUDIT_LOG

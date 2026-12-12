@@ -1,0 +1,7 @@
+ENTITY_ID,ENTITY_NAME,COUNTRY,FUNCTIONAL_CCY,PARENT_ENTITY_ID,CONSOLIDATION,TAX_JURISDICTION,REGION
+SFJR-US,Snowflake Jr. Inc.,United States,USD,,Parent,US-FED,AMER
+SFJR-UK,Snowflake Jr. UK Ltd,United Kingdom,GBP,SFJR-US,Full,UK,EMEA
+SFJR-NL,Snowflake Jr. B.V.,Netherlands,EUR,SFJR-US,Full,NL,EMEA
+SFJR-DE,Snowflake Jr. GmbH,Germany,EUR,SFJR-NL,Full,DE,EMEA
+SFJR-AU,Snowflake Jr. Pty Ltd,Australia,AUD,SFJR-US,Full,AU,APAC
+SFJR-JP,Snowflake Jr. G.K.,Japan,JPY,SFJR-US,Full,JP,APAC

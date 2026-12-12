@@ -1,0 +1,5 @@
+RULE_ID,PERMISSION_A,PERMISSION_B,RISK,DESCRIPTION
+SOD-01,CAN_PREPARE_JE,CAN_APPROVE_JE,High,Same person can prepare and approve a journal entry
+SOD-02,CAN_ADMIN_USERS,CAN_LOCK_VERSION,High,User administrator can also unlock approved plan versions
+SOD-03,CAN_PLAN,CAN_LOCK_VERSION,Medium,Planner can unlock the version they edit
+SOD-04,CAN_ADMIN_USERS,CAN_APPROVE_JE,High,User administrator can approve journal entries

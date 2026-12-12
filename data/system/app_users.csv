@@ -1,0 +1,17 @@
+USER_ID,DISPLAY_NAME,EMAIL,TITLE,DEPT_ID,STATUS,MANAGER_ID,LAST_LOGIN,MFA_ENABLED
+maya.lindqvist,Maya Lindqvist,maya.lindqvist@snowflakejr.example,"Director, FP&A",GA,ACTIVE,victor.chen,2027-01-10 09:00:00,True
+theo.okafor,Theo Okafor,theo.okafor@snowflakejr.example,Senior Financial Analyst,GA,ACTIVE,victor.chen,2027-01-11 09:01:00,True
+priya.raman,Priya Raman,priya.raman@snowflakejr.example,Corporate Controller,GA,ACTIVE,victor.chen,2027-01-12 09:02:00,True
+lucas.moreau,Lucas Moreau,lucas.moreau@snowflakejr.example,Accounting Manager,GA,ACTIVE,victor.chen,2027-01-13 09:03:00,True
+nina.sato,Nina Sato,nina.sato@snowflakejr.example,Staff Accountant,GA,ACTIVE,victor.chen,2027-01-14 09:04:00,True
+omar.haddad,Omar Haddad,omar.haddad@snowflakejr.example,Senior Accountant,GA,ACTIVE,victor.chen,2027-01-15 09:05:00,True
+grace.ellison,Grace Ellison,grace.ellison@snowflakejr.example,VP Sales,SALES,ACTIVE,victor.chen,2027-01-16 09:06:00,True
+diego.marin,Diego Marin,diego.marin@snowflakejr.example,VP Marketing,MARKETING,ACTIVE,victor.chen,2027-01-17 09:07:00,True
+hana.kim,Hana Kim,hana.kim@snowflakejr.example,VP Engineering,RND,ACTIVE,victor.chen,2027-01-18 09:08:00,True
+samuel.price,Samuel Price,samuel.price@snowflakejr.example,VP Customer Support,SUPPORT,ACTIVE,victor.chen,2027-01-19 09:09:00,True
+ines.duarte,Ines Duarte,ines.duarte@snowflakejr.example,VP Professional Services,PROSERV,ACTIVE,victor.chen,2027-01-20 09:10:00,True
+victor.chen,Victor Chen,victor.chen@snowflakejr.example,Chief Financial Officer,GA,ACTIVE,,2027-01-21 09:11:00,True
+leah.brandt,Leah Brandt,leah.brandt@snowflakejr.example,Treasury Manager,GA,ACTIVE,victor.chen,2027-01-22 09:12:00,True
+ravi.menon,Ravi Menon,ravi.menon@snowflakejr.example,Tax Director,GA,ACTIVE,victor.chen,2027-01-23 09:13:00,True
+elena.petrova,Elena Petrova,elena.petrova@snowflakejr.example,Finance Systems Lead,GA,ACTIVE,victor.chen,2027-01-24 09:14:00,True
+ada.walsh,Ada Walsh,ada.walsh@snowflakejr.example,Internal Audit (read only),GA,ACTIVE,victor.chen,2027-01-25 09:15:00,True

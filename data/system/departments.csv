@@ -1,0 +1,8 @@
+DEPT_ID,DEPT_NAME,DEPT_GROUP,EXTERNAL_ROLLUP,FUNCTION,OPEX_COGS,VP_OWNER,PARENT_DEPT,SORT_ORDER
+SALES,Sales,Go-to-market,S&M,Sales,OPEX,grace.ellison,TOTAL,10
+MARKETING,Marketing,Go-to-market,S&M,Marketing,OPEX,diego.marin,TOTAL,20
+RND,Research & Development,Product & Engineering,R&D,Engineering,OPEX,hana.kim,TOTAL,30
+GA,General & Administrative,G&A,G&A,"Finance, legal, people",OPEX,victor.chen,TOTAL,40
+SUPPORT,Customer Support & SRE,Cost of revenue,COGS,Support and platform reliability,COGS,samuel.price,TOTAL,50
+PROSERV,Professional Services,Cost of revenue,COGS,Services delivery,COGS,ines.duarte,TOTAL,60
+CORP,"Corporate (revenue, hosting, other)",Corporate,Corporate,Company-level ledgers,MIXED,victor.chen,TOTAL,70

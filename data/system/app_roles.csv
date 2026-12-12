@@ -1,0 +1,11 @@
+APP_ROLE,DESCRIPTION,SNOWFLAKE_ROLE,CAN_VIEW,CAN_PLAN,CAN_PREPARE_JE,CAN_APPROVE_JE,CAN_LOCK_VERSION,CAN_ADMIN_USERS
+PLANNER,"Edit plan line items in open versions, comment",FPA_APP,True,True,False,False,False,False
+BUDGET_OWNER,"View own department, edit own department line items in open versions, comment",FPA_EMEA_OWNER,True,True,False,False,False,False
+PREPARER,Prepare manual journal entries,FPA_OPS_PREPARER,True,False,True,False,False,False
+APPROVER,Approve or reject manual journal entries,FPA_OPS_APPROVER,True,False,False,True,False,False
+CONTROLLER,"Approve JEs, lock and unlock versions",FPA_OPS_APPROVER,True,False,False,True,True,False
+FINANCE_ADMIN,"Create, copy, lock and unlock versions",FPA_ADMIN,True,True,False,False,True,False
+TREASURY,"View treasury, prepare cash entries",FPA_OPS_PREPARER,True,False,True,False,False,False
+TAX,"View tax, prepare tax entries",FPA_OPS_PREPARER,True,False,True,False,False,False
+SYSTEM_ADMIN,"Administer users, roles and master data (no financial posting)",FPA_ADMIN,True,False,False,False,False,True
+AUDITOR,Read-only access to evidence,FPA_AUDITOR,True,False,False,False,False,False

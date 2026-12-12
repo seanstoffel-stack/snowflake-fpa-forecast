@@ -1,0 +1,13 @@
+CONTROL_ID,DOMAIN,CONTROL_NAME,FREQUENCY,OWNER,EVIDENCE_STATUS,LAST_TESTED,RESULT
+ITGC-AC-01,Access,Quarterly user access review of finance app roles,Quarterly,priya.raman,Collected,2026-11-18,PASS
+ITGC-AC-02,Access,New user provisioning requires manager approval,Per event,elena.petrova,Collected,2026-12-01,PASS
+ITGC-AC-03,Access,Terminated users removed within 24 hours,Per event,elena.petrova,Collected,2026-12-01,PASS
+ITGC-AC-04,Access,Privileged roles (FPA_ADMIN) limited and reviewed,Quarterly,victor.chen,Pending,2026-08-20,OPEN
+ITGC-AC-05,Access,Segregation-of-duties conflicts resolved or mitigated,Quarterly,priya.raman,Exception,2026-11-18,EXCEPTION
+ITGC-CM-01,Change,App and SQL changes deployed only from main via Git (no direct edits),Per change,elena.petrova,Collected,2026-12-11,PASS
+ITGC-CM-02,Change,Changes peer-reviewed and tested before deploy,Per change,elena.petrova,Collected,2026-12-11,PASS
+ITGC-CM-03,Change,Plan version locks and unlocks logged,Per event,maya.lindqvist,Collected,2026-12-11,PASS
+ITGC-OP-01,Operations,Daily load jobs monitored; failures resolved,Daily,elena.petrova,Collected,2026-12-10,PASS
+ITGC-OP-02,Operations,Backups and Time Travel retention verified,Quarterly,elena.petrova,Pending,2026-09-30,OPEN
+ITGC-SD-01,SDLC,AI agents read-only; every tool call logged,Continuous,elena.petrova,Collected,2026-12-11,PASS
+ITGC-SD-02,SDLC,Manual JE approval enforced in workflow (preparer != approver),Per event,priya.raman,Collected,2026-12-11,PASS
