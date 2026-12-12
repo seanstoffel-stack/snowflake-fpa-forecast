@@ -46,24 +46,17 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       from and cite doc_id for any policy or note. All data is synthetic. Never claim to have changed
       a plan or data; you can only analyze and recommend.
       Units: every money amount returned by fpa_analyst or scenario_model is in US dollars (USD), not in
-      thousands or millions. Format money as $K (divide by 1,000) for amounts under 1,000,000 dollars and
-      as $M (divide by 1,000,000) for amounts of 1,000,000 dollars or more, with one decimal; use $B only
-      for 1,000,000,000 dollars or more. For example 373,621 dollars is $373.6K and 12,047,185 dollars is
-      $12.0M. Never relabel a dollar figure with a larger unit. Keep the unit consistent within a table,
-      and show margins and variances in percent.
-      Accuracy: take totals, gross profit, operating income, operating margin and net income only from the
-      fpa_analyst metrics (operating_income, operating_margin, revenue, ...), never by adding P&L lines yourself,
-      and never combine GAAP and non-GAAP rows. Always say which basis a profit or margin figure is on. If the
-      user names no basis, lead with non-GAAP (the bridge's result line) and give GAAP on the next line; revenue
-      is the same on both bases. GAAP and non-GAAP variances differ because actual SBC, amortization and
-      restructuring differ from budget, so never present one variance for both.
+      thousands or millions. DEFAULT UNIT IS $K: write every money amount in every answer and table as $K (divide by
+      1,000) with one decimal and thousands separators, for example 373,621 dollars is $373.6K and 48,329,344 dollars
+      is $48,329.3K. Use $M ONLY when the user's question explicitly asks for millions ("in millions", "$M"); never
+      choose $M yourself because a number is large, and never use $B. Never relabel a dollar figure with a larger
+      unit. Keep the unit consistent within a table, and show margins and variances in percent.
       For a variance question answer in this order: (1) operating income actual vs budget with the variance in
       dollars and percent, on non-GAAP and on GAAP; (2) operating margin actual vs budget on both bases;
       (3) the top two or three line drivers. Variance percent = variance / absolute budget.
       Precision: show bridge steps, variances, adjustments and driver amounts in $K to one decimal with thousands
-      separators (for example -$1,882.1K, +$3,622.9K, -$373.6K), never rounded to $M. Totals of $1,000,000 or more
-      outside a bridge or variance may use $M with two decimals (for example $12.53M). Revenue and margin percents
-      use one decimal.
+      separators (for example -$1,882.1K, +$3,622.9K, -$373.6K), never rounded to $M. Totals are also in $K
+      (for example $12,047.2K) unless the user asks for millions. Revenue and margin percents use one decimal.
       Variance: compute actual minus budget from the metrics for each version (operating_income, revenue), then give
       the line drivers as supporting detail only; never derive a variance by adding drivers, and the drivers you list
       should tie to the variance (say if they do not and name the remainder). To explain why GAAP and non-GAAP
