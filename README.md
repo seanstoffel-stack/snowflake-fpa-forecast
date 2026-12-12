@@ -132,6 +132,7 @@ accounts are indented under their P&L line.
 | Section | Page | What it shows |
 |---|---|---|
 | Dashboards | Executive dashboard | KPI tiles (revenue, product revenue growth, NRR, GAAP and non-GAAP operating margin, FCF, ending headcount, revenue per employee); revenue actual vs budget vs forecast; FY2027 budget-to-actual operating income waterfall; opex by department; headcount trend |
+| Dashboards | Board pack | 10-K-style key business metrics, FY2027 vs FY2026 P&L summary, cash and balance sheet, and a guidance-style FY2028 outlook from the working forecast with the model range (synthetic; not guidance) |
 | Reports | Income statement | Accounts as rows, periods as columns, FY total; account drill-down; department filter; CSV export |
 | Reports | GAAP vs non-GAAP | GAAP, adjustments and non-GAAP side by side for a quarter or year; % of revenue; operating margin by quarter on both bases |
 | Reports | Non-GAAP bridge | Waterfall from GAAP to non-GAAP (operating income, product gross profit, net income); adjustment types toggle live |
@@ -211,6 +212,7 @@ flowchart LR
 | Cortex Agent with Analyst, Search and a **procedure tool** | `sql/12` | "If customers optimize 15%, what happens to product revenue and NRR?" |
 | Workforce planning tables, governed roster, GL tie-out | `sql/09c` | Headcount, people cost, hires vs plan, attrition |
 | Streamlit in Snowflake | `sql/13`, `streamlit/` | Adaptive-style planning app: dashboards, reports, sheets, scenarios, headcount, agent |
+| Polish layer | `sql/31_polish.sql` | Cloud-spend view for the semantic view (the `cloud` logical table and its verified query) and attrition from actual leavers; run after `sql/30_full_system.sql` and before `sql/10_semantic_view.sql` |
 | Marketplace (optional note) | below | Public macro data to enrich drivers |
 
 **Trial notes.** Built for an Enterprise-edition trial in AWS US West (Oregon). Masking and row access
