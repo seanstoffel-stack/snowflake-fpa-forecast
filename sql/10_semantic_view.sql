@@ -95,6 +95,131 @@ SELECT l.line_order, l.line_label, l.measure, l.basis_scope,
 FROM l CROSS JOIN g;
 GRANT SELECT ON VIEW FPA_LAB.PLAN.V_BUDGET_CASES TO ROLE FPA_VIEWER;
 
+-- >>> ANSWER VIEWS (file 39; built by scripts/build_answer_layer.py): one precomputed view per verified question, keyed by the columns you filter on.
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_OI_QUARTER AS
+WITH p AS (SELECT basis, version, fiscal_year, fiscal_quarter, pnl_line, line_group, favorable_when, amount_usd AS amt,
+              IFF(line_group <> 'OTHER', signed_amount, 0) AS op, IFF(line_group = 'REVENUE', amount_usd, 0) AS rev, IFF(line_group = 'REVENUE', basis, NULL) AS rev_key,
+              IFF(pnl_line = 'Product revenue', amount_usd, 0) AS prod, IFF(pnl_line = 'Product revenue', basis, NULL) AS prod_key
+       FROM FPA_LAB.PLAN.FCT_PNL),
+s AS (SELECT fiscal_year, fiscal_quarter, basis, SUM(IFF(version = 'ACTUAL', op, 0)) AS a, SUM(IFF(version = 'BUDGET_FY2027', op, 0)) AS b, SUM(IFF(version = 'ACTUAL', rev, 0)) AS ar, SUM(IFF(version = 'BUDGET_FY2027', rev, 0)) AS br
+       FROM p WHERE version IN ('ACTUAL', 'BUDGET_FY2027') AND fiscal_year = 2027 GROUP BY fiscal_year, fiscal_quarter, basis)
+SELECT fiscal_year, fiscal_quarter, basis, a AS actual_operating_income_usd, b AS budget_operating_income_usd, a - b AS variance_usd, (a - b) / ABS(NULLIF(b, 0)) AS variance_pct,
+       a / NULLIF(ar, 0) AS actual_operating_margin, b / NULLIF(br, 0) AS budget_operating_margin, IFF(a - b > 0, 'FAVORABLE', IFF(a - b < 0, 'UNFAVORABLE', 'ON BUDGET')) AS variance_direction,
+       (IFF(a < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(a) / 1000, 1), 'FM999,999,990.0') || 'K') AS actual_operating_income_display, (IFF(b < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(b) / 1000, 1), 'FM999,999,990.0') || 'K') AS budget_operating_income_display, (IFF(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS variance_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_OI_QUARTER TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_OI_YEAR AS
+WITH p AS (SELECT basis, version, fiscal_year, fiscal_quarter, pnl_line, line_group, favorable_when, amount_usd AS amt,
+              IFF(line_group <> 'OTHER', signed_amount, 0) AS op, IFF(line_group = 'REVENUE', amount_usd, 0) AS rev, IFF(line_group = 'REVENUE', basis, NULL) AS rev_key,
+              IFF(pnl_line = 'Product revenue', amount_usd, 0) AS prod, IFF(pnl_line = 'Product revenue', basis, NULL) AS prod_key
+       FROM FPA_LAB.PLAN.FCT_PNL),
+s AS (SELECT fiscal_year, basis, SUM(IFF(version = 'ACTUAL', op, 0)) AS a, SUM(IFF(version = 'BUDGET_FY2027', op, 0)) AS b, SUM(IFF(version = 'ACTUAL', rev, 0)) AS ar, SUM(IFF(version = 'BUDGET_FY2027', rev, 0)) AS br
+       FROM p WHERE version IN ('ACTUAL', 'BUDGET_FY2027') AND fiscal_year = 2027 GROUP BY fiscal_year, basis)
+SELECT fiscal_year, basis, a AS actual_operating_income_usd, b AS budget_operating_income_usd, a - b AS variance_usd, (a - b) / ABS(NULLIF(b, 0)) AS variance_pct,
+       a / NULLIF(ar, 0) AS actual_operating_margin, b / NULLIF(br, 0) AS budget_operating_margin, IFF(a - b > 0, 'FAVORABLE', IFF(a - b < 0, 'UNFAVORABLE', 'ON BUDGET')) AS variance_direction,
+       (IFF(a < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(a) / 1000, 1), 'FM999,999,990.0') || 'K') AS actual_operating_income_display, (IFF(b < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(b) / 1000, 1), 'FM999,999,990.0') || 'K') AS budget_operating_income_display, (IFF(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS variance_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_OI_YEAR TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_REVENUE_YEAR AS
+WITH p AS (SELECT basis, version, fiscal_year, fiscal_quarter, pnl_line, line_group, favorable_when, amount_usd AS amt,
+              IFF(line_group <> 'OTHER', signed_amount, 0) AS op, IFF(line_group = 'REVENUE', amount_usd, 0) AS rev, IFF(line_group = 'REVENUE', basis, NULL) AS rev_key,
+              IFF(pnl_line = 'Product revenue', amount_usd, 0) AS prod, IFF(pnl_line = 'Product revenue', basis, NULL) AS prod_key
+       FROM FPA_LAB.PLAN.FCT_PNL),
+s AS (SELECT fiscal_year, SUM(IFF(version = 'ACTUAL', rev, 0)) / NULLIF(COUNT(DISTINCT IFF(version = 'ACTUAL', rev_key, NULL)), 0) AS a,
+              SUM(IFF(version = 'BUDGET_FY2027', rev, 0)) / NULLIF(COUNT(DISTINCT IFF(version = 'BUDGET_FY2027', rev_key, NULL)), 0) AS b
+       FROM p WHERE version IN ('ACTUAL', 'BUDGET_FY2027') AND fiscal_year = 2027 GROUP BY fiscal_year)
+SELECT fiscal_year, a AS actual_revenue_usd, b AS budget_revenue_usd, a - b AS variance_usd, (a - b) / ABS(NULLIF(b, 0)) AS variance_pct, IFF(a - b > 0, 'FAVORABLE', IFF(a - b < 0, 'UNFAVORABLE', 'ON BUDGET')) AS variance_direction,
+       (IFF(a < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(a) / 1000, 1), 'FM999,999,990.0') || 'K') AS actual_revenue_display, (IFF(b < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(b) / 1000, 1), 'FM999,999,990.0') || 'K') AS budget_revenue_display, (IFF(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS variance_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_REVENUE_YEAR TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_BRIDGE_QUARTER AS
+SELECT fiscal_year, fiscal_quarter, measure, step_order, step_label, SUM(amount_usd) AS amount_usd, (IFF(SUM(amount_usd) < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(SUM(amount_usd)) / 1000, 1), 'FM999,999,990.0') || 'K') AS amount_display
+FROM FPA_LAB.PLAN.PNL_RECON WHERE version = 'ACTUAL'
+GROUP BY fiscal_year, fiscal_quarter, measure, step_order, step_label;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_BRIDGE_QUARTER TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_LINE_VARIANCE_QUARTER AS
+WITH p AS (SELECT basis, version, fiscal_year, fiscal_quarter, pnl_line, line_group, favorable_when, amount_usd AS amt,
+              IFF(line_group <> 'OTHER', signed_amount, 0) AS op, IFF(line_group = 'REVENUE', amount_usd, 0) AS rev, IFF(line_group = 'REVENUE', basis, NULL) AS rev_key,
+              IFF(pnl_line = 'Product revenue', amount_usd, 0) AS prod, IFF(pnl_line = 'Product revenue', basis, NULL) AS prod_key
+       FROM FPA_LAB.PLAN.FCT_PNL),
+s AS (SELECT fiscal_year, fiscal_quarter, basis, pnl_line, MIN(favorable_when) AS fw, SUM(IFF(version = 'ACTUAL', op, 0)) AS ao, SUM(IFF(version = 'BUDGET_FY2027', op, 0)) AS bo,
+              SUM(IFF(version = 'ACTUAL', amt, 0)) AS aa, SUM(IFF(version = 'BUDGET_FY2027', amt, 0)) AS ba
+       FROM p WHERE fiscal_year = 2027 AND line_group <> 'OTHER' AND version IN ('ACTUAL', 'BUDGET_FY2027') GROUP BY fiscal_year, fiscal_quarter, basis, pnl_line)
+SELECT fiscal_year, fiscal_quarter, basis, pnl_line, ao - bo AS variance_to_income_usd, IFF(ROUND(aa - ba, 2) = 0, 'ON BUDGET', IFF((fw = 'ACTUAL_ABOVE_PLAN') = (aa > ba), 'FAVORABLE', 'UNFAVORABLE')) AS variance_direction, (IFF(ROUND(ROUND(ao / 1000, 1) - ROUND(bo / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(ao / 1000, 1) - ROUND(bo / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(ao / 1000, 1) - ROUND(bo / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS variance_display, (IFF(aa < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(aa) / 1000, 1), 'FM999,999,990.0') || 'K') AS actual_display, (IFF(ba < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(ba) / 1000, 1), 'FM999,999,990.0') || 'K') AS budget_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_LINE_VARIANCE_QUARTER TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_ADJ_VARIANCE_QUARTER AS
+WITH s AS (SELECT fiscal_year, fiscal_quarter, adj_type, MIN(favorable_when) AS fw, SUM(IFF(version = 'ACTUAL', amount_usd, 0)) AS a, SUM(IFF(version = 'BUDGET_FY2027', amount_usd, 0)) AS b
+       FROM FPA_LAB.PLAN.FCT_PNL_ADJUSTMENT WHERE fiscal_year = 2027 AND version IN ('ACTUAL', 'BUDGET_FY2027') GROUP BY fiscal_year, fiscal_quarter, adj_type)
+SELECT fiscal_year, fiscal_quarter, adj_type, a AS actual_usd, b AS budget_usd, a - b AS variance_usd,
+       IFF(IFF(ROUND(a - b, 2) = 0, 'ON BUDGET', IFF((fw = 'ACTUAL_ABOVE_PLAN') = (a > b), 'FAVORABLE', 'UNFAVORABLE')) = 'UNFAVORABLE', 'UNFAVORABLE to GAAP income (charge above budget)', IFF(IFF(ROUND(a - b, 2) = 0, 'ON BUDGET', IFF((fw = 'ACTUAL_ABOVE_PLAN') = (a > b), 'FAVORABLE', 'UNFAVORABLE')) = 'FAVORABLE', 'FAVORABLE to GAAP income (charge below budget)', 'ON BUDGET')) AS variance_direction,
+       (IFF(a < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(a) / 1000, 1), 'FM999,999,990.0') || 'K') AS actual_display, (IFF(b < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(b) / 1000, 1), 'FM999,999,990.0') || 'K') AS budget_display, (IFF(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(a / 1000, 1) - ROUND(b / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS variance_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_ADJ_VARIANCE_QUARTER TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_FORECAST_REVENUE_YEAR AS
+WITH p AS (SELECT basis, version, fiscal_year, fiscal_quarter, pnl_line, line_group, favorable_when, amount_usd AS amt,
+              IFF(line_group <> 'OTHER', signed_amount, 0) AS op, IFF(line_group = 'REVENUE', amount_usd, 0) AS rev, IFF(line_group = 'REVENUE', basis, NULL) AS rev_key,
+              IFF(pnl_line = 'Product revenue', amount_usd, 0) AS prod, IFF(pnl_line = 'Product revenue', basis, NULL) AS prod_key
+       FROM FPA_LAB.PLAN.FCT_PNL),
+s AS (SELECT fiscal_year, SUM(prod) / NULLIF(COUNT(DISTINCT prod_key), 0) AS pr, SUM(rev) / NULLIF(COUNT(DISTINCT rev_key), 0) AS tr FROM p WHERE version = 'FORECAST_BASE' GROUP BY fiscal_year)
+SELECT fiscal_year, pr AS product_revenue_usd, tr AS total_revenue_usd, (IFF(pr < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(pr) / 1000, 1), 'FM999,999,990.0') || 'K') AS product_revenue_display, (IFF(tr < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(tr) / 1000, 1), 'FM999,999,990.0') || 'K') AS total_revenue_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_FORECAST_REVENUE_YEAR TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_ACCOUNT_VARIANCE_QUARTER AS
+SELECT fiscal_year, fiscal_quarter, account_id, account_name, account_type, favorable_when, SUM(actual_usd) AS actual_usd, SUM(plan_usd) AS plan_usd, MAX(direction) AS direction,
+       (IFF(SUM(actual_usd) < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(SUM(actual_usd)) / 1000, 1), 'FM999,999,990.0') || 'K') AS actual_display, (IFF(SUM(plan_usd) < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(SUM(plan_usd)) / 1000, 1), 'FM999,999,990.0') || 'K') AS plan_display, (IFF(ROUND(ROUND(SUM(actual_usd) / 1000, 1) - ROUND(SUM(plan_usd) / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(SUM(actual_usd) / 1000, 1) - ROUND(SUM(plan_usd) / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(SUM(actual_usd) / 1000, 1) - ROUND(SUM(plan_usd) / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS actual_minus_plan_display
+FROM FPA_LAB.PLAN.V_ACCOUNT_VARIANCE
+GROUP BY fiscal_year, fiscal_quarter, account_id, account_name, account_type, favorable_when;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_ACCOUNT_VARIANCE_QUARTER TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_CLOUD_SPEND_QUARTER AS
+WITH s AS (SELECT fiscal_year, fiscal_quarter, vendor, category, SUM(amount_usd) AS spend FROM FPA_LAB.FIN.V_CLOUD_SPEND_SV GROUP BY fiscal_year, fiscal_quarter, vendor, category),
+t AS (SELECT fiscal_year, fiscal_quarter, vendor, category, spend, SUM(spend) OVER (PARTITION BY fiscal_year, fiscal_quarter) AS qt, MAX(fiscal_year * 10 + fiscal_quarter) OVER () AS latest FROM s)
+SELECT fiscal_year, fiscal_quarter, vendor, category, (fiscal_year * 10 + fiscal_quarter = latest) AS is_last_quarter, spend AS spend_usd,
+       ('$' || TO_VARCHAR(ROUND(spend / 1000, 1), 'FM999,999,990.0') || 'K') AS spend_display, spend / NULLIF(qt, 0) AS share_of_quarter,
+       ('$' || TO_VARCHAR(ROUND(qt / 1000, 1), 'FM999,999,990.0') || 'K') AS quarter_total_display
+FROM t;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_CLOUD_SPEND_QUARTER TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE AS
+WITH p AS (SELECT basis, version, fiscal_year, fiscal_quarter, pnl_line, line_group, favorable_when, amount_usd AS amt,
+              IFF(line_group <> 'OTHER', signed_amount, 0) AS op, IFF(line_group = 'REVENUE', amount_usd, 0) AS rev, IFF(line_group = 'REVENUE', basis, NULL) AS rev_key,
+              IFF(pnl_line = 'Product revenue', amount_usd, 0) AS prod, IFF(pnl_line = 'Product revenue', basis, NULL) AS prod_key
+       FROM FPA_LAB.PLAN.FCT_PNL),
+s AS (SELECT fiscal_year, basis, SUM(IFF(version = 'FCST_Q2_FY2027', op, 0)) AS a2, SUM(IFF(version = 'FCST_Q3_FY2027', op, 0)) AS a3, SUM(IFF(version = 'FCST_Q2_FY2027', rev, 0)) AS r2, SUM(IFF(version = 'FCST_Q3_FY2027', rev, 0)) AS r3
+       FROM p WHERE fiscal_year = 2027 AND version IN ('FCST_Q2_FY2027', 'FCST_Q3_FY2027') GROUP BY fiscal_year, basis)
+SELECT fiscal_year, basis, a2 AS forecast_q2_close_operating_income_usd, a3 AS forecast_q3_close_operating_income_usd, a3 - a2 AS change_usd, r2 AS forecast_q2_close_revenue_usd, r3 AS forecast_q3_close_revenue_usd,
+       IFF(a3 - a2 > 0, 'FAVORABLE', IFF(a3 - a2 < 0, 'UNFAVORABLE', 'UNCHANGED')) AS change_direction, (IFF(a2 < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(a2) / 1000, 1), 'FM999,999,990.0') || 'K') AS forecast_q2_close_operating_income_display, (IFF(a3 < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(a3) / 1000, 1), 'FM999,999,990.0') || 'K') AS forecast_q3_close_operating_income_display, (IFF(ROUND(ROUND(a3 / 1000, 1) - ROUND(a2 / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(a3 / 1000, 1) - ROUND(a2 / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(a3 / 1000, 1) - ROUND(a2 / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS change_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE_LINE AS
+WITH p AS (SELECT basis, version, fiscal_year, fiscal_quarter, pnl_line, line_group, favorable_when, amount_usd AS amt,
+              IFF(line_group <> 'OTHER', signed_amount, 0) AS op, IFF(line_group = 'REVENUE', amount_usd, 0) AS rev, IFF(line_group = 'REVENUE', basis, NULL) AS rev_key,
+              IFF(pnl_line = 'Product revenue', amount_usd, 0) AS prod, IFF(pnl_line = 'Product revenue', basis, NULL) AS prod_key
+       FROM FPA_LAB.PLAN.FCT_PNL),
+s AS (SELECT fiscal_year, basis, pnl_line, MIN(favorable_when) AS fw, SUM(IFF(version = 'FCST_Q2_FY2027', op, 0)) AS o2, SUM(IFF(version = 'FCST_Q3_FY2027', op, 0)) AS o3,
+              SUM(IFF(version = 'FCST_Q2_FY2027', amt, 0)) AS m2, SUM(IFF(version = 'FCST_Q3_FY2027', amt, 0)) AS m3
+       FROM p WHERE fiscal_year = 2027 AND line_group <> 'OTHER' AND version IN ('FCST_Q2_FY2027', 'FCST_Q3_FY2027') GROUP BY fiscal_year, basis, pnl_line)
+SELECT fiscal_year, basis, pnl_line, o2 AS forecast_q2_close_usd, o3 AS forecast_q3_close_usd, o3 - o2 AS change_effect_on_income_usd, IFF(ROUND(m3 - m2, 2) = 0, 'UNCHANGED', IFF((fw = 'ACTUAL_ABOVE_PLAN') = (m3 > m2), 'FAVORABLE', 'UNFAVORABLE')) AS change_direction, (IFF(ROUND(ROUND(o3 / 1000, 1) - ROUND(o2 / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(o3 / 1000, 1) - ROUND(o2 / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(o3 / 1000, 1) - ROUND(o2 / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS change_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE_LINE TO ROLE FPA_VIEWER;
+
+CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE_ADJ AS
+WITH s AS (SELECT fiscal_year, adj_type, SUM(IFF(version = 'FCST_Q2_FY2027', amount_usd, 0)) AS c2, SUM(IFF(version = 'FCST_Q3_FY2027', amount_usd, 0)) AS c3
+       FROM FPA_LAB.PLAN.FCT_PNL_ADJUSTMENT WHERE fiscal_year = 2027 AND version IN ('FCST_Q2_FY2027', 'FCST_Q3_FY2027') GROUP BY fiscal_year, adj_type)
+SELECT fiscal_year, adj_type, c2 AS forecast_q2_close_usd, c3 AS forecast_q3_close_usd, c3 - c2 AS change_usd, (IFF(c2 < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(c2) / 1000, 1), 'FM999,999,990.0') || 'K') AS forecast_q2_close_display, (IFF(c3 < 0, '-', '') || '$' || TO_VARCHAR(ROUND(ABS(c3) / 1000, 1), 'FM999,999,990.0') || 'K') AS forecast_q3_close_display, (IFF(ROUND(ROUND(c3 / 1000, 1) - ROUND(c2 / 1000, 1), 1) > 0, '+', IFF(ROUND(ROUND(c3 / 1000, 1) - ROUND(c2 / 1000, 1), 1) < 0, '-', '')) || '$' || TO_VARCHAR(ABS(ROUND(ROUND(c3 / 1000, 1) - ROUND(c2 / 1000, 1), 1)), 'FM999,999,990.0') || 'K') AS change_display
+FROM s;
+GRANT SELECT ON VIEW FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE_ADJ TO ROLE FPA_VIEWER;
+-- <<< ANSWER VIEWS
+
 CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
   TABLES (
     pnl AS FPA_LAB.PLAN.FCT_PNL
@@ -129,6 +254,54 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
       PRIMARY KEY (line_order)
       WITH SYNONYMS ('budget cases', 'low base high', 'actuals vs budget cases', 'case comparison')
       COMMENT = 'FY2027 actuals against the Low, Base and High budget cases: one row per line (Revenue, Non-GAAP operating income, GAAP operating income). Every amount and variance is a ready display string in $K (variance = rounded actual minus rounded case); copy the strings, do no arithmetic. gap_display is non-GAAP minus GAAP operating income. Synthetic',
+    oi_q AS FPA_LAB.PLAN.V_ANS_OI_QUARTER
+      PRIMARY KEY (fiscal_year, fiscal_quarter, basis)
+      WITH SYNONYMS ('operating income variance by quarter')
+      COMMENT = 'ANSWER TABLE: FY2027 operating income vs Base budget by fiscal quarter and basis (GAAP, NON_GAAP), with variance, %, margins, direction and $K displays. Use for a quarter or each quarter.',
+    oi_fy AS FPA_LAB.PLAN.V_ANS_OI_YEAR
+      PRIMARY KEY (fiscal_year, basis)
+      WITH SYNONYMS ('operating income vs budget full year')
+      COMMENT = 'ANSWER TABLE: full fiscal year FY2027 operating income and operating margin vs Base budget by basis, with variance, %, direction and $K displays.',
+    rev_fy AS FPA_LAB.PLAN.V_ANS_REVENUE_YEAR
+      PRIMARY KEY (fiscal_year)
+      WITH SYNONYMS ('revenue vs budget')
+      COMMENT = 'ANSWER TABLE: total revenue vs Base budget for the fiscal year, one row (revenue is the same on both bases).',
+    bridge_q AS FPA_LAB.PLAN.V_ANS_BRIDGE_QUARTER
+      PRIMARY KEY (fiscal_year, fiscal_quarter, measure, step_order)
+      WITH SYNONYMS ('bridge by quarter', 'GAAP to non-GAAP bridge')
+      COMMENT = 'ANSWER TABLE: actual GAAP to non-GAAP bridge by fiscal quarter and measure; one row per bridge step (1 = GAAP, 2-6 adjustments, 9 = non-GAAP).',
+    line_q AS FPA_LAB.PLAN.V_ANS_LINE_VARIANCE_QUARTER
+      PRIMARY KEY (fiscal_year, fiscal_quarter, basis, pnl_line)
+      WITH SYNONYMS ('line variance', 'variance drivers')
+      COMMENT = 'ANSWER TABLE: FY2027 variance to Base budget by P&L line (operating lines only), fiscal quarter and basis: effect on income, direction from the line type and $K displays. Use for which lines drove a quarter variance.',
+    adj_q AS FPA_LAB.PLAN.V_ANS_ADJ_VARIANCE_QUARTER
+      PRIMARY KEY (fiscal_year, fiscal_quarter, adj_type)
+      WITH SYNONYMS ('adjustments vs budget', 'SBC vs budget')
+      COMMENT = 'ANSWER TABLE: FY2027 non-GAAP adjustments (charges) vs Base budget by fiscal quarter and adj_type, with direction to GAAP income and $K displays.',
+    fcst_fy AS FPA_LAB.PLAN.V_ANS_FORECAST_REVENUE_YEAR
+      PRIMARY KEY (fiscal_year)
+      WITH SYNONYMS ('forecast revenue', 'FY2028 forecast')
+      COMMENT = 'ANSWER TABLE: base forecast (FORECAST_BASE) product revenue and total revenue by fiscal year FY2028-FY2030, with $K displays.',
+    acct_q AS FPA_LAB.PLAN.V_ANS_ACCOUNT_VARIANCE_QUARTER
+      PRIMARY KEY (fiscal_year, fiscal_quarter, account_id)
+      WITH SYNONYMS ('account variance by quarter')
+      COMMENT = 'ANSWER TABLE: FY2027 actual vs Base budget by account and fiscal quarter with the FAVORABLE / UNFAVORABLE / ON PLAN direction from the account type and $K displays.',
+    cloud_q AS FPA_LAB.PLAN.V_ANS_CLOUD_SPEND_QUARTER
+      PRIMARY KEY (fiscal_year, fiscal_quarter, vendor, category)
+      WITH SYNONYMS ('cloud spend by quarter')
+      COMMENT = 'ANSWER TABLE: cloud spend by fiscal quarter, vendor and category with share of the quarter and $K displays; is_last_quarter marks the latest quarter in the data.',
+    fchg AS FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE
+      PRIMARY KEY (fiscal_year, basis)
+      WITH SYNONYMS ('forecast change since last quarter')
+      COMMENT = 'ANSWER TABLE: change in the FY2027 full-year forecast from the Q2-close forecast (FCST_Q2_FY2027) to the Q3-close forecast (FCST_Q3_FY2027) by basis: operating income, revenue, direction and $K displays.',
+    fchg_line AS FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE_LINE
+      PRIMARY KEY (fiscal_year, basis, pnl_line)
+      WITH SYNONYMS ('forecast change by line')
+      COMMENT = 'ANSWER TABLE: change in the FY2027 full-year forecast between the Q2 close and the Q3 close by basis and P&L line (operating lines): effect on income, direction and $K display.',
+    fchg_adj AS FPA_LAB.PLAN.V_ANS_FORECAST_CHANGE_ADJ
+      PRIMARY KEY (fiscal_year, adj_type)
+      WITH SYNONYMS ('forecast adjustment change')
+      COMMENT = 'ANSWER TABLE: change in forecast non-GAAP adjustments (FY2027) between the Q2-close and Q3-close forecasts by adj_type, with $K displays.',
     kpi AS FPA_LAB.PLAN.KPI_ANNUAL
       PRIMARY KEY (version, fiscal_year)
       WITH SYNONYMS ('KPIs', 'RPO', 'NRR')
@@ -163,7 +336,45 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     kpi.nrr_value AS nrr COMMENT = 'Net revenue retention as a ratio (1.227 = 122.7%): this year product revenue of last year capacity customers over their last-year revenue',
     kpi.rpo_value AS rpo_usd COMMENT = 'RPO in US dollars (USD), not thousands or millions',
     kpi.crpo_value AS crpo_usd COMMENT = 'Current RPO in US dollars (USD), not thousands or millions',
-    kpi.c1m_value AS customers_1m COMMENT = 'Capacity customers with trailing-12-month product revenue over 1M USD at year end'
+    kpi.c1m_value AS customers_1m COMMENT = 'Capacity customers with trailing-12-month product revenue over 1M USD at year end',
+    oi_q.actual_operating_income_usd AS actual_operating_income_usd COMMENT = 'Actual operating income in USD',
+    oi_q.budget_operating_income_usd AS budget_operating_income_usd COMMENT = 'Base budget operating income in USD',
+    oi_q.variance_usd AS variance_usd COMMENT = 'Actual minus Base budget in USD',
+    oi_q.variance_pct AS variance_pct COMMENT = 'Variance as a decimal of the absolute budget',
+    oi_q.actual_operating_margin AS actual_operating_margin COMMENT = 'Actual operating margin as a decimal',
+    oi_q.budget_operating_margin AS budget_operating_margin COMMENT = 'Budget operating margin as a decimal',
+    oi_fy.actual_operating_income_usd AS actual_operating_income_usd COMMENT = 'Actual operating income in USD',
+    oi_fy.budget_operating_income_usd AS budget_operating_income_usd COMMENT = 'Base budget operating income in USD',
+    oi_fy.variance_usd AS variance_usd COMMENT = 'Actual minus Base budget in USD',
+    oi_fy.variance_pct AS variance_pct COMMENT = 'Variance as a decimal of the absolute budget',
+    oi_fy.actual_operating_margin AS actual_operating_margin COMMENT = 'Actual operating margin as a decimal',
+    oi_fy.budget_operating_margin AS budget_operating_margin COMMENT = 'Budget operating margin as a decimal',
+    rev_fy.actual_revenue_usd AS actual_revenue_usd COMMENT = 'Actual total revenue in USD',
+    rev_fy.budget_revenue_usd AS budget_revenue_usd COMMENT = 'Base budget total revenue in USD',
+    rev_fy.variance_usd AS variance_usd COMMENT = 'Actual minus budget in USD',
+    rev_fy.variance_pct AS variance_pct COMMENT = 'Variance as a decimal of budget',
+    bridge_q.amount_usd AS amount_usd COMMENT = 'Amount in USD',
+    line_q.variance_to_income_usd AS variance_to_income_usd COMMENT = 'Effect of the line variance on operating income in USD (positive helps income)',
+    adj_q.actual_usd AS actual_usd COMMENT = 'Actual charge in USD',
+    adj_q.budget_usd AS budget_usd COMMENT = 'Budget charge in USD',
+    adj_q.variance_usd AS variance_usd COMMENT = 'Actual minus budget in USD',
+    fcst_fy.product_revenue_usd AS product_revenue_usd COMMENT = 'Forecast product revenue in USD',
+    fcst_fy.total_revenue_usd AS total_revenue_usd COMMENT = 'Forecast total revenue in USD',
+    acct_q.actual_usd AS actual_usd COMMENT = 'Actual in USD',
+    acct_q.plan_usd AS plan_usd COMMENT = 'Base budget in USD',
+    cloud_q.spend_usd AS spend_usd COMMENT = 'Spend in USD',
+    cloud_q.share_of_quarter AS share_of_quarter COMMENT = 'Share of the quarter total as a decimal',
+    fchg.forecast_q2_close_operating_income_usd AS forecast_q2_close_operating_income_usd COMMENT = 'Q2-close forecast operating income in USD',
+    fchg.forecast_q3_close_operating_income_usd AS forecast_q3_close_operating_income_usd COMMENT = 'Q3-close forecast operating income in USD',
+    fchg.change_usd AS change_usd COMMENT = 'Q3-close minus Q2-close operating income in USD',
+    fchg.forecast_q2_close_revenue_usd AS forecast_q2_close_revenue_usd COMMENT = 'Q2-close forecast revenue in USD',
+    fchg.forecast_q3_close_revenue_usd AS forecast_q3_close_revenue_usd COMMENT = 'Q3-close forecast revenue in USD',
+    fchg_line.forecast_q2_close_usd AS forecast_q2_close_usd COMMENT = 'Q2-close signed amount in USD',
+    fchg_line.forecast_q3_close_usd AS forecast_q3_close_usd COMMENT = 'Q3-close signed amount in USD',
+    fchg_line.change_effect_on_income_usd AS change_effect_on_income_usd COMMENT = 'Effect of the change on operating income in USD',
+    fchg_adj.forecast_q2_close_usd AS forecast_q2_close_usd COMMENT = 'Q2-close forecast charge in USD',
+    fchg_adj.forecast_q3_close_usd AS forecast_q3_close_usd COMMENT = 'Q3-close forecast charge in USD',
+    fchg_adj.change_usd AS change_usd COMMENT = 'Q3-close minus Q2-close in USD'
   )
   DIMENSIONS (
     pnl.version      AS version      WITH SYNONYMS = ('scenario', 'actual or budget', 'budget case', 'forecast version') COMMENT = 'ACTUAL; BUDGET_FY2027 (Base budget); BUDGET_FY2027_LOW and BUDGET_FY2027_HIGH (FY2027 budget cases); FCST_Q2_FY2027 (forecast taken at the Q2 close: actuals Feb-Jul 2026 + forecast Aug 2026-Jan 2027) and FCST_Q3_FY2027 (forecast at the Q3 close: actuals Feb-Oct 2026 + forecast Nov 2026-Jan 2027); FORECAST_BASE (FY2028-FY2030 base forecast)' SAMPLE_VALUES ('ACTUAL', 'BUDGET_FY2027', 'BUDGET_FY2027_LOW', 'BUDGET_FY2027_HIGH', 'FCST_Q2_FY2027', 'FCST_Q3_FY2027', 'FORECAST_BASE') IS_ENUM,
@@ -241,7 +452,82 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     cases.gap_display AS gap_display COMMENT = 'Non-GAAP minus GAAP operating income gap for FY2027 actuals in $K (the same on every row); copy exactly',
     cases.comparison_display AS comparison_display COMMENT = 'One ready sentence for the line with the actual, Low, Base, High, all three variances with directions, the position and the gap; copy exactly',
     kpi.version      AS version      COMMENT = 'ACTUAL (reported year-end KPIs) or FORECAST_BASE (FY2028-FY2030 base forecast)' SAMPLE_VALUES ('ACTUAL', 'FORECAST_BASE') IS_ENUM,
-    kpi.fiscal_year  AS fiscal_year  COMMENT = 'Fiscal year the KPI is measured at the end of (fiscal year ends Jan 31)'
+    kpi.fiscal_year  AS fiscal_year  COMMENT = 'Fiscal year the KPI is measured at the end of (fiscal year ends Jan 31)',
+    oi_q.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    oi_q.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4',
+    oi_q.basis AS basis COMMENT = 'GAAP or NON_GAAP',
+    oi_fy.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    oi_fy.basis AS basis COMMENT = 'GAAP or NON_GAAP',
+    rev_fy.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    bridge_q.fiscal_year AS fiscal_year COMMENT = 'Fiscal year',
+    bridge_q.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4',
+    bridge_q.measure AS measure COMMENT = 'PRODUCT_GROSS_PROFIT, OPERATING_INCOME, NET_INCOME or FREE_CASH_FLOW',
+    bridge_q.step_order AS step_order COMMENT = '1 = GAAP, 2-6 = adjustments, 9 = non-GAAP',
+    line_q.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    line_q.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4',
+    line_q.basis AS basis COMMENT = 'GAAP or NON_GAAP',
+    line_q.pnl_line AS pnl_line COMMENT = 'P&L line',
+    adj_q.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    adj_q.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4',
+    adj_q.adj_type AS adj_type COMMENT = 'SBC_RELATED (SBC), AMORT_INTANGIBLES (amortization), ACQ_RELATED, RESTRUCTURING or OFFICE_IMPAIRMENT',
+    fcst_fy.fiscal_year AS fiscal_year COMMENT = 'Fiscal year 2028-2030',
+    acct_q.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    acct_q.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4',
+    acct_q.account_id AS account_id COMMENT = 'Account id',
+    cloud_q.fiscal_year AS fiscal_year COMMENT = 'Fiscal year',
+    cloud_q.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4',
+    cloud_q.vendor AS vendor COMMENT = 'AWS, AZURE or GCP',
+    cloud_q.category AS category COMMENT = 'Billing category',
+    fchg.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    fchg.basis AS basis COMMENT = 'GAAP or NON_GAAP',
+    fchg_line.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    fchg_line.basis AS basis COMMENT = 'GAAP or NON_GAAP',
+    fchg_line.pnl_line AS pnl_line COMMENT = 'P&L line',
+    fchg_adj.fiscal_year AS fiscal_year COMMENT = 'Fiscal year (2027)',
+    fchg_adj.adj_type AS adj_type COMMENT = 'SBC_RELATED (SBC), AMORT_INTANGIBLES (amortization), ACQ_RELATED, RESTRUCTURING or OFFICE_IMPAIRMENT',
+    oi_q.variance_direction AS variance_direction COMMENT = 'FAVORABLE, UNFAVORABLE or ON BUDGET',
+    oi_q.actual_operating_income_display AS actual_operating_income_display COMMENT = 'Actual in $K, copy exactly',
+    oi_q.budget_operating_income_display AS budget_operating_income_display COMMENT = 'Budget in $K, copy exactly',
+    oi_q.variance_display AS variance_display COMMENT = 'Rounded actual minus rounded budget in $K, copy exactly',
+    oi_fy.variance_direction AS variance_direction COMMENT = 'FAVORABLE, UNFAVORABLE or ON BUDGET',
+    oi_fy.actual_operating_income_display AS actual_operating_income_display COMMENT = 'Actual in $K, copy exactly',
+    oi_fy.budget_operating_income_display AS budget_operating_income_display COMMENT = 'Budget in $K, copy exactly',
+    oi_fy.variance_display AS variance_display COMMENT = 'Rounded actual minus rounded budget in $K, copy exactly',
+    rev_fy.variance_direction AS variance_direction COMMENT = 'FAVORABLE, UNFAVORABLE or ON BUDGET (revenue above budget is favorable)',
+    rev_fy.actual_revenue_display AS actual_revenue_display COMMENT = 'Actual in $K, copy exactly',
+    rev_fy.budget_revenue_display AS budget_revenue_display COMMENT = 'Budget in $K, copy exactly',
+    rev_fy.variance_display AS variance_display COMMENT = 'Rounded actual minus rounded budget in $K, copy exactly',
+    bridge_q.step_label AS step_label COMMENT = 'Bridge line label',
+    bridge_q.amount_display AS amount_display COMMENT = 'Amount in $K, copy exactly',
+    line_q.variance_direction AS variance_direction COMMENT = 'FAVORABLE, UNFAVORABLE or ON BUDGET from the line type',
+    line_q.variance_display AS variance_display COMMENT = 'Rounded effect on income in $K, copy exactly',
+    line_q.actual_display AS actual_display COMMENT = 'Actual in $K',
+    line_q.budget_display AS budget_display COMMENT = 'Budget in $K',
+    adj_q.variance_direction AS variance_direction COMMENT = 'UNFAVORABLE / FAVORABLE to GAAP income or ON BUDGET',
+    adj_q.actual_display AS actual_display COMMENT = 'Actual in $K',
+    adj_q.budget_display AS budget_display COMMENT = 'Budget in $K',
+    adj_q.variance_display AS variance_display COMMENT = 'Rounded actual minus rounded budget in $K',
+    fcst_fy.product_revenue_display AS product_revenue_display COMMENT = 'Product revenue in $K, copy exactly',
+    fcst_fy.total_revenue_display AS total_revenue_display COMMENT = 'Total revenue in $K, copy exactly',
+    acct_q.account_name AS account_name COMMENT = 'Account name',
+    acct_q.account_type AS account_type COMMENT = 'Account type',
+    acct_q.favorable_when AS favorable_when COMMENT = 'ACTUAL_ABOVE_PLAN or ACTUAL_BELOW_PLAN',
+    acct_q.direction AS direction COMMENT = 'FAVORABLE, UNFAVORABLE or ON PLAN',
+    acct_q.actual_display AS actual_display COMMENT = 'Actual in $K',
+    acct_q.plan_display AS plan_display COMMENT = 'Budget in $K',
+    acct_q.actual_minus_plan_display AS actual_minus_plan_display COMMENT = 'Rounded actual minus rounded budget in $K',
+    cloud_q.is_last_quarter AS is_last_quarter COMMENT = 'TRUE for the latest fiscal quarter in the data (last quarter)',
+    cloud_q.spend_display AS spend_display COMMENT = 'Spend in $K, copy exactly',
+    cloud_q.quarter_total_display AS quarter_total_display COMMENT = 'Quarter total in $K, copy exactly',
+    fchg.change_direction AS change_direction COMMENT = 'FAVORABLE, UNFAVORABLE or UNCHANGED',
+    fchg.forecast_q2_close_operating_income_display AS forecast_q2_close_operating_income_display COMMENT = 'Q2-close in $K',
+    fchg.forecast_q3_close_operating_income_display AS forecast_q3_close_operating_income_display COMMENT = 'Q3-close in $K',
+    fchg.change_display AS change_display COMMENT = 'Rounded Q3-close minus rounded Q2-close in $K',
+    fchg_line.change_direction AS change_direction COMMENT = 'FAVORABLE, UNFAVORABLE or UNCHANGED',
+    fchg_line.change_display AS change_display COMMENT = 'Rounded change in $K, copy exactly',
+    fchg_adj.forecast_q2_close_display AS forecast_q2_close_display COMMENT = 'Q2-close in $K',
+    fchg_adj.forecast_q3_close_display AS forecast_q3_close_display COMMENT = 'Q3-close in $K',
+    fchg_adj.change_display AS change_display COMMENT = 'Rounded change in $K'
   )
   METRICS (
     pnl.total_amount  AS SUM(pnl.amount)         COMMENT = 'Sum of amount, in US dollars (USD), not thousands or millions',
@@ -272,7 +558,7 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     kpi.customers_1m_metric AS MAX(kpi.c1m_value) COMMENT = 'Capacity customers with trailing-12-month product revenue over 1M USD'
   )
   COMMENT = 'FP&A for Snowflake Jr. (Demo): GAAP and non-GAAP P&L, bridge, consumption and KPIs (fictional company; synthetic data)'
-  AI_SQL_GENERATION 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027; fiscal_quarter 3 = Aug-Oct. Versions: ACTUAL; BUDGET_FY2027 is the Base budget (budget with no case named means Base); BUDGET_FY2027_LOW and BUDGET_FY2027_HIGH are the Low and High cases; FCST_Q2_FY2027 and FCST_Q3_FY2027 are the full-year FY2027 forecast at the Q2 and Q3 close (the change since last quarter is Q3 minus Q2); FORECAST_BASE covers FY2028-FY2030. Budget exists only for FY2027. Always filter version to the versions compared and never sum across versions. Money columns are US dollars; every amount shown to a user is in $K with one decimal (for example $48,329.3K), never $M, $B or whole dollars, and columns ending in _display are copied exactly. Basis: filter basis to exactly one of GAAP or NON_GAAP for income and margins, or group by basis; revenue is identical on both bases and the revenue and product_revenue metrics already divide by the bases present; never add GAAP and NON_GAAP together. Totals, gross profit, operating income, operating margin and net income come from the metrics (revenue, gross_profit, operating_expenses, operating_income, operating_margin, net_income); never add P&L lines by hand; variance = actual metric minus budget metric. Non-GAAP adjustments are tags on accounts (acct.non_gaap_adjustment, acct.non_gaap_category). The GAAP to non-GAAP bridge uses the rec table (filter measure, version, fiscal_year and fiscal_quarter; group by step_order and step_label; step 1 is GAAP, 2-6 adjustments, 9 non-GAAP); adjustments by type use the adj table grouped by adj_type. Direction comes from favorable_when: revenue-type lines above budget are FAVORABLE and expense-type lines above budget are UNFAVORABLE; report variance_direction, change_direction and direction columns word for word. Point-in-time KPIs (RPO, NRR, customers, storage TB) need a single period. For any comparison of actuals with the Low, Base and High budget cases select from the cases table (one row per line) and return all its display columns; never aggregate pnl for it and never compute a variance or the gap.'
+  AI_SQL_GENERATION 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027; fiscal_quarter 3 = Aug-Oct. Versions: ACTUAL; BUDGET_FY2027 = Base budget (budget with no case named means Base); BUDGET_FY2027_LOW / _HIGH = Low and High cases; FCST_Q2_FY2027 and FCST_Q3_FY2027 = FY2027 full-year forecast at the Q2 and Q3 close (change since last quarter = Q3 minus Q2); FORECAST_BASE = FY2028-FY2030. ANSWER TABLES FIRST: tables whose description starts with ANSWER TABLE already hold every figure, display string, direction and percentage at the right row grain. When one fits the question, select from it alone: filter its key columns (fiscal_year, fiscal_quarter, measure, adj_type, is_last_quarter) to what is asked, return the grouping keys the question varies (basis, fiscal_quarter, pnl_line, adj_type, account_id, step_order, vendor, category) and ALL its other columns in table order, never aggregate, recompute, round or rename them. Routing: operating income vs budget for one quarter or each quarter -> oi_q (order fiscal_quarter, basis); for the full year, also operating margin -> oi_fy (order basis); revenue vs budget -> rev_fy (one row); GAAP to non-GAAP bridge -> bridge_q (filter measure; order step_order); P&L lines driving a quarter variance -> line_q (order basis, largest ABS(variance_to_income_usd) first); adjustments (SBC = SBC_RELATED, amortization = AMORT_INTANGIBLES, restructuring = RESTRUCTURING) vs budget by quarter -> adj_q, filter adj_type to the types named; base forecast revenue for a year -> fcst_fy; accounts favorable or unfavorable -> acct_q (largest ABS(actual_usd - plan_usd) first); cloud spend for last quarter -> cloud_q WHERE is_last_quarter (order vendor, spend_usd desc); forecast change since last quarter -> fchg; by line -> fchg_line (largest ABS(change_effect_on_income_usd) first); adjustments -> fchg_adj; Low, Base and High budget cases -> cases (all display columns, order line_order). With no basis named return both bases. Otherwise use the base tables: money is USD, show amounts in $K with one decimal (never $M), filter version to the versions compared, never sum across versions, never add GAAP and NON_GAAP, totals and margins come from the metrics, and report direction columns word for word.'
   AI_QUESTION_CATEGORIZATION 'Every question about this fictional company''s P&L, budget cases, forecasts, adjustments, bridge, consumption, cloud spend, accounts or KPIs is in scope: answer it, do not ask a clarifying question when a default applies. Defaults, never a reason to ask: budget with no case named means the Base budget; last quarter means the latest fiscal quarter in the data; a comparison of actuals with the Low, Base and High budget cases always covers all three cases and all three lines; with no basis named, answer on both GAAP and non-GAAP. Reject questions about an individual person (pay, performance or personal details) and questions unrelated to finance data, and say the data is a synthetic FP&A demo.'
   AI_VERIFIED_QUERIES (
     vq_q3_oi_variance AS (
@@ -280,63 +566,63 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION TRUE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __pnl.basis, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) AS actual_operating_income_usd, SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) AS budget_operating_income_usd, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) AS variance_usd, (SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / ABS(NULLIF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)), 0)) AS variance_pct, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) / NULLIF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.revenue_amount, 0)), 0) AS actual_operating_margin, SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) / NULLIF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.revenue_amount, 0)), 0) AS budget_operating_margin, IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) > 0, ''FAVORABLE'', IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) < 0, ''UNFAVORABLE'', ''ON BUDGET'')) AS variance_direction, (IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS actual_operating_income_display, (IFF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS budget_operating_income_display, (IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) > 0, ''+'', IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) < 0, ''-'', '''')) || ''$'' || TO_VARCHAR(ABS(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1)), ''FM999,999,990.0'') || ''K'') AS variance_display FROM __pnl WHERE __pnl.version IN (''ACTUAL'', ''BUDGET_FY2027'') AND __pnl.fiscal_year = 2027 AND __pnl.fiscal_quarter = 3 GROUP BY __pnl.basis ORDER BY __pnl.basis'
+      SQL 'SELECT __oi_q.basis, __oi_q.actual_operating_income_usd, __oi_q.budget_operating_income_usd, __oi_q.variance_usd, __oi_q.variance_pct, __oi_q.actual_operating_margin, __oi_q.budget_operating_margin, __oi_q.variance_direction, __oi_q.actual_operating_income_display, __oi_q.budget_operating_income_display, __oi_q.variance_display FROM __oi_q WHERE __oi_q.fiscal_year = 2027 AND __oi_q.fiscal_quarter = 3 ORDER BY __oi_q.basis'
     ),
     vq_fy_oi_variance AS (
       QUESTION 'How did FY2027 operating income and operating margin compare with budget?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION TRUE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __pnl.basis, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) AS actual_operating_income_usd, SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) AS budget_operating_income_usd, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) AS variance_usd, (SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / ABS(NULLIF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)), 0)) AS variance_pct, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) / NULLIF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.revenue_amount, 0)), 0) AS actual_operating_margin, SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) / NULLIF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.revenue_amount, 0)), 0) AS budget_operating_margin, IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) > 0, ''FAVORABLE'', IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) < 0, ''UNFAVORABLE'', ''ON BUDGET'')) AS variance_direction, (IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS actual_operating_income_display, (IFF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS budget_operating_income_display, (IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) > 0, ''+'', IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) < 0, ''-'', '''')) || ''$'' || TO_VARCHAR(ABS(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1)), ''FM999,999,990.0'') || ''K'') AS variance_display FROM __pnl WHERE __pnl.version IN (''ACTUAL'', ''BUDGET_FY2027'') AND __pnl.fiscal_year = 2027 GROUP BY __pnl.basis ORDER BY __pnl.basis'
+      SQL 'SELECT __oi_fy.basis, __oi_fy.actual_operating_income_usd, __oi_fy.budget_operating_income_usd, __oi_fy.variance_usd, __oi_fy.variance_pct, __oi_fy.actual_operating_margin, __oi_fy.budget_operating_margin, __oi_fy.variance_direction, __oi_fy.actual_operating_income_display, __oi_fy.budget_operating_income_display, __oi_fy.variance_display FROM __oi_fy WHERE __oi_fy.fiscal_year = 2027 ORDER BY __oi_fy.basis'
     ),
     vq_q3_bridge AS (
       QUESTION 'What was the GAAP to non-GAAP operating income bridge in Q3 FY2027?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __rec.step_order, __rec.step_label, SUM(__rec.recon_amount) AS amount_usd FROM __rec WHERE __rec.measure = ''OPERATING_INCOME'' AND __rec.version = ''ACTUAL'' AND __rec.fiscal_year = 2027 AND __rec.fiscal_quarter = 3 GROUP BY __rec.step_order, __rec.step_label ORDER BY __rec.step_order'
+      SQL 'SELECT __bridge_q.step_order, __bridge_q.step_label, __bridge_q.amount_usd, __bridge_q.amount_display FROM __bridge_q WHERE __bridge_q.measure = ''OPERATING_INCOME'' AND __bridge_q.fiscal_year = 2027 AND __bridge_q.fiscal_quarter = 3 ORDER BY __bridge_q.step_order'
     ),
     vq_fy_revenue AS (
       QUESTION 'What was total revenue in FY2027 versus budget?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __pnl.version, SUM(__pnl.revenue_amount) / NULLIF(COUNT(DISTINCT __pnl.revenue_basis_key), 0) AS revenue_usd FROM __pnl WHERE __pnl.fiscal_year = 2027 AND __pnl.version IN (''ACTUAL'', ''BUDGET_FY2027'') GROUP BY __pnl.version'
+      SQL 'SELECT __rev_fy.actual_revenue_usd, __rev_fy.budget_revenue_usd, __rev_fy.variance_usd, __rev_fy.variance_pct, __rev_fy.variance_direction, __rev_fy.actual_revenue_display, __rev_fy.budget_revenue_display, __rev_fy.variance_display FROM __rev_fy WHERE __rev_fy.fiscal_year = 2027'
     ),
     vq_q3_line_variance AS (
       QUESTION 'Which P&L lines drove the Q3 FY2027 variance to budget?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __pnl.basis, __pnl.pnl_line, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) AS variance_to_income_usd, IFF(ROUND(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.amount, 0)), 2) = 0, ''ON BUDGET'', IFF((MIN(__pnl.favorable_when) = ''ACTUAL_ABOVE_PLAN'') = (SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.amount, 0)) > SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.amount, 0))), ''FAVORABLE'', ''UNFAVORABLE'')) AS variance_direction, (IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) > 0, ''+'', IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) < 0, ''-'', '''')) || ''$'' || TO_VARCHAR(ABS(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1)), ''FM999,999,990.0'') || ''K'') AS variance_display, (IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS actual_display, (IFF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS budget_display FROM __pnl WHERE __pnl.fiscal_year = 2027 AND __pnl.fiscal_quarter = 3 AND __pnl.line_group <> ''OTHER'' AND __pnl.version IN (''ACTUAL'', ''BUDGET_FY2027'') GROUP BY __pnl.basis, __pnl.pnl_line ORDER BY __pnl.basis, ABS(variance_to_income_usd) DESC'
+      SQL 'SELECT __line_q.basis, __line_q.pnl_line, __line_q.variance_to_income_usd, __line_q.variance_direction, __line_q.variance_display, __line_q.actual_display, __line_q.budget_display FROM __line_q WHERE __line_q.fiscal_year = 2027 AND __line_q.fiscal_quarter = 3 ORDER BY __line_q.basis, ABS(__line_q.variance_to_income_usd) DESC'
     ),
     vq_oi_variance_by_quarter AS (
       QUESTION 'What was operating income versus budget in each quarter of FY2027, GAAP and non-GAAP?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __pnl.fiscal_quarter, __pnl.basis, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) AS actual_operating_income_usd, SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) AS budget_operating_income_usd, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) AS variance_usd, (SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / ABS(NULLIF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)), 0)) AS variance_pct, SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) / NULLIF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.revenue_amount, 0)), 0) AS actual_operating_margin, SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) / NULLIF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.revenue_amount, 0)), 0) AS budget_operating_margin, IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) > 0, ''FAVORABLE'', IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) < 0, ''UNFAVORABLE'', ''ON BUDGET'')) AS variance_direction, (IFF(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS actual_operating_income_display, (IFF(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS budget_operating_income_display, (IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) > 0, ''+'', IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) < 0, ''-'', '''')) || ''$'' || TO_VARCHAR(ABS(ROUND(ROUND((SUM(IFF(__pnl.version = ''ACTUAL'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''BUDGET_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1)), ''FM999,999,990.0'') || ''K'') AS variance_display FROM __pnl WHERE __pnl.version IN (''ACTUAL'', ''BUDGET_FY2027'') AND __pnl.fiscal_year = 2027 GROUP BY __pnl.fiscal_quarter, __pnl.basis ORDER BY __pnl.fiscal_quarter, __pnl.basis'
+      SQL 'SELECT __oi_q.fiscal_quarter, __oi_q.basis, __oi_q.actual_operating_income_usd, __oi_q.budget_operating_income_usd, __oi_q.variance_usd, __oi_q.variance_pct, __oi_q.actual_operating_margin, __oi_q.budget_operating_margin, __oi_q.variance_direction, __oi_q.actual_operating_income_display, __oi_q.budget_operating_income_display, __oi_q.variance_display FROM __oi_q WHERE __oi_q.fiscal_year = 2027 ORDER BY __oi_q.fiscal_quarter, __oi_q.basis'
     ),
     vq_adjustment_variance_by_quarter AS (
       QUESTION 'How did actual SBC, amortization and restructuring adjustments compare with budget by quarter in FY2027?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __adj.fiscal_quarter, __adj.adj_type, SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0)) AS actual_usd, SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0)) AS budget_usd, SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0)) - SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0)) AS variance_usd, IFF(IFF(ROUND(SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0)) - SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0)), 2) = 0, ''ON BUDGET'', IFF((MIN(__adj.favorable_when) = ''ACTUAL_ABOVE_PLAN'') = (SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0)) > SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0))), ''FAVORABLE'', ''UNFAVORABLE'')) = ''UNFAVORABLE'', ''UNFAVORABLE to GAAP income (charge above budget)'', IFF(IFF(ROUND(SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0)) - SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0)), 2) = 0, ''ON BUDGET'', IFF((MIN(__adj.favorable_when) = ''ACTUAL_ABOVE_PLAN'') = (SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0)) > SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0))), ''FAVORABLE'', ''UNFAVORABLE'')) = ''FAVORABLE'', ''FAVORABLE to GAAP income (charge below budget)'', ''ON BUDGET'')) AS variance_direction, (IFF(SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS actual_display, (IFF(SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS budget_display, (IFF(ROUND(ROUND((SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0))) / 1000, 1), 1) > 0, ''+'', IFF(ROUND(ROUND((SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0))) / 1000, 1), 1) < 0, ''-'', '''')) || ''$'' || TO_VARCHAR(ABS(ROUND(ROUND((SUM(IFF(__adj.version = ''ACTUAL'', __adj.adjustment_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__adj.version = ''BUDGET_FY2027'', __adj.adjustment_amount, 0))) / 1000, 1), 1)), ''FM999,999,990.0'') || ''K'') AS variance_display FROM __adj WHERE __adj.fiscal_year = 2027 AND __adj.version IN (''ACTUAL'', ''BUDGET_FY2027'') GROUP BY __adj.fiscal_quarter, __adj.adj_type ORDER BY __adj.fiscal_quarter, __adj.adj_type'
+      SQL 'SELECT __adj_q.fiscal_quarter, __adj_q.adj_type, __adj_q.actual_usd, __adj_q.budget_usd, __adj_q.variance_usd, __adj_q.variance_direction, __adj_q.actual_display, __adj_q.budget_display, __adj_q.variance_display FROM __adj_q WHERE __adj_q.fiscal_year = 2027 AND __adj_q.adj_type IN (''SBC_RELATED'', ''AMORT_INTANGIBLES'', ''RESTRUCTURING'') ORDER BY __adj_q.fiscal_quarter, __adj_q.adj_type'
     ),
     vq_fy2028_forecast_revenue AS (
       QUESTION 'What is the FY2028 base forecast for product revenue and total revenue?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __pnl.fiscal_year, SUM(__pnl.product_revenue_amount) / NULLIF(COUNT(DISTINCT __pnl.product_revenue_basis_key), 0) AS product_revenue_usd, SUM(__pnl.revenue_amount) / NULLIF(COUNT(DISTINCT __pnl.revenue_basis_key), 0) AS total_revenue_usd FROM __pnl WHERE __pnl.version = ''FORECAST_BASE'' GROUP BY __pnl.fiscal_year ORDER BY __pnl.fiscal_year'
+      SQL 'SELECT __fcst_fy.product_revenue_usd, __fcst_fy.total_revenue_usd, __fcst_fy.product_revenue_display, __fcst_fy.total_revenue_display FROM __fcst_fy WHERE __fcst_fy.fiscal_year = 2028'
     ),
     vq_fy2028_forecast_nrr AS (
       QUESTION 'What is the FY2028 forecast NRR?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __kpi.fiscal_year, MAX(__kpi.nrr_value) AS nrr FROM __kpi WHERE __kpi.version = ''FORECAST_BASE'' GROUP BY __kpi.fiscal_year ORDER BY __kpi.fiscal_year'
+      SQL 'SELECT MAX(__kpi.nrr_value) AS nrr FROM __kpi WHERE __kpi.version = ''FORECAST_BASE'' AND __kpi.fiscal_year = 2028'
     ),
     vq_budget_cases AS (
       QUESTION 'Compare FY2027 actuals to the low, base and high budget cases'
@@ -350,35 +636,35 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __avar.account_id, __avar.account_name, __avar.account_type, __avar.favorable_when, SUM(__avar.actual) AS actual_usd, SUM(__avar.plan) AS plan_usd, MAX(__avar.direction) AS direction, (IFF(SUM(__avar.actual) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(__avar.actual)) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS actual_display, (IFF(SUM(__avar.plan) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(__avar.plan)) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS plan_display, (IFF(ROUND(ROUND((SUM(__avar.actual)) / 1000, 1) - ROUND((SUM(__avar.plan)) / 1000, 1), 1) > 0, ''+'', IFF(ROUND(ROUND((SUM(__avar.actual)) / 1000, 1) - ROUND((SUM(__avar.plan)) / 1000, 1), 1) < 0, ''-'', '''')) || ''$'' || TO_VARCHAR(ABS(ROUND(ROUND((SUM(__avar.actual)) / 1000, 1) - ROUND((SUM(__avar.plan)) / 1000, 1), 1)), ''FM999,999,990.0'') || ''K'') AS actual_minus_plan_display FROM __avar WHERE __avar.fiscal_year = 2027 AND __avar.fiscal_quarter = 3 GROUP BY __avar.account_id, __avar.account_name, __avar.account_type, __avar.favorable_when ORDER BY ABS(SUM(__avar.actual) - SUM(__avar.plan)) DESC'
+      SQL 'SELECT __acct_q.account_id, __acct_q.account_name, __acct_q.account_type, __acct_q.favorable_when, __acct_q.actual_usd, __acct_q.plan_usd, __acct_q.direction, __acct_q.actual_display, __acct_q.plan_display, __acct_q.actual_minus_plan_display FROM __acct_q WHERE __acct_q.fiscal_year = 2027 AND __acct_q.fiscal_quarter = 3 ORDER BY ABS(__acct_q.actual_usd - __acct_q.plan_usd) DESC'
     ),
     vq_cloud_spend_last_quarter AS (
       QUESTION 'Show cloud spend by vendor and category for last quarter'
       VERIFIED_AT 1797120000
       ONBOARDING_QUESTION TRUE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __cloud.vendor, __cloud.category, SUM(__cloud.amount) AS spend_usd, (''$'' || TO_VARCHAR(ROUND(SUM(__cloud.amount) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS spend_display, SUM(__cloud.amount) / NULLIF(SUM(SUM(__cloud.amount)) OVER (), 0) AS share_of_quarter, (''$'' || TO_VARCHAR(ROUND(SUM(SUM(__cloud.amount)) OVER () / 1000, 1), ''FM999,999,990.0'') || ''K'') AS quarter_total_display FROM __cloud WHERE __cloud.fiscal_year * 10 + __cloud.fiscal_quarter = (SELECT MAX(__cloud.fiscal_year * 10 + __cloud.fiscal_quarter) FROM __cloud) GROUP BY __cloud.vendor, __cloud.category ORDER BY __cloud.vendor, spend_usd DESC'
+      SQL 'SELECT __cloud_q.vendor, __cloud_q.category, __cloud_q.spend_usd, __cloud_q.spend_display, __cloud_q.share_of_quarter, __cloud_q.quarter_total_display FROM __cloud_q WHERE __cloud_q.is_last_quarter ORDER BY __cloud_q.vendor, __cloud_q.spend_usd DESC'
     ),
     vq_forecast_change_total AS (
       QUESTION 'How did the FY2027 full-year forecast change since last quarter?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __pnl.basis, SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0)) AS forecast_q2_close_operating_income_usd, SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0)) AS forecast_q3_close_operating_income_usd, SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0)) AS change_usd, SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.revenue_amount, 0)) AS forecast_q2_close_revenue_usd, SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.revenue_amount, 0)) AS forecast_q3_close_revenue_usd, IFF(SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0)) > 0, ''FAVORABLE'', IFF(SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0)) < 0, ''UNFAVORABLE'', ''UNCHANGED'')) AS change_direction, (IFF(SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS forecast_q2_close_operating_income_display, (IFF(SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0)) < 0, ''-'', '''') || ''$'' || TO_VARCHAR(ROUND(ABS(SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), ''FM999,999,990.0'') || ''K'') AS forecast_q3_close_operating_income_display, (IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) > 0, ''+'', IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) < 0, ''-'', '''')) || ''$'' || TO_VARCHAR(ABS(ROUND(ROUND((SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1)), ''FM999,999,990.0'') || ''K'') AS change_display FROM __pnl WHERE __pnl.fiscal_year = 2027 AND __pnl.version IN (''FCST_Q2_FY2027'', ''FCST_Q3_FY2027'') GROUP BY __pnl.basis ORDER BY __pnl.basis'
+      SQL 'SELECT __fchg.basis, __fchg.forecast_q2_close_operating_income_usd, __fchg.forecast_q3_close_operating_income_usd, __fchg.change_usd, __fchg.forecast_q2_close_revenue_usd, __fchg.forecast_q3_close_revenue_usd, __fchg.change_direction, __fchg.forecast_q2_close_operating_income_display, __fchg.forecast_q3_close_operating_income_display, __fchg.change_display FROM __fchg WHERE __fchg.fiscal_year = 2027 ORDER BY __fchg.basis'
     ),
     vq_forecast_change_by_line AS (
       QUESTION 'Which lines drove the change in the FY2027 full-year forecast between the Q2 close and the Q3 close?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __pnl.basis, __pnl.pnl_line, SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0)) AS forecast_q2_close_usd, SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0)) AS forecast_q3_close_usd, SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0)) - SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0)) AS change_effect_on_income_usd, IFF(ROUND(SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.amount, 0)) - SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.amount, 0)), 2) = 0, ''UNCHANGED'', IFF((MIN(__pnl.favorable_when) = ''ACTUAL_ABOVE_PLAN'') = (SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.amount, 0)) > SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.amount, 0))), ''FAVORABLE'', ''UNFAVORABLE'')) AS change_direction, (IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) > 0, ''+'', IFF(ROUND(ROUND((SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1) < 0, ''-'', '''')) || ''$'' || TO_VARCHAR(ABS(ROUND(ROUND((SUM(IFF(__pnl.version = ''FCST_Q3_FY2027'', __pnl.operating_amount, 0))) / 1000, 1) - ROUND((SUM(IFF(__pnl.version = ''FCST_Q2_FY2027'', __pnl.operating_amount, 0))) / 1000, 1), 1)), ''FM999,999,990.0'') || ''K'') AS change_display FROM __pnl WHERE __pnl.fiscal_year = 2027 AND __pnl.line_group <> ''OTHER'' AND __pnl.version IN (''FCST_Q2_FY2027'', ''FCST_Q3_FY2027'') GROUP BY __pnl.basis, __pnl.pnl_line ORDER BY __pnl.basis, ABS(change_effect_on_income_usd) DESC'
+      SQL 'SELECT __fchg_line.basis, __fchg_line.pnl_line, __fchg_line.forecast_q2_close_usd, __fchg_line.forecast_q3_close_usd, __fchg_line.change_effect_on_income_usd, __fchg_line.change_direction, __fchg_line.change_display FROM __fchg_line WHERE __fchg_line.fiscal_year = 2027 ORDER BY __fchg_line.basis, ABS(__fchg_line.change_effect_on_income_usd) DESC'
     ),
     vq_forecast_change_adjustments AS (
       QUESTION 'How did forecast SBC, amortization and restructuring change between the Q2-close and Q3-close forecasts?'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'
-      SQL 'SELECT __adj.adj_type, SUM(IFF(__adj.version = ''FCST_Q2_FY2027'', __adj.adjustment_amount, 0)) AS forecast_q2_close_usd, SUM(IFF(__adj.version = ''FCST_Q3_FY2027'', __adj.adjustment_amount, 0)) AS forecast_q3_close_usd, SUM(IFF(__adj.version = ''FCST_Q3_FY2027'', __adj.adjustment_amount, 0)) - SUM(IFF(__adj.version = ''FCST_Q2_FY2027'', __adj.adjustment_amount, 0)) AS change_usd FROM __adj WHERE __adj.fiscal_year = 2027 AND __adj.version IN (''FCST_Q2_FY2027'', ''FCST_Q3_FY2027'') GROUP BY __adj.adj_type ORDER BY __adj.adj_type'
+      SQL 'SELECT __fchg_adj.adj_type, __fchg_adj.forecast_q2_close_usd, __fchg_adj.forecast_q3_close_usd, __fchg_adj.change_usd, __fchg_adj.forecast_q2_close_display, __fchg_adj.forecast_q3_close_display, __fchg_adj.change_display FROM __fchg_adj WHERE __fchg_adj.fiscal_year = 2027 AND __fchg_adj.adj_type IN (''SBC_RELATED'', ''AMORT_INTANGIBLES'', ''RESTRUCTURING'') ORDER BY __fchg_adj.adj_type'
     )
   );
 

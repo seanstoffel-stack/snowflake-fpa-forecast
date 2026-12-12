@@ -6,9 +6,11 @@ import sys_ui as U
 T.page_header("Users, roles & SOX", "Admin", "RBAC · SoD · access review · ITGC · policies")
 sod = T.run_query("SELECT user_id, rule_id, risk, description FROM FPA_LAB.ADM.V_SOD_CONFLICTS ORDER BY user_id")
 itgc = T.run_query("SELECT control_id, domain, control_name, frequency, owner, evidence_status, last_tested, result FROM FPA_LAB.ADM.ITGC_CONTROLS ORDER BY control_id")
+_ev = itgc["EVIDENCE_STATUS"].str.strip().str.upper().value_counts().to_dict() if not itgc.empty else {}   # data values: Collected / Pending / Exception
 rev = T.run_query("SELECT review_id, review_period, user_id, app_role, reviewer, decision, decided_at FROM FPA_LAB.ADM.ACCESS_REVIEWS ORDER BY review_period DESC, user_id")
 T.kpi_tiles([{"label": "Active users", "value": T.fmt_count(len(U.dims()["users"]))}, {"label": "SoD conflicts", "value": T.fmt_count(len(sod)), "good": len(sod) == 0},
-             {"label": "ITGC evidence complete", "value": "%d / %d" % ((itgc["EVIDENCE_STATUS"] == "COMPLETE").sum() if not itgc.empty else 0, len(itgc))},
+             {"label": "ITGC evidence collected", "value": "%d / %d" % (_ev.get("COLLECTED", 0), len(itgc)),
+              "delta": "%d pending · %d exception" % (_ev.get("PENDING", 0), _ev.get("EXCEPTION", 0)), "good": None},
              {"label": "Access review decisions", "value": T.fmt_count(len(rev))}])
 t = st.tabs(["Users & roles", "SoD conflicts", "Access review", "ITGCs", "Security policies", "Audit log"])
 with t[0]:

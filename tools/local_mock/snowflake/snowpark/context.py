@@ -118,8 +118,10 @@ def q_cons():
 
 def q_ml():
     f = forecast_rows().head(12)
+    # Placeholder 90% band: Snowflake ML FORECAST cannot run offline. The band is set to the live FY2028 run, where the interval scaled to the
+    # working forecast was 57,211 to 64,211 around 60,692 ($K), i.e. 0.9426x to 1.0580x the ML forecast. The live interval is authoritative.
     return pd.DataFrame(dict(PERIOD=f.PERIOD, PLAN_PRODUCT_REV=f.PRODUCT_REV, ML_FORECAST=f.PRODUCT_REV * 0.97,
-                             ML_LOWER_90=f.PRODUCT_REV * 0.89, ML_UPPER_90=f.PRODUCT_REV * 1.05, CHECK_FLAG="WITHIN BAND"))
+                             ML_LOWER_90=f.PRODUCT_REV * 0.97 * 0.9426, ML_UPPER_90=f.PRODUCT_REV * 0.97 * 1.0580, CHECK_FLAG="WITHIN BAND"))
 
 
 def q_anom():

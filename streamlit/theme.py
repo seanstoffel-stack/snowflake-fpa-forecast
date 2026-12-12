@@ -512,8 +512,16 @@ COMPARE = {"vs budget": "BUDGET_FY2027", "vs prior forecast": "FCST_Q3_FY2027", 
 
 def _restore_state() -> None:
     """Widgets that are not rendered on a page lose their value; keep a copy and restore it before they are created again."""
+    # Re-assign every filter key through the Session State API on each run. After st.page_link / sidebar navigation the browser mounts the
+    # widgets afresh and, without this, shows their first option (FY2024) while the server keeps the real value (FY2027). An API-set value is
+    # sent to the browser, so what is shown always equals what the page uses. Defaults are seeded here, never passed to the widgets.
+    for k, dflt in (("g_grain", "Month"), ("g_basis", "GAAP")):
+        if k not in st.session_state and ("_p_" + k) not in st.session_state:
+            st.session_state[k] = dflt
     for k in PERSIST_KEYS:
-        if k not in st.session_state and ("_p_" + k) in st.session_state:
+        if k in st.session_state:
+            st.session_state[k] = st.session_state[k]
+        elif ("_p_" + k) in st.session_state:
             st.session_state[k] = st.session_state["_p_" + k]
 
 
@@ -544,9 +552,9 @@ def top_filters(extra_versions: Sequence[str] = (), page: str = "") -> Filters:
     if st.session_state.get("g_fy") not in years:
         st.session_state["g_fy"] = fy_default if fy_default in years else years[-1]
     fy = c[1].selectbox("Fiscal year", years, key="g_fy", format_func=lambda y: "FY%d" % y)
-    grain = c[2].segmented_control("Time", GRAINS, key="g_grain", default="Month") or "Month"
+    grain = c[2].segmented_control("Time", GRAINS, key="g_grain") or "Month"
     dept_label = c[3].selectbox("Department", list(DEPARTMENTS), key="g_dept")
-    basis_label = c[4].segmented_control("Basis", list(BASES), key="g_basis", default="GAAP") or "GAAP"
+    basis_label = c[4].segmented_control("Basis", list(BASES), key="g_basis") or "GAAP"
     unit = "$K"          # all amounts in the app are shown in thousands of US dollars
     f = Filters(ver, VERSIONS.get(ver, "SCENARIO"), int(fy), grain, dept_label, DEPARTMENTS[dept_label], basis_label, BASES[basis_label], unit)
     st.session_state["sj_filters"] = f
