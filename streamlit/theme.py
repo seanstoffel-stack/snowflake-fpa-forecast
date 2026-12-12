@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import html
+import math
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
 
@@ -140,6 +141,22 @@ def variance_direction(favorable_when, actual, plan) -> str:
     if round(float(actual) - float(plan), 2) == 0:
         return "ON PLAN"
     return "FAVORABLE" if (favorable_when == ACTUAL_ABOVE_PLAN) == (float(actual) > float(plan)) else "UNFAVORABLE"
+
+
+def round_half_away(x, decimals: int = 0) -> float:
+    """Round like Snowflake ROUND (half away from zero); pandas / Python round() would go half to even."""
+    v = float(x)
+    k = 10 ** decimals
+    return math.copysign(math.floor(abs(v) * k + 0.5 + 1e-9) / k, v) if v else 0.0
+
+
+def foot_var(actual, comparator, decimals: int = 0, scale: float = 1000.0) -> float:
+    """THE FOOTING RULE for every variance shown on a page: rounded actual minus rounded comparator, in the same unit the page
+    displays ($K to `decimals` places), so the numbers on the page always add up. Returns dollars (multiples of the display step) so
+    fmt_num / render_grid show it unchanged. The exact difference stays available in the raw columns. scale=1 is for head counts.
+    Python twin of the *_display variance columns of the semantic view (ROUND(ROUND(a/1000,1) - ROUND(c/1000,1),1))."""
+    a, c = round_half_away(float(actual) / scale, decimals), round_half_away(float(comparator) / scale, decimals)
+    return round(a - c, decimals) * scale
 
 
 def to_k(df: pd.DataFrame, cols: Sequence[str]) -> pd.DataFrame:

@@ -268,7 +268,7 @@ def page_dashboard():
                                      ("Cost of revenue", ["Cost of product revenue", "Cost of professional services"], -1),
                                      ("S&M", ["Sales and marketing"], -1), ("R&D", ["Research and development"], -1),
                                      ("G&A", ["General and administrative"], -1)):
-                steps.append((lbl, sign * (ta["lines"][names].sum() - tb["lines"][names].sum()), "delta"))
+                steps.append((lbl, sign * T.foot_var(ta["lines"][names].sum(), tb["lines"][names].sum()), "delta"))
             steps.append(("Actual", ta["oi"], "end"))
             T.show_chart(waterfall(steps, f.unit), 340)
     c3, c4 = st.columns(2)
@@ -585,11 +585,11 @@ def page_opex():
             for r in rows:
                 if r["_style"] == "sub":
                     cur = [k for k, v_ in T.DEPT_NAMES.items() if v_ == r["Line"]][0]
-                    bud.append(bd.get(cur, 0.0)); var.append(sd.get(cur, 0.0) - bsd.get(cur, 0.0))
+                    bud.append(bd.get(cur, 0.0)); var.append(T.foot_var(sd.get(cur, 0.0), bsd.get(cur, 0.0)))
                 elif r["_style"] == "tot":
-                    bud.append(bd.sum()); var.append(sd.sum() - bsd.sum())
+                    bud.append(bd.sum()); var.append(T.foot_var(sd.sum(), bsd.sum()))
                 else:
-                    bud.append(ba.get((cur, r["Line"]), 0.0)); var.append(sa.get((cur, r["Line"]), 0.0) - bsa.get((cur, r["Line"]), 0.0))
+                    bud.append(ba.get((cur, r["Line"]), 0.0)); var.append(T.foot_var(sa.get((cur, r["Line"]), 0.0), bsa.get((cur, r["Line"]), 0.0)))
             out["Budget FY2027"] = bud
             out["Var (fav/(unfav))"] = var
             show += ["Budget FY2027", "Var (fav/(unfav))"]
@@ -776,7 +776,7 @@ def page_scenarios():
     A, B = ann(base), ann(scn if not scn.empty else base)
     y = 2028
     T.kpi_tiles([
-        {"label": "FY2028 product revenue", "value": T.fmt_num(B.loc[y, "prod"], "$K"), "delta": "%s vs base" % T.fmt_num(B.loc[y, "prod"] - A.loc[y, "prod"], "$K"),
+        {"label": "FY2028 product revenue", "value": T.fmt_num(B.loc[y, "prod"], "$K"), "delta": "%s vs base" % T.fmt_num(T.foot_var(B.loc[y, "prod"], A.loc[y, "prod"]), "$K"),
          "good": B.loc[y, "prod"] >= A.loc[y, "prod"]},
         {"label": "FY2028 NRR", "value": T.fmt_pct(B.loc[y, "nrr"], 0), "delta": "base %s" % T.fmt_pct(A.loc[y, "nrr"], 0)},
         {"label": "FY2028 non-GAAP op margin", "value": T.fmt_pct(B.loc[y, "ngm"]), "delta": "base %s" % T.fmt_pct(A.loc[y, "ngm"]), "good": B.loc[y, "ngm"] >= A.loc[y, "ngm"]},
@@ -878,16 +878,16 @@ def page_plan_compare():
         a, lo, b, hi = (rows[k]["Operating income (loss)"] for k in ("Actual", "Low", "Base", "High"))
         T.kpi_tiles([{"label": "Actual %s operating income" % blabel, "value": T.fmt_num(a, f.unit), "delta": _position(a, lo, b, hi)},
                      {"label": "Low · Base · High", "value": " · ".join(T.fmt_num(x, f.unit) for x in (lo, b, hi))},
-                     {"label": "Actual vs Base", "value": T.fmt_num(a - b, f.unit), "good": a >= b,
+                     {"label": "Actual vs Base", "value": T.fmt_num(T.foot_var(a, b), f.unit), "good": a >= b,
                       "delta": T.fmt_pct((a - b) / abs(b)) if b else ""},
-                     {"label": "Actual revenue vs Base", "value": T.fmt_num(rows["Actual"]["Total revenue"] - rows["Base"]["Total revenue"], f.unit),
+                     {"label": "Actual revenue vs Base", "value": T.fmt_num(T.foot_var(rows["Actual"]["Total revenue"], rows["Base"]["Total revenue"]), f.unit),
                       "good": rows["Actual"]["Total revenue"] >= rows["Base"]["Total revenue"]}])
         tbl = []
         for line in rows["Actual"]:
             pct = line.endswith("%")
             r = dict(Line=line, _lvl=1 if pct else 0, _style="pct" if pct else ("tot" if line.startswith("Operating income") else ""),
                      _fmt="pct" if pct else "money", **{k: rows[k][line] for k in cols})
-            r["Actual vs Base"] = (rows["Actual"][line] - rows["Base"][line]) if rows["Base"][line] is not None and rows["Actual"][line] is not None else None
+            r["Actual vs Base"] = ((rows["Actual"][line] - rows["Base"][line]) if pct else T.foot_var(rows["Actual"][line], rows["Base"][line])) if rows["Base"][line] is not None and rows["Actual"][line] is not None else None
             tbl.append(r)
         T.render_grid(pd.DataFrame(tbl), "Line", list(cols) + ["Actual vs Base"], unit=f.unit, level_col="_lvl", style_col="_style",
                       fmt_col="_fmt", total_cols=["Actual vs Base"])
@@ -902,7 +902,7 @@ def page_plan_compare():
     q2, q3 = rows["Forecast at Q2 close"]["Operating income (loss)"], rows["Forecast at Q3 close"]["Operating income (loss)"]
     T.kpi_tiles([{"label": "FY2027 %s operating income · forecast at Q2 close" % blabel, "value": T.fmt_num(q2, f.unit), "delta": "actuals Feb–Jul 2026"},
                  {"label": "Forecast at Q3 close", "value": T.fmt_num(q3, f.unit), "delta": "actuals Feb–Oct 2026"},
-                 {"label": "Change since last quarter", "value": T.fmt_num(q3 - q2, f.unit), "good": q3 >= q2},
+                 {"label": "Change since last quarter", "value": T.fmt_num(T.foot_var(q3, q2), f.unit), "good": q3 >= q2},
                  {"label": "Final actual", "value": T.fmt_num(rows["Actual"]["Operating income (loss)"], f.unit)}])
     tbl = []
     for line in rows["Actual"]:
@@ -910,7 +910,7 @@ def page_plan_compare():
         r = dict(Line=line, _lvl=1 if pct else 0, _style="pct" if pct else ("tot" if line.startswith("Operating income") else ""),
                  _fmt="pct" if pct else "money", **{k: rows[k][line] for k in cols})
         a2, a3 = rows["Forecast at Q2 close"][line], rows["Forecast at Q3 close"][line]
-        r["Change Q3 vs Q2"] = (a3 - a2) if a2 is not None and a3 is not None else None
+        r["Change Q3 vs Q2"] = ((a3 - a2) if pct else T.foot_var(a3, a2)) if a2 is not None and a3 is not None else None
         tbl.append(r)
     T.render_grid(pd.DataFrame(tbl), "Line", list(cols) + ["Change Q3 vs Q2"], unit=f.unit, level_col="_lvl", style_col="_style",
                   fmt_col="_fmt", total_cols=["Change Q3 vs Q2"])
@@ -919,7 +919,7 @@ def page_plan_compare():
     l2, l3 = totals(ng2)["lines"], totals(ng3)["lines"]
     steps = [("Forecast at Q2 close", q2, "start")]
     for line in LINE_ORDER[:7]:
-        eff = (l3[line] - l2[line]) * (1 if "revenue" in line and not line.startswith("Cost") else -1)
+        eff = T.foot_var(l3[line], l2[line]) * (1 if "revenue" in line and not line.startswith("Cost") else -1)
         if abs(eff) >= 0.5:
             steps.append((line, eff, "delta"))
     if basis == "GAAP":
@@ -927,7 +927,7 @@ def page_plan_compare():
         op = lambda d: d[d["PNL_LINE"].isin(LINE_ORDER[2:7]) & d["ADJ_TYPE"].notna()].groupby("ADJ_TYPE")["AMOUNT"].sum()
         a2, a3 = op(g2), op(g3)
         for t in ADJ_LABELS:
-            eff = -(a3.get(t, 0.0) - a2.get(t, 0.0))
+            eff = -T.foot_var(a3.get(t, 0.0), a2.get(t, 0.0))
             if abs(eff) >= 0.5:
                 steps.append((ADJ_LABELS[t].replace("Stock-based compensation-related charges", "SBC-related charges"), eff, "delta"))
     steps.append(("Forecast at Q3 close", q3, "end"))

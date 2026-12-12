@@ -19,3 +19,5 @@ Edits: `FPA_LAB.ADM.SP_APP_WRITE('UPDATE_ACCOUNT_ATTRS', ...)`, FINANCE_ADMIN on
 with a category), audited including rejected calls. A type change recomputes `normal_balance` and `favorable_when`.
 
 Units: the app, board pack and agent show every amount in $K (one decimal for the agent). Stored amounts stay in dollars.
+
+Footing: every variance shown in $K is the rounded actual minus the rounded comparator (`ROUND(ROUND(actual/1000,1) - ROUND(comparator/1000,1),1)` in the semantic view; `theme.foot_var()` in the app, at the page's own precision), so the numbers on a page always add up. Example: revenue $48,329.3K against Base $49,572.8K shows -$1,243.5K, although the exact difference rounds to -$1,243.4K. The exact values stay in the `_usd` columns and in the stored data. The `*_direction` columns are still decided on the exact values. The verify suite checks the rule (`ACCT displayed variances = rounded actual minus rounded ...`).

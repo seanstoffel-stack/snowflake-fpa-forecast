@@ -122,14 +122,16 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
             for l in levels[:r["_lv"] + 1]:
                 m &= cg[l] == r[l]; mf &= df[l] == r[l]
             tot.append(cg.loc[m, valcol].sum())
-            if fav_col: eff.append((df.loc[mf, valcol] * sg_df[mf]).sum() - (cg.loc[m, valcol] * sg_cg[m]).sum())
+            if fav_col: eff.append(((df.loc[mf, valcol] * sg_df[mf]).sum(), (cg.loc[m, valcol] * sg_cg[m]).sum()))
         t["Compare"] = tot
+        scale, dec = (1.0, 2) if unit == "count" else (1e3, 0)
         if fav_col:
-            t["Variance"] = eff
-            t["Direction"] = [T.variance_direction(T.ACTUAL_ABOVE_PLAN, e, 0.0) for e in eff]
+            # footing: the shown variance is the rounded effect-on-income of the actual minus the rounded effect of the comparator
+            t["Variance"] = [T.foot_var(a_, c_, dec, scale) for a_, c_ in eff]
+            t["Direction"] = [T.variance_direction(T.ACTUAL_ABOVE_PLAN, a_, c_) for a_, c_ in eff]
             fav = True
         else:
-            t["Variance"] = t["Total"] - t["Compare"]
+            t["Variance"] = [T.foot_var(a_, c_, dec, scale) for a_, c_ in zip(t["Total"], t["Compare"])]
     t = t.sort_values(levels[:d] if d > 1 else levels[:1], key=lambda s: s.astype(str)).reset_index(drop=True)
     t = t.sort_values(by=levels[:d], key=lambda s: s.replace("", " ").astype(str)).reset_index(drop=True)
     t["Line"] = [("    " * r["_lv"]) + ("▸ " if r["_lv"] < d - 1 else "") + str(r[levels[r["_lv"]]]) for _, r in t.iterrows()]
@@ -140,7 +142,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
     for c in cols + ["Total", "Compare", "Variance"]:
         if c in show: show[c] = show[c] / div
     for c in cols + ["Total", "Compare", "Variance"]:
-        if c in show: show[c] = show[c].round(0 if div > 1 else 2)
+        if c in show: show[c] = [T.round_half_away(x, 0 if div > 1 else 2) for x in show[c]]
     cfg = {c: st.column_config.NumberColumn(c, format="localized") for c in cols + ["Total", "Compare", "Variance"] if c in show}
     if fav: cfg["Variance"] = st.column_config.NumberColumn("Fav / (unfav)", format="localized")
     cfg["Line"] = st.column_config.TextColumn("Line (%s)" % ("heads" if unit == "count" else "$K"), width="large")
