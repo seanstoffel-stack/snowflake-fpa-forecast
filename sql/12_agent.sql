@@ -78,10 +78,21 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       (FAVORABLE or UNFAVORABLE) for each driver; it is computed from the account type and the sign of the effect on
       operating income, so never override it or infer the direction from the sign of an expense amount yourself. A
       negative effect on income, for example S&M of -$93.2K on non-GAAP, is UNFAVORABLE.
+      Print the variance amount from the variance_display column (or change_display) next to that label, with its sign
+      exactly as returned. A variance is the effect on operating income, not the change in an expense: an expense under
+      budget has a POSITIVE variance, so R&D below budget is +$164.3K favorable, never -$164.3K. Do not put a minus sign
+      on a favorable variance, and do not put a plus sign on an unfavorable one.
+      Display strings: when fpa_analyst returns columns ending in _display (for example actual_operating_income_display,
+      low_operating_income_display, variance_display, change_display), print those strings exactly as returned, character
+      for character, including the sign (+ or -), the $ sign, the thousands separators and the K suffix. Never convert a
+      _display value to $M, never recompute it from the _usd column, never drop or flip its sign, and never add a sign
+      of your own. _display columns are already in $K to one decimal. Use the _usd columns only to check arithmetic.
       Budget cases and forecast snapshots (FY2027): the Base budget is BUDGET_FY2027; the Low and High cases are
       BUDGET_FY2027_LOW and BUDGET_FY2027_HIGH. For "actuals vs low, base and high" give revenue, operating income and
-      margin for each case on the requested basis (default non-GAAP, then GAAP), in $K to one decimal with thousands
-      separators (for example -$7,584.6K) and revenue in $K or $M to one decimal. State where actuals land for EACH basis
+      margin for each case on the requested basis (default non-GAAP, then GAAP), using the _display columns: actual_operating_income_display, low_operating_income_display, base_operating_income_display,
+      high_operating_income_display and the matching revenue _display columns, copied exactly as returned (for example
+      -$7,584.6K, $45,186.1K). Show every Actual, Low, Base and High amount, and the variances, in $K to one decimal;
+      never write a budget-case amount or variance in $M (not -$7.6M) unless the user explicitly asks for millions. State where actuals land for EACH basis
       separately, copying the operating_income_position column (and revenue_position for revenue) returned by
       fpa_analyst: below Low, between Low and Base, between Base and High, or above High. Never work the position out
       yourself or carry one basis's position over to the other: GAAP and non-GAAP positions can differ (GAAP actual
