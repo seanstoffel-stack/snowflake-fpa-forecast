@@ -84,11 +84,47 @@ effect on adjustments, no debt (so no debt-cost adjustments), and the free-cash-
 
 The app's *GAAP vs non-GAAP* report and *Non-GAAP bridge* (below) show the same reconciliation with filters.
 
+## FY2027 budget cases and forecast snapshots
+
+`data/plan_versions_fy2027.csv` (built by `scripts/generate_plan_versions.py`, loaded into `RAW.PLAN_VERSIONS_FY2027` → `CORE.FCT_PLAN_VERSIONS`
+→ `CORE.V_GL_PNL`) adds four FY2027 versions at GL-account grain. Each gets GAAP and non-GAAP rows and its own bridge through `sql/09b`.
+The Base budget `BUDGET_FY2027` and the actuals are unchanged.
+
+| Version | What it is | Drivers |
+|---|---|---|
+| `BUDGET_FY2027_LOW` | Low budget case | Base × product revenue and commissions 0.91, professional services 0.95, hosting 0.93, salaries 0.97, support staff 0.98, PS delivery 0.97, marketing programs 0.90, other opex 0.97, SBC 0.97; rent, amortization, acquisition costs, interest and taxes unchanged |
+| `BUDGET_FY2027` | Base budget (unchanged) | — |
+| `BUDGET_FY2027_HIGH` | High budget case | the mirror of Low: 1.09 / 1.05 / 1.07 / 1.03 / 1.02 / 1.03 / 1.10 / 1.03 / 1.03 |
+| `FCST_Q2_FY2027` | Forecast taken at the Q2 close | actuals Feb – Jul 2026 + Base budget Aug 2026 – Jan 2027, product revenue and commissions at 0.99 × budget; SBC and amortization on budget (too optimistic) |
+| `FCST_Q3_FY2027` | Forecast taken at the Q3 close (latest) | actuals Feb – Oct 2026 + Base budget Nov 2026 – Jan 2027 × each account's year-to-date actual/budget ratio, plus 1% holiday consumption uplift on product revenue, hosting and commissions |
+
+FY2027 results (USD):
+
+| Version | Revenue | Non-GAAP operating income | GAAP operating income |
+|---|---|---|---|
+| Low | 45,186,104 | 6,522,071 (14.4%) | −7,439,037 (−16.5%) |
+| Base | 49,572,760 | 9,029,643 (18.2%) | −5,327,163 (−10.7%) |
+| High | 53,959,416 | 11,537,215 (21.4%) | −3,215,290 (−6.0%) |
+| Forecast at Q2 close | 48,739,018 | 8,134,729 (16.7%) | −6,527,843 (−13.4%) |
+| Forecast at Q3 close | 48,456,807 | 7,686,572 (15.9%) | −7,319,239 (−15.1%) |
+| Actual | 48,329,345 | 7,594,608 (15.7%) | −7,584,598 (−15.7%) |
+
+Actual revenue and non-GAAP operating income land between Low and Base. GAAP operating income lands slightly below Low (−$146K), because
+actual SBC ran over budget and the $185K restructuring was not budgeted in any case.
+
+Forecast change, Q2 close → Q3 close (effect on FY2027 operating income, USD): product revenue −282,210; cost of product revenue −281,525;
+sales and marketing −216,743; R&D +332,322 → non-GAAP −448,157. On GAAP add SBC-related −330,219 and amortization −13,020 (cost of
+product revenue −310,652, S&M −296,859, R&D +147,054, G&A −36,130, cost of PS −12,599 at the line level) → GAAP −791,396. The June
+restructuring was already booked at the Q2 close, so it is in both forecasts and not a change driver.
+
+In the app: **Reports › Budget cases & forecasts** (views *Budget cases* and *Forecast vs prior forecast*, with a change waterfall),
+and every new version in the sidebar Version filter. Agent: verified queries `vq_budget_cases` and `vq_forecast_change_*`.
+
 ## The app: Snowflake Jr. Planning (modeled on Workday Adaptive Planning)
 `streamlit/fpa_app.py` (pages), `streamlit/theme.py` (shared CSS, number formatting, sidebar filters, report grids),
 `streamlit/fpa_data.py` (every query, cached; no SQL is ever shown in the UI).
 
-**Global filters (left sidebar, kept across pages):** Version (Actual, Budget FY2027, Working Forecast, Scenario),
+**Global filters (left sidebar, kept across pages):** Version (Actual, Budget FY2027 with its Low and High cases, forecasts at the Q2 and Q3 close, Working Forecast, Scenario),
 Fiscal year (Feb–Jan, FY ends Jan 31), Time (month / quarter / year), Level (all departments or one department),
 Basis (GAAP / non-GAAP / side by side), Currency display ($, $K, $M). Negatives show in parentheses; subtotals are bold;
 accounts are indented under their P&L line.

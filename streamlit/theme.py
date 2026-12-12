@@ -44,8 +44,16 @@ VERSION_COLORS = {"Actual": NAVY, "Budget FY2027": GREY, "Working Forecast": BLU
 VERSIONS = {                       # label -> version code in PLAN.FCT_PNL / CORE.V_GL_PNL
     "Actual": "ACTUAL",
     "Budget FY2027": "BUDGET_FY2027",
+    "Budget FY2027 · Low": "BUDGET_FY2027_LOW",
+    "Budget FY2027 · High": "BUDGET_FY2027_HIGH",
+    "Forecast at Q2 close FY2027": "FCST_Q2_FY2027",
+    "Forecast at Q3 close FY2027": "FCST_Q3_FY2027",
     "Working Forecast": "FORECAST_BASE",
 }
+# Versions stored at GL-account grain in CORE.V_GL_PNL (accounts and departments available)
+GL_VERSIONS = ("ACTUAL", "BUDGET_FY2027", "BUDGET_FY2027_LOW", "BUDGET_FY2027_HIGH", "FCST_Q2_FY2027", "FCST_Q3_FY2027")
+BUDGET_CASES = {"Low": "BUDGET_FY2027_LOW", "Base": "BUDGET_FY2027", "High": "BUDGET_FY2027_HIGH"}
+FY2027_ONLY = tuple(k for k, v in VERSIONS.items() if v in GL_VERSIONS and v != "ACTUAL")
 DEPARTMENTS = {
     "All departments": None,
     "Sales": "SALES", "Marketing": "MARKETING", "Research & Development": "RND",
@@ -358,7 +366,7 @@ def sidebar_filters(extra_versions: Sequence[str] = ()) -> Filters:
                 'color:%s">Filters</div>' % NAVY, unsafe_allow_html=True)
     ver = sb.selectbox("Version", versions, key="g_version")
     fy_default = 2028 if ver in ("Working Forecast",) or ver not in VERSIONS else 2027
-    years = [y for y in FISCAL_YEARS if (y >= 2028) == (ver not in ("Actual", "Budget FY2027"))] if ver != "Budget FY2027" else [2027]
+    years = [2027] if ver in FY2027_ONLY else [y for y in FISCAL_YEARS if (y >= 2028) == (ver != "Actual")]
     if st.session_state.get("g_fy") not in years:
         st.session_state["g_fy"] = fy_default if fy_default in years else years[-1]
     fy = sb.selectbox("Fiscal year", years, key="g_fy", format_func=lambda y: "FY%d  (Feb %d – Jan %d)" % (y, y - 1, y))

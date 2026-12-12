@@ -81,6 +81,30 @@ WITH base AS (
         (SELECT SUM(sbc_run_rate_usd) FROM PLAN.HC_MONTHLY WHERE period = '2027-01-01')
         - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE period = '2027-01-01' AND account_id = '6050'), -101182.80, 1
   UNION ALL SELECT 'FY2028 people cost (roster + reqs)', (SELECT SUM(people_cost_usd) FROM PLAN.HC_MONTHLY WHERE fiscal_year = 2028), 26223253.60, 5
+  UNION ALL SELECT 'Plan version rows (Low, High, FCST_Q2, FCST_Q3)',
+        (SELECT COUNT(*) FROM CORE.FCT_PLAN_VERSIONS), 2354, 0
+  UNION ALL SELECT 'FY2027 Low budget revenue',
+        (SELECT SUM(amount_usd) FROM PLAN.FCT_PNL WHERE version = 'BUDGET_FY2027_LOW' AND basis = 'GAAP' AND fiscal_year = 2027 AND line_group = 'REVENUE'), 45186104.30, 1
+  UNION ALL SELECT 'FY2027 Low budget non-GAAP operating income',
+        (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'BUDGET_FY2027_LOW' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER'), 6522070.52, 1
+  UNION ALL SELECT 'FY2027 Base budget non-GAAP operating income (unchanged)',
+        (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'BUDGET_FY2027' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER'), 9029643.00, 1
+  UNION ALL SELECT 'FY2027 High budget revenue',
+        (SELECT SUM(amount_usd) FROM PLAN.FCT_PNL WHERE version = 'BUDGET_FY2027_HIGH' AND basis = 'GAAP' AND fiscal_year = 2027 AND line_group = 'REVENUE'), 53959416.05, 1
+  UNION ALL SELECT 'FY2027 High budget non-GAAP operating income',
+        (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'BUDGET_FY2027_HIGH' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER'), 11537215.49, 1
+  UNION ALL SELECT 'Actual non-GAAP OI between Low and Base (1 = yes)',
+        IFF((SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'ACTUAL' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER') BETWEEN (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'BUDGET_FY2027_LOW' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER') AND (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'BUDGET_FY2027' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER'), 1, 0), 1, 0
+  UNION ALL SELECT 'FY2027 forecast at Q2 close: non-GAAP operating income',
+        (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'FCST_Q2_FY2027' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER'), 8134729.14, 1
+  UNION ALL SELECT 'FY2027 forecast at Q3 close: non-GAAP operating income',
+        (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'FCST_Q3_FY2027' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER'), 7686572.17, 1
+  UNION ALL SELECT 'FY2027 forecast at Q3 close: GAAP operating income',
+        (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'FCST_Q3_FY2027' AND basis = 'GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER'), -7319239.00, 1
+  UNION ALL SELECT 'Forecast change Q3 close minus Q2 close (non-GAAP OI)',
+        (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'FCST_Q3_FY2027' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER') - (SELECT SUM(signed_amount) FROM PLAN.FCT_PNL WHERE version = 'FCST_Q2_FY2027' AND basis = 'NON_GAAP' AND fiscal_year = 2027 AND line_group <> 'OTHER'), -448156.97, 1
+  UNION ALL SELECT 'Forecast at Q3 close = actuals for Feb-Oct 2026 (GL rows differ)',
+        (SELECT COUNT(*) FROM (SELECT period, account_id, dept_id, amount_usd FROM CORE.FCT_PLAN_VERSIONS WHERE version = 'FCST_Q3_FY2027' AND period <= '2026-10-01' MINUS SELECT period, account_id, dept_id, amount_usd FROM CORE.FCT_GL_ACTUALS WHERE period BETWEEN '2026-02-01' AND '2026-10-01')), 0, 0
   UNION ALL SELECT 'Price per credit UDF',  PLAN.PRICE_PER_CREDIT('ENTERPRISE', 'EU', 0.15), 3.315, 0.0001
   UNION ALL SELECT 'ML forecast rows (3 tiers x 12)', (SELECT COUNT(*) FROM ML.PRODUCT_REVENUE_FORECAST), 36, 0
   UNION ALL SELECT 'Seeded hosting spikes flagged (of 3)', (SELECT COUNT(*) FROM ML.HOSTING_ANOMALIES WHERE is_anomaly AND (

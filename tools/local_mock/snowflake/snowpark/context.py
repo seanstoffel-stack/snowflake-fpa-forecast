@@ -54,7 +54,8 @@ def gl_frame():
     a = pd.concat([pd.read_csv(os.path.join(D, "gl_actuals.csv"), dtype={"ACCOUNT_ID": str}),
                    pd.read_csv(os.path.join(D, "incoming", "gl_actuals_2027_01.csv"), dtype={"ACCOUNT_ID": str})]).assign(VERSION="ACTUAL")
     b = pd.read_csv(os.path.join(D, "budget_fy2027.csv"), dtype={"ACCOUNT_ID": str}).assign(VERSION="BUDGET_FY2027")
-    g = pd.concat([a, b], ignore_index=True)
+    pv = pd.read_csv(os.path.join(D, "plan_versions_fy2027.csv"), dtype={"ACCOUNT_ID": str})   # budget cases + forecast snapshots
+    g = pd.concat([a, b, pv], ignore_index=True)
     g["PNL_LINE"] = [v.pnl_line(x, y) for x, y in zip(g.ACCOUNT_ID, g.DEPT_ID)]
     g["ADJ_TYPE"] = g.ACCOUNT_ID.map(ADJ)
     g["ACCOUNT_NAME"] = g.ACCOUNT_ID.map(ACCT)

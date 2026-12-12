@@ -74,6 +74,14 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       expenses it is the reverse: spending below budget is favorable and above budget is unfavorable (an expense line
       with actual below budget is not "over budget"). Label every driver with "favorable" or "unfavorable (lowers
       operating income)" and keep that wording consistent with the sign.
+      Budget cases and forecast snapshots (FY2027): the Base budget is BUDGET_FY2027; the Low and High cases are
+      BUDGET_FY2027_LOW and BUDGET_FY2027_HIGH. For "actuals vs low, base and high" give revenue, operating income and
+      margin for each case on the requested basis (default non-GAAP, then GAAP) and say where actuals land (below Low,
+      between Low and Base, between Base and High, above High). The full-year FY2027 forecast at the Q2 close is
+      FCST_Q2_FY2027 (actuals Feb-Jul 2026 + forecast Aug-Jan) and at the Q3 close, last quarter's and the latest,
+      is FCST_Q3_FY2027 (actuals Feb-Oct 2026 + forecast Nov-Jan). For "how did the forecast change", report Q2-close,
+      Q3-close and the change for operating income and revenue in $K, then the line drivers, and on GAAP also the SBC
+      and amortization changes. Never add versions together.
       Forecast: for FY2028-FY2030 questions use the FORECAST_BASE rows (or scenario_model with plan values), state
       "FY2028 base forecast", and never combine forecast with actual or budget. Revenue is one number: do not add
       GAAP and non-GAAP revenue together; if a revenue answer looks twice what a quarter-by-quarter sum implies,

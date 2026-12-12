@@ -34,7 +34,7 @@ COPY FILES INTO @FPA_LAB.RAW.LANDING/history/
   FROM @FPA_LAB.GIT.FPA_REPO/branches/main/data/
   FILES = ('gl_actuals.csv', 'budget_fy2027.csv', 'customers.csv', 'consumption_monthly.csv',
            'capacity_contracts.csv', 'capacity_balances.csv', 'price_list.csv', 'daily_hosting_spend.csv',
-           'employees.csv', 'drivers.csv', 'opening_balances.csv');
+           'employees.csv', 'drivers.csv', 'opening_balances.csv', 'plan_versions_fy2027.csv');
 COPY FILES INTO @FPA_LAB.RAW.LANDING/docs/
   FROM @FPA_LAB.GIT.FPA_REPO/branches/main/data/docs/;
 -- data/incoming/ is copied later, in 04, to simulate the December close arriving.
@@ -46,6 +46,8 @@ CREATE OR REPLACE TABLE RAW.GL_ACTUALS (
   period DATE, account_id VARCHAR(10), dept_id VARCHAR(30), amount_usd NUMBER(18,2),
   _source_file VARCHAR, _loaded_at TIMESTAMP_LTZ DEFAULT CURRENT_TIMESTAMP());
 CREATE OR REPLACE TABLE RAW.BUDGET_FY2027 (period DATE, account_id VARCHAR(10), dept_id VARCHAR(30), amount_usd NUMBER(18,2));
+-- FY2027 Low / High budget cases and the Q2-close / Q3-close forecast snapshots (scripts/generate_plan_versions.py)
+CREATE OR REPLACE TABLE RAW.PLAN_VERSIONS_FY2027 (version VARCHAR(30), period DATE, account_id VARCHAR(10), dept_id VARCHAR(30), amount_usd NUMBER(18,2));
 CREATE OR REPLACE TABLE RAW.CUSTOMERS (customer_id VARCHAR(12), size_tier VARCHAR(10), edition VARCHAR(20), cloud VARCHAR(10),
   region VARCHAR(10), g2000_fictional BOOLEAN, billing_model VARCHAR(12), first_month DATE, churn_month DATE);
 CREATE OR REPLACE TABLE RAW.CONSUMPTION_MONTHLY (month DATE, customer_id VARCHAR(12), compute_credits NUMBER(18,1),
@@ -71,6 +73,7 @@ COPY INTO RAW.GL_ACTUALS (period, account_id, dept_id, amount_usd, _source_file)
   FROM (SELECT $1, $2, $3, $4, METADATA$FILENAME FROM @FPA_LAB.RAW.LANDING/history/)
   FILES = ('gl_actuals.csv') ON_ERROR = ABORT_STATEMENT;
 COPY INTO RAW.BUDGET_FY2027          FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('budget_fy2027.csv') ON_ERROR = ABORT_STATEMENT;
+COPY INTO RAW.PLAN_VERSIONS_FY2027   FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('plan_versions_fy2027.csv') ON_ERROR = ABORT_STATEMENT;
 COPY INTO RAW.CUSTOMERS            FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('customers.csv') ON_ERROR = ABORT_STATEMENT;
 COPY INTO RAW.CONSUMPTION_MONTHLY  FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('consumption_monthly.csv') ON_ERROR = ABORT_STATEMENT;
 COPY INTO RAW.CAPACITY_CONTRACTS   FROM @FPA_LAB.RAW.LANDING/history/ FILES = ('capacity_contracts.csv') ON_ERROR = ABORT_STATEMENT;
@@ -86,6 +89,7 @@ COPY INTO RAW.CONTRACTS              FROM @FPA_LAB.RAW.LANDING/docs/    FILES = 
 -- Expected row counts (see README > Verify)
 SELECT 'GL_ACTUALS' t, COUNT(*) n FROM RAW.GL_ACTUALS                  -- 2211 (Feb 2023 - Dec 2026)
 UNION ALL SELECT 'BUDGET_FY2027', COUNT(*) FROM RAW.BUDGET_FY2027            -- 588
+UNION ALL SELECT 'PLAN_VERSIONS_FY2027', COUNT(*) FROM RAW.PLAN_VERSIONS_FY2027 -- 2354 (Low 588, High 588, FCST_Q2 589, FCST_Q3 589)
 UNION ALL SELECT 'CUSTOMERS', COUNT(*) FROM RAW.CUSTOMERS                    -- 386
 UNION ALL SELECT 'CONSUMPTION_MONTHLY', COUNT(*) FROM RAW.CONSUMPTION_MONTHLY -- 10277
 UNION ALL SELECT 'CAPACITY_CONTRACTS', COUNT(*) FROM RAW.CAPACITY_CONTRACTS  -- 458

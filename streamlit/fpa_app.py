@@ -71,7 +71,7 @@ def long_from_forecast(fc: pd.DataFrame, version: str) -> pd.DataFrame:
 def long_pnl(version: str, params: tuple | None = None) -> pd.DataFrame:
     """Unified long P&L: VERSION, PERIOD, PNL_LINE, ACCOUNT, DEPT_ID, ADJ_TYPE, AMOUNT (natural sign) + fiscal columns.
     GAAP = all rows; non-GAAP = rows without an adjustment type."""
-    if version in ("ACTUAL", "BUDGET_FY2027"):
+    if version in T.GL_VERSIONS:
         g = Q.gl()
         if g.empty:
             return g
@@ -297,11 +297,11 @@ def page_pnl():
     df = version_frame(f)
     if not need(df):
         return
-    if f.dept and f.version in ("ACTUAL", "BUDGET_FY2027"):
+    if f.dept and f.version in T.GL_VERSIONS:
         df = df[df["DEPT_ID"] == f.dept]
     elif f.dept:
         T.note("Department detail is available for Actual and Budget; the forecast is planned by function.")
-    show_accts = st.toggle("Show account detail", value=f.version in ("ACTUAL", "BUDGET_FY2027"))
+    show_accts = st.toggle("Show account detail", value=f.version in T.GL_VERSIONS)
     df = period_scope(df, f)
     if f.basis == "BOTH":
         df = df.assign(_c="")
@@ -335,7 +335,7 @@ def page_gaap():
     df = version_frame(f)
     if not need(df):
         return
-    if f.dept and f.version in ("ACTUAL", "BUDGET_FY2027"):
+    if f.dept and f.version in T.GL_VERSIONS:
         df = df[df["DEPT_ID"] == f.dept]
     fyd = df[df["FY"] == f.fiscal_year]
     qs = ["Full year"] + ["Q%d" % q for q in sorted(fyd["FQ"].unique())]
@@ -466,7 +466,7 @@ def page_cash():
 def page_revenue():
     f = T.get_filters()
     T.page_header("Revenue drivers", "Sheets", ctx(f))
-    if f.version in ("ACTUAL", "BUDGET_FY2027"):
+    if f.version in T.GL_VERSIONS:
         c = Q.consumption()
         if not need(c):
             return
@@ -533,7 +533,7 @@ def page_opex():
     g = Q.gl()
     if not need(g):
         return
-    ver = f.version if f.version in ("ACTUAL", "BUDGET_FY2027") else "ACTUAL"
+    ver = f.version if f.version in T.GL_VERSIONS else "ACTUAL"
     if ver != f.version:
         T.note("Opex is planned by account for Actual and Budget; showing Actual.")
     fy = min(f.fiscal_year, 2027)
@@ -824,6 +824,109 @@ def page_ml():
                                         "AMOUNT_USD": T.money_column("Spend"), "UPPER_BOUND": T.money_column("Expected max")})
 
 
+def _fy27(version: str, basis: str, dept) -> pd.DataFrame:
+    d = long_pnl(version)
+    if d is None or d.empty:
+        return d
+    d = d[d["FY"] == 2027]
+    if dept:
+        d = d[d["DEPT_ID"] == dept]
+    return apply_basis(d, basis)
+
+
+def _case_rows(t: dict) -> dict:
+    rev = t["rev"]
+    return {"Product revenue": t["prod"], "Total revenue": rev, "Gross profit": t["gp"], "Gross margin %": t["gp"] / rev if rev else None,
+            "Total operating expenses": t["opx"], "Operating income (loss)": t["oi"], "Operating margin %": t["oi"] / rev if rev else None}
+
+
+def _position(a: float, lo: float, base: float, hi: float) -> str:
+    if a < lo:
+        return "below Low"
+    if a < base:
+        return "between Low and Base"
+    if a <= hi:
+        return "between Base and High"
+    return "above High"
+
+
+def page_plan_compare():
+    f = T.get_filters()
+    basis = "NON_GAAP" if f.basis == "BOTH" else f.basis
+    blabel = "non-GAAP" if basis == "NON_GAAP" else "GAAP"
+    T.page_header("Budget cases & forecasts", "Reports", "FY2027  ·  %s  ·  %s  ·  %s" % (f.dept_label, blabel, f.unit))
+    view = st.segmented_control("View", ["Budget cases", "Forecast vs prior forecast"], default="Budget cases", key="pc_view") or "Budget cases"
+    act = _fy27("ACTUAL", basis, f.dept)
+    if not need(act):
+        return
+    if view == "Budget cases":
+        cols = {"Actual": "ACTUAL", "Low": "BUDGET_FY2027_LOW", "Base": "BUDGET_FY2027", "High": "BUDGET_FY2027_HIGH"}
+        rows = {k: _case_rows(totals(_fy27(v, basis, f.dept))) for k, v in cols.items()}
+        a, lo, b, hi = (rows[k]["Operating income (loss)"] for k in ("Actual", "Low", "Base", "High"))
+        T.kpi_tiles([{"label": "Actual %s operating income" % blabel, "value": T.fmt_num(a, f.unit), "delta": _position(a, lo, b, hi)},
+                     {"label": "Low · Base · High", "value": " · ".join(T.fmt_num(x, f.unit) for x in (lo, b, hi))},
+                     {"label": "Actual vs Base", "value": T.fmt_num(a - b, f.unit), "good": a >= b,
+                      "delta": T.fmt_pct((a - b) / abs(b)) if b else ""},
+                     {"label": "Actual revenue vs Base", "value": T.fmt_num(rows["Actual"]["Total revenue"] - rows["Base"]["Total revenue"], f.unit),
+                      "good": rows["Actual"]["Total revenue"] >= rows["Base"]["Total revenue"]}])
+        tbl = []
+        for line in rows["Actual"]:
+            pct = line.endswith("%")
+            r = dict(Line=line, _lvl=1 if pct else 0, _style="pct" if pct else ("tot" if line.startswith("Operating income") else ""),
+                     _fmt="pct" if pct else "money", **{k: rows[k][line] for k in cols})
+            r["Actual vs Base"] = (rows["Actual"][line] - rows["Base"][line]) if rows["Base"][line] is not None and rows["Actual"][line] is not None else None
+            tbl.append(r)
+        T.render_grid(pd.DataFrame(tbl), "Line", list(cols) + ["Actual vs Base"], unit=f.unit, level_col="_lvl", style_col="_style",
+                      fmt_col="_fmt", total_cols=["Actual vs Base"])
+        T.note("Low and High flex the Base budget by account: product revenue and commissions -/+9%, professional services -/+5%, "
+               "hosting -/+7%, salaries -/+3%, support staff -/+2%, marketing programs -/+10%, other opex -/+3%, SBC -/+3%; "
+               "rent, amortization, acquisition costs, interest and taxes unchanged. Actual " + blabel + " operating income lands "
+               + _position(a, lo, b, hi) + ".")
+        return
+    cols = {"Base budget": "BUDGET_FY2027", "Forecast at Q2 close": "FCST_Q2_FY2027", "Forecast at Q3 close": "FCST_Q3_FY2027", "Actual": "ACTUAL"}
+    frames = {k: _fy27(v, basis, f.dept) for k, v in cols.items()}
+    rows = {k: _case_rows(totals(v)) for k, v in frames.items()}
+    q2, q3 = rows["Forecast at Q2 close"]["Operating income (loss)"], rows["Forecast at Q3 close"]["Operating income (loss)"]
+    T.kpi_tiles([{"label": "FY2027 %s operating income · forecast at Q2 close" % blabel, "value": T.fmt_num(q2, f.unit), "delta": "actuals Feb–Jul 2026"},
+                 {"label": "Forecast at Q3 close", "value": T.fmt_num(q3, f.unit), "delta": "actuals Feb–Oct 2026"},
+                 {"label": "Change since last quarter", "value": T.fmt_num(q3 - q2, f.unit), "good": q3 >= q2},
+                 {"label": "Final actual", "value": T.fmt_num(rows["Actual"]["Operating income (loss)"], f.unit)}])
+    tbl = []
+    for line in rows["Actual"]:
+        pct = line.endswith("%")
+        r = dict(Line=line, _lvl=1 if pct else 0, _style="pct" if pct else ("tot" if line.startswith("Operating income") else ""),
+                 _fmt="pct" if pct else "money", **{k: rows[k][line] for k in cols})
+        a2, a3 = rows["Forecast at Q2 close"][line], rows["Forecast at Q3 close"][line]
+        r["Change Q3 vs Q2"] = (a3 - a2) if a2 is not None and a3 is not None else None
+        tbl.append(r)
+    T.render_grid(pd.DataFrame(tbl), "Line", list(cols) + ["Change Q3 vs Q2"], unit=f.unit, level_col="_lvl", style_col="_style",
+                  fmt_col="_fmt", total_cols=["Change Q3 vs Q2"])
+    # Change bridge: operating-line effects on a non-GAAP view, then (GAAP only) the adjustment types
+    ng2, ng3 = (apply_basis(_fy27(cols[k], "GAAP", f.dept), "NON_GAAP") for k in ("Forecast at Q2 close", "Forecast at Q3 close"))
+    l2, l3 = totals(ng2)["lines"], totals(ng3)["lines"]
+    steps = [("Forecast at Q2 close", q2, "start")]
+    for line in LINE_ORDER[:7]:
+        eff = (l3[line] - l2[line]) * (1 if "revenue" in line and not line.startswith("Cost") else -1)
+        if abs(eff) >= 0.5:
+            steps.append((line, eff, "delta"))
+    if basis == "GAAP":
+        g2, g3 = (_fy27(cols[k], "GAAP", f.dept) for k in ("Forecast at Q2 close", "Forecast at Q3 close"))
+        op = lambda d: d[d["PNL_LINE"].isin(LINE_ORDER[2:7]) & d["ADJ_TYPE"].notna()].groupby("ADJ_TYPE")["AMOUNT"].sum()
+        a2, a3 = op(g2), op(g3)
+        for t in ADJ_LABELS:
+            eff = -(a3.get(t, 0.0) - a2.get(t, 0.0))
+            if abs(eff) >= 0.5:
+                steps.append((ADJ_LABELS[t].replace("Stock-based compensation-related charges", "SBC-related charges"), eff, "delta"))
+    steps.append(("Forecast at Q3 close", q3, "end"))
+    T.card_title("FY2027 %s operating income: forecast-to-forecast change by driver" % blabel)
+    st.altair_chart(waterfall(steps, f.unit), use_container_width=True)
+    T.render_grid(pd.DataFrame([dict(Line=s[0], _lvl=0 if s[2] != "delta" else 1, _style="tot" if s[2] != "delta" else "", _fmt="money",
+                                     Amount=s[1]) for s in steps]), "Line", ["Amount"], unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+    T.note("Forecast at Q2 close = actuals Feb–Jul 2026 + Base budget for Aug–Jan, with product revenue and commissions at 99% of budget "
+           "and SBC and amortization on budget. Forecast at Q3 close = actuals Feb–Oct 2026 + Base budget for Nov–Jan x each account's "
+           "year-to-date actual/budget ratio, plus 1% holiday consumption uplift. Positive bars raise operating income.")
+
+
 def page_agent():
     T.page_header("Ask the agent", "Assistant", "Cortex Agent · governed data and documents · read-only")
     if "chat" not in st.session_state:
@@ -868,7 +971,8 @@ nav = {
     "Reports": [st.Page(page_pnl, title="Income statement", icon=":material/table_chart:", url_path="pnl"),
                 st.Page(page_gaap, title="GAAP vs non-GAAP", icon=":material/compare_arrows:", url_path="gaap"),
                 st.Page(page_bridge, title="Non-GAAP bridge", icon=":material/waterfall_chart:", url_path="bridge"),
-                st.Page(page_cash, title="Cash & balance sheet", icon=":material/account_balance:", url_path="cash")],
+                st.Page(page_cash, title="Cash & balance sheet", icon=":material/account_balance:", url_path="cash"),
+                st.Page(page_plan_compare, title="Budget cases & forecasts", icon=":material/stacked_line_chart:", url_path="plan_compare")],
     "Sheets": [st.Page(page_revenue, title="Revenue drivers", icon=":material/trending_up:", url_path="revenue"),
                st.Page(page_headcount, title="Headcount", icon=":material/groups:", url_path="headcount"),
                st.Page(page_opex, title="Opex", icon=":material/receipt_long:", url_path="opex")],
