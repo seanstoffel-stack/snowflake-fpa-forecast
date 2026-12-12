@@ -70,23 +70,39 @@ ACC = re.findall(r"\('(\d{4})','([^']*)','([^']*)','(\w+)',(\d+),(NULL|'\w+')\)"
 EXT = {"Product revenue": "Product revenue", "Professional services revenue": "Professional services and other revenue", "Cost of product revenue": "Cost of revenue - product",
        "Cost of services revenue": "Cost of revenue - professional services", "Amortization of acquired intangibles": "Allocated by function", "People cost": "Allocated by function",
        "Stock-based compensation": "Allocated by function", "Other opex": "Allocated by function", "Interest income": "Interest income", "Acquisition, restructuring and impairment": "Allocated by function", "Income taxes": "Provision for income taxes"}
+# Account attributes. account_type is one of the ten types below; normal_balance and favorable_when are DERIVED from the type
+# (the same lookup is ADM.ACCOUNT_TYPES in sql/32). Non-GAAP treatment is two tags per account: non_gaap_adjustment (Y/N) and
+# non_gaap_category (SBC, Amortization of acquired intangibles, Acquisition-related, Restructuring, Other).
+ACCOUNT_TYPES = {  # type: (normal balance, favorable when)
+    "REVENUE": ("CREDIT", "ACTUAL_ABOVE_PLAN"), "CONTRA_REVENUE": ("DEBIT", "ACTUAL_BELOW_PLAN"), "COGS": ("DEBIT", "ACTUAL_BELOW_PLAN"),
+    "OPEX": ("DEBIT", "ACTUAL_BELOW_PLAN"), "OTHER_INCOME": ("CREDIT", "ACTUAL_ABOVE_PLAN"), "OTHER_EXPENSE": ("DEBIT", "ACTUAL_BELOW_PLAN"),
+    "TAX": ("DEBIT", "ACTUAL_BELOW_PLAN"), "ASSET": ("DEBIT", "ACTUAL_ABOVE_PLAN"), "LIABILITY": ("CREDIT", "ACTUAL_BELOW_PLAN"), "EQUITY": ("CREDIT", "ACTUAL_ABOVE_PLAN")}
+CATEGORY = {"SBC_RELATED": "SBC", "AMORT_INTANGIBLES": "Amortization of acquired intangibles", "ACQ_RELATED": "Acquisition-related",
+            "RESTRUCTURING": "Restructuring", "OFFICE_IMPAIRMENT": "Other"}
+CORE_TYPE = {"REVENUE": "REVENUE", "COGS": "COGS", "OPEX": "OPEX", "SBC": "OPEX"}
+
+
+def acc_row(a, n, typ, stmt, line, ext, adj, owner, sort, nb=None):
+    nb0, fav = ACCOUNT_TYPES[typ]
+    return (a, n, typ, nb or nb0, fav, stmt, line, ext, "Y" if adj else "N", CATEGORY[adj] if adj else None, True, owner, sort)
+
+
 acc_rows = []
 for a, n, line, t, s, adj in ACC:
-    nb = "CREDIT" if t in ("REVENUE",) or a == "7000" else "DEBIT"
-    acc_rows.append((a, n, {"REVENUE": "Revenue", "COGS": "Cost of revenue", "OPEX": "Operating expense", "SBC": "Operating expense", "OTHER": "Other"}[t], nb, "IS", line, EXT.get(line, line),
-                     adj.strip("'") if adj != "NULL" else None, adj != "NULL", True, "maya.lindqvist" if t != "OTHER" else "priya.raman", int(s)))
-for a, n, t, nb, line, s in [("1000", "Cash and cash equivalents", "Asset", "DEBIT", "Cash", 100), ("1010", "Short-term investments", "Asset", "DEBIT", "Investments", 101),
-                             ("1200", "Accounts receivable", "Asset", "DEBIT", "Accounts receivable", 102), ("1300", "Prepaid expenses", "Asset", "DEBIT", "Prepaids and other", 103),
-                             ("1500", "Property and equipment", "Asset", "DEBIT", "Property and equipment, net", 104), ("1510", "Accumulated depreciation", "Asset", "CREDIT", "Property and equipment, net", 105),
-                             ("1600", "Operating lease right-of-use assets", "Asset", "DEBIT", "ROU assets", 106), ("2000", "Accounts payable", "Liability", "CREDIT", "Accounts payable", 110),
-                             ("2100", "Accrued expenses", "Liability", "CREDIT", "Accrued expenses", 111), ("2200", "Accrued compensation", "Liability", "CREDIT", "Accrued expenses", 112),
-                             ("2300", "Deferred revenue", "Liability", "CREDIT", "Deferred revenue", 113), ("2400", "Operating lease liabilities", "Liability", "CREDIT", "Operating lease liabilities", 114),
-                             ("2500", "Indirect taxes payable", "Liability", "CREDIT", "Accrued expenses", 115), ("2600", "Income taxes payable", "Liability", "CREDIT", "Accrued expenses", 116),
-                             ("3000", "Additional paid-in capital", "Equity", "CREDIT", "Stockholders' equity", 120)]:
-    acc_rows.append((a, n, t, nb, "BS", line, line, None, False, True, "priya.raman", s))
-acc_rows.append(("6900", "Depreciation and amortization (memo: mapped, not posted in the GL extract)", "Operating expense", "DEBIT", "MEMO", "Depreciation (memo)", "Allocated by function", None, False, True, "priya.raman", 130))
-out("accounts", acc_rows, [("ACCOUNT_ID", V), ("ACCOUNT_NAME", V), ("ACCOUNT_TYPE", V), ("NORMAL_BALANCE", V), ("STATEMENT", V), ("STATEMENT_LINE", V), ("EXTERNAL_LINE", V),
-                           ("ADJ_TYPE", V), ("NON_GAAP_EXCLUDED", B), ("SOX_IN_SCOPE", B), ("OWNER", V), ("SORT_ORDER", I)])
+    typ = {"7000": "OTHER_INCOME", "7500": "TAX"}.get(a) or CORE_TYPE[t]
+    acc_rows.append(acc_row(a, n, typ, "IS", line, EXT.get(line, line), adj.strip("'") if adj != "NULL" else None, "maya.lindqvist" if t != "OTHER" else "priya.raman", int(s)))
+for a, n, t, nb, line, s in [("1000", "Cash and cash equivalents", "ASSET", "DEBIT", "Cash", 100), ("1010", "Short-term investments", "ASSET", "DEBIT", "Investments", 101),
+                             ("1200", "Accounts receivable", "ASSET", "DEBIT", "Accounts receivable", 102), ("1300", "Prepaid expenses", "ASSET", "DEBIT", "Prepaids and other", 103),
+                             ("1500", "Property and equipment", "ASSET", "DEBIT", "Property and equipment, net", 104), ("1510", "Accumulated depreciation", "ASSET", "CREDIT", "Property and equipment, net", 105),
+                             ("1600", "Operating lease right-of-use assets", "ASSET", "DEBIT", "ROU assets", 106), ("2000", "Accounts payable", "LIABILITY", "CREDIT", "Accounts payable", 110),
+                             ("2100", "Accrued expenses", "LIABILITY", "CREDIT", "Accrued expenses", 111), ("2200", "Accrued compensation", "LIABILITY", "CREDIT", "Accrued expenses", 112),
+                             ("2300", "Deferred revenue", "LIABILITY", "CREDIT", "Deferred revenue", 113), ("2400", "Operating lease liabilities", "LIABILITY", "CREDIT", "Operating lease liabilities", 114),
+                             ("2500", "Indirect taxes payable", "LIABILITY", "CREDIT", "Accrued expenses", 115), ("2600", "Income taxes payable", "LIABILITY", "CREDIT", "Accrued expenses", 116),
+                             ("3000", "Additional paid-in capital", "EQUITY", "CREDIT", "Stockholders' equity", 120)]:
+    acc_rows.append(acc_row(a, n, t, "BS", line, line, None, "priya.raman", s, nb))      # 1510 is a contra-asset: its normal balance is CREDIT by exception
+acc_rows.append(acc_row("6900", "Depreciation and amortization (memo: mapped, not posted in the GL extract)", "OPEX", "MEMO", "Depreciation (memo)", "Allocated by function", None, "priya.raman", 130))
+out("accounts", acc_rows, [("ACCOUNT_ID", V), ("ACCOUNT_NAME", V), ("ACCOUNT_TYPE", V), ("NORMAL_BALANCE", V), ("FAVORABLE_WHEN", V), ("STATEMENT", V), ("STATEMENT_LINE", V), ("EXTERNAL_LINE", V),
+                           ("NON_GAAP_ADJUSTMENT", V), ("NON_GAAP_CATEGORY", V), ("SOX_IN_SCOPE", B), ("OWNER", V), ("SORT_ORDER", I)])
 ROLE_DEF = [("PLANNER", "Edit plan line items in open versions, comment", "FPA_APP", True, True, False, False, False, False),
             ("BUDGET_OWNER", "View own department, edit own department line items in open versions, comment", "FPA_EMEA_OWNER", True, True, False, False, False, False),
             ("PREPARER", "Prepare manual journal entries", "FPA_OPS_PREPARER", True, False, True, False, False, False),

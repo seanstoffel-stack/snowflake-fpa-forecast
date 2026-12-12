@@ -213,6 +213,7 @@ flowchart LR
 | Workforce planning tables, governed roster, GL tie-out | `sql/09c` | Headcount, people cost, hires vs plan, attrition |
 | Streamlit in Snowflake | `sql/13`, `streamlit/` | Adaptive-style planning app: dashboards, reports, sheets, scenarios, headcount, agent |
 | Polish layer | `sql/31_polish.sql` | Cloud-spend view for the semantic view (the `cloud` logical table and its verified query) and attrition from actual leavers; run after `sql/30_full_system.sql` and before `sql/10_semantic_view.sql` |
+| Account attributes | `sql/32_account_attributes.sql`, `sql/account_checks.sql` | Account type drives direction (`ADM.ACCOUNT_TYPES`, `PLAN.UDF_VARIANCE_DIRECTION`: revenue above plan is favorable, expense above plan is unfavorable) and the non-GAAP adjustment and category are tags on the account (`ADM.V_ACCOUNT_ATTR`); `PLAN.FCT_PNL`, `FCT_PNL_ADJUSTMENT` and `PNL_RECON` are views over the tags, so a tag edit on Admin > Master data moves the bridge. Every amount in the app, agent and board pack is in $K. |
 | Marketplace (optional note) | below | Public macro data to enrich drivers |
 
 **Trial notes.** Built for an Enterprise-edition trial in AWS US West (Oregon). Masking and row access

@@ -22,15 +22,15 @@ FROM FPA_LAB.ADM.VERSIONS v CROSS JOIN FPA_LAB.ADM.V_USER_PERMISSIONS p JOIN FPA
 
 CREATE OR REPLACE VIEW FPA_LAB.ACCT.V_JE_LINES AS
 SELECT d.je_id, d.line_id, d.period, d.account_id, d.dept_id, d.entity_id,
-       IFF(a.account_type = 'Revenue' OR d.account_id = '7000', IFF(d.amount_usd < 0, -d.amount_usd, 0), IFF(d.amount_usd > 0, d.amount_usd, 0)) AS debit_usd,
-       IFF(a.account_type = 'Revenue' OR d.account_id = '7000', IFF(d.amount_usd > 0, d.amount_usd, 0), IFF(d.amount_usd < 0, -d.amount_usd, 0)) AS credit_usd, d.memo
+       IFF(a.normal_balance = 'CREDIT', IFF(d.amount_usd < 0, -d.amount_usd, 0), IFF(d.amount_usd > 0, d.amount_usd, 0)) AS debit_usd,
+       IFF(a.normal_balance = 'CREDIT', IFF(d.amount_usd > 0, d.amount_usd, 0), IFF(d.amount_usd < 0, -d.amount_usd, 0)) AS credit_usd, d.memo
 FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = d.account_id
 UNION ALL
 SELECT x.je_id, x.je_id || '-OFFSET', MIN(x.period), h.offset_account_id, 'CORP', MIN(x.entity_id),
        GREATEST(SUM(x.cr) - SUM(x.dr), 0), GREATEST(SUM(x.dr) - SUM(x.cr), 0), 'Balancing entry'
 FROM (SELECT d.je_id, d.period, d.entity_id,
-             IFF(a.account_type = 'Revenue' OR d.account_id = '7000', IFF(d.amount_usd < 0, -d.amount_usd, 0), IFF(d.amount_usd > 0, d.amount_usd, 0)) AS dr,
-             IFF(a.account_type = 'Revenue' OR d.account_id = '7000', IFF(d.amount_usd > 0, d.amount_usd, 0), IFF(d.amount_usd < 0, -d.amount_usd, 0)) AS cr
+             IFF(a.normal_balance = 'CREDIT', IFF(d.amount_usd < 0, -d.amount_usd, 0), IFF(d.amount_usd > 0, d.amount_usd, 0)) AS dr,
+             IFF(a.normal_balance = 'CREDIT', IFF(d.amount_usd > 0, d.amount_usd, 0), IFF(d.amount_usd < 0, -d.amount_usd, 0)) AS cr
       FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = d.account_id) x
 JOIN FPA_LAB.ACCT.JE_HEADER h ON h.je_id = x.je_id GROUP BY x.je_id, h.offset_account_id;
 
