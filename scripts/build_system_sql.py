@@ -5,9 +5,9 @@ R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 S = json.load(open(R + "/data/system/_schema.json"))
 SCHEMA_OF = {**{t: "ADM" for t in ["entities", "departments", "cost_centers", "accounts", "app_roles", "app_users", "user_roles", "sod_rules", "access_reviews", "itgc_controls",
                                    "security_policies", "versions", "comments", "audit_log"]},
-             **{t: "FIN" for t in ["cloud_spend", "cloud_commitments", "employee_attributes", "fixed_assets", "assumptions", "plan_line_items"]},
+             **{t: "FIN" for t in ["cloud_spend", "cloud_commitments", "employee_attributes", "fixed_assets", "assumptions", "plan_line_items", "employee_leavers", "fa_depreciation_schedule"]},
              **{t: "ACCT" for t in ["gl_detail", "je_header", "je_lines_pending", "leases", "lease_schedule", "prepaids", "deferred_revenue_rollforward", "indirect_tax",
-                                    "bank_accounts", "fx_rates", "bank_balances", "investments", "cash_forecast_13w"]}}
+                                    "bank_accounts", "fx_rates", "bank_balances", "investments", "cash_forecast_13w", "rpo_rollforward"]}}
 VIEWS = """
 CREATE OR REPLACE VIEW FPA_LAB.FIN.V_PLAN_ROLLUP AS
 SELECT version_id, period, account_id, dept_id, COUNT(*) AS line_items, SUM(amount_usd) AS amount_usd
@@ -43,6 +43,28 @@ FROM (SELECT d.je_id, d.period, d.entity_id,
              IFF(a.account_type = 'Revenue' OR d.account_id = '7000', IFF(d.amount_usd > 0, d.amount_usd, 0), IFF(d.amount_usd < 0, -d.amount_usd, 0)) AS cr
       FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = d.account_id) x
 JOIN FPA_LAB.ACCT.JE_HEADER h ON h.je_id = x.je_id GROUP BY x.je_id, h.offset_account_id;
+
+CREATE OR REPLACE VIEW FPA_LAB.FIN.V_COMMITMENT_BURN AS
+SELECT m.commitment_id, m.vendor, m.start_date, m.end_date, m.total_commit_usd,
+       COALESCE(SUM(c.amount_usd), 0) AS consumed_usd,
+       m.total_commit_usd - COALESCE(SUM(c.amount_usd), 0) AS remaining_usd,
+       COALESCE(SUM(c.amount_usd), 0) / m.total_commit_usd AS pct_burned
+FROM FPA_LAB.FIN.CLOUD_COMMITMENTS m
+LEFT JOIN FPA_LAB.FIN.CLOUD_SPEND c ON c.vendor = m.vendor AND c.period BETWEEN m.start_date AND m.end_date
+GROUP BY m.commitment_id, m.vendor, m.start_date, m.end_date, m.total_commit_usd;
+
+CREATE OR REPLACE VIEW FPA_LAB.FIN.V_FA_RECON AS
+SELECT s.period, SUM(s.depreciation_usd) AS register_depreciation_usd, SUM(s.nbv_usd) AS register_nbv_usd,
+       COALESCE((SELECT SUM(g.amount_usd) FROM FPA_LAB.ACCT.GL_DETAIL g WHERE g.account_id = '6900' AND g.period = s.period), 0) AS gl_posted_usd,
+       SUM(s.depreciation_usd) - COALESCE((SELECT SUM(g.amount_usd) FROM FPA_LAB.ACCT.GL_DETAIL g WHERE g.account_id = '6900' AND g.period = s.period), 0) AS unposted_usd
+FROM FPA_LAB.FIN.FA_DEPRECIATION_SCHEDULE s GROUP BY s.period;
+
+CREATE OR REPLACE VIEW FPA_LAB.FIN.V_PLAN_ALLOC_MIX AS
+SELECT x.account_id, x.dept_id, x.cost_center, x.region, x.entity_id, x.amt / t.tot AS share
+FROM (SELECT account_id, dept_id, cost_center, region, entity_id, SUM(ABS(amount_usd)) AS amt FROM FPA_LAB.ACCT.GL_DETAIL
+      WHERE period BETWEEN '2026-02-01' AND '2027-01-01' GROUP BY account_id, dept_id, cost_center, region, entity_id) x
+JOIN (SELECT account_id, dept_id, SUM(ABS(amount_usd)) AS tot FROM FPA_LAB.ACCT.GL_DETAIL
+      WHERE period BETWEEN '2026-02-01' AND '2027-01-01' GROUP BY account_id, dept_id) t ON t.account_id = x.account_id AND t.dept_id = x.dept_id;
 """
 CHECKS = open(R + "/sql/system_checks.sql").read()
 
@@ -76,7 +98,7 @@ def main():
     out.append("-- Future grants cover new tables/views; re-issue explicitly for objects that already existed:")
     for t in S:
         out.append(f"GRANT SELECT ON TABLE FPA_LAB.{SCHEMA_OF[t]}.{t.upper()} TO ROLE FPA_VIEWER;")
-    for v in ("FIN.V_PLAN_ROLLUP", "ADM.V_USER_PERMISSIONS", "ADM.V_SOD_CONFLICTS", "ADM.V_EDIT_PERMISSION", "ACCT.V_JE_LINES"):
+    for v in ("FIN.V_COMMITMENT_BURN", "FIN.V_FA_RECON", "FIN.V_PLAN_ALLOC_MIX", "FIN.V_PLAN_ROLLUP", "ADM.V_USER_PERMISSIONS", "ADM.V_SOD_CONFLICTS", "ADM.V_EDIT_PERMISSION", "ACCT.V_JE_LINES"):
         out.append(f"GRANT SELECT ON VIEW FPA_LAB.{v} TO ROLE FPA_VIEWER;")
     out += ["", "-- Owner's-rights write procedure (the only write path from the app). Source: streamlit/sys_write.py",
             "CREATE OR REPLACE PROCEDURE FPA_LAB.ADM.SP_APP_WRITE(ACTION STRING, PAYLOAD STRING)",

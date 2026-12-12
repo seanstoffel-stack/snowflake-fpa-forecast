@@ -84,6 +84,7 @@ for a, n, t, nb, line, s in [("1000", "Cash and cash equivalents", "Asset", "DEB
                              ("2500", "Indirect taxes payable", "Liability", "CREDIT", "Accrued expenses", 115), ("2600", "Income taxes payable", "Liability", "CREDIT", "Accrued expenses", 116),
                              ("3000", "Additional paid-in capital", "Equity", "CREDIT", "Stockholders' equity", 120)]:
     acc_rows.append((a, n, t, nb, "BS", line, line, None, False, True, "priya.raman", s))
+acc_rows.append(("6900", "Depreciation and amortization (memo: mapped, not posted in the GL extract)", "Operating expense", "DEBIT", "MEMO", "Depreciation (memo)", "Allocated by function", None, False, True, "priya.raman", 130))
 out("accounts", acc_rows, [("ACCOUNT_ID", V), ("ACCOUNT_NAME", V), ("ACCOUNT_TYPE", V), ("NORMAL_BALANCE", V), ("STATEMENT", V), ("STATEMENT_LINE", V), ("EXTERNAL_LINE", V),
                            ("ADJ_TYPE", V), ("NON_GAAP_EXCLUDED", B), ("SOX_IN_SCOPE", B), ("OWNER", V), ("SORT_ORDER", I)])
 ROLE_DEF = [("PLANNER", "Edit plan line items in open versions, comment", "FPA_APP", True, True, False, False, False, False),
@@ -154,6 +155,17 @@ CAT = {"5000": [("Compute instances", .50, "instance-hours", .92), ("Memory-opti
        "5030": [("GPU & AI accelerators", 1.0, "GPU-hours", 3.4)],
        "6700": [("Compute instances", .45, "instance-hours", .92), ("Memory-optimized & cache instances", .10, "GB-hours", .011), ("GPU & AI accelerators", .12, "GPU-hours", 3.4),
                 ("Object storage", .10, "TB-months", 21.5), ("Block storage", .10, "GB-months", .085), ("Data transfer & egress", .06, "TB", 62.0), ("Networking & load balancing", .07, "LCU-hours", .024)]}
+_NR = np.random.default_rng(777)
+_NOISE = {}
+_P0 = pd.Timestamp("2023-02-01")
+def RATE_TREND(period, cat, vendor):
+    """Unit prices drift down over the window (committed-use discounts, instance generations, GPU price cuts) with +/-1.2% monthly noise; mix stays constant."""
+    t = (pd.Timestamp(period).year - _P0.year) * 12 + pd.Timestamp(period).month - _P0.month
+    k = (t, cat, vendor)
+    if k not in _NOISE: _NOISE[k] = 1 + _NR.uniform(-.012, .012)
+    slope = .22 if cat.startswith("GPU") else .12 if cat.startswith("Compute") else .07
+    step = .03 if (t >= 28 and vendor == "AWS") else 0.0     # larger committed-use tier from mid-2025
+    return (1 - slope * t / 47 - step) * _NOISE[k]
 VMIX = {"AWS": .72, "AZURE": .18, "GCP": .10}; VADJ = {"AWS": 1.0, "AZURE": 1.06, "GCP": .97}
 cloud = []
 for _, g in GL[GL.ACCOUNT_ID.isin(CAT)].iterrows():
@@ -162,7 +174,7 @@ for _, g in GL[GL.ACCOUNT_ID.isin(CAT)].iterrows():
         for v, vw in VMIX.items():
             keys.append((c, unit, rate, v)); w.append(cw * vw * (1 + .08 * np.sin(pd.Timestamp(g.PERIOD).month + len(v))))
     for (c, unit, rate, v), amt in zip(keys, split(g.AMOUNT_USD, w)):
-        r = rate * VADJ[v]
+        r = rate * VADJ[v] * RATE_TREND(g.PERIOD, c, v)
         cloud.append((g.PERIOD, v, c, g.ACCOUNT_ID, g.DEPT_ID, round(amt / r, 2) if unit != "USD" else round(amt, 2), unit, round(r, 6),
                       "COMMITTED" if c.startswith("Committed") else "ON_DEMAND", amt))
 CS = out("cloud_spend", cloud, [("PERIOD", D2), ("VENDOR", V), ("CATEGORY", V), ("ACCOUNT_ID", V), ("DEPT_ID", V), ("USAGE_QTY", N), ("USAGE_UNIT", V), ("UNIT_RATE_USD", F6), ("PRICING", V), ("AMOUNT_USD", N)])
@@ -331,13 +343,44 @@ for _, c in CONTR.iterrows():
         bills[(s + pd.DateOffset(years=k)).strftime("%Y-%m-%d")] += float(c.ANNUAL_COMMIT_USD); k += 1
 capcust = set(CUST[CUST.BILLING_MODEL != "ON_DEMAND"].CUSTOMER_ID) if "BILLING_MODEL" in CUST else set()
 rv = CONS.assign(CAP=CONS.CUSTOMER_ID.isin(capcust)).groupby(["MONTH", "CAP"]).PRODUCT_REV_USD.sum().unstack(fill_value=0)
-drf, bal = [], 0.0
-for m in sorted(rv.index):
-    b = round(bills.get(m, 0.0), 2); cap_rev = round(float(rv.loc[m].get(True, 0.0)), 2); od = round(float(rv.loc[m].get(False, 0.0)), 2)
-    from_def = min(cap_rev, bal + b); overage = round(cap_rev - from_def, 2); end = round(bal + b - from_def, 2)
-    drf.append((m, round(bal, 2), b, round(from_def, 2), end, overage, od, round(cap_rev + od, 2))); bal = end
-out("deferred_revenue_rollforward", drf, [("PERIOD", D2), ("OPENING_USD", N), ("BILLINGS_CAPACITY_USD", N), ("RECOGNIZED_FROM_DEFERRED_USD", N), ("CLOSING_USD", N),
+BAL = pd.read_csv(D + "/capacity_balances.csv")
+SNAP_DEF = round(float(BAL.PREPAID_BALANCE_USD.sum()), 2); SNAP_RPO = round(float(BAL.REMAINING_COMMIT_USD.sum()), 2)
+MONTHS = sorted(rv.index)
+def roll(scale):
+    """Forward rollforward. ADJ = rollover credits, amendments and true-ups booked with each renewal billing (scale x billing)."""
+    rows, bal = [], 0.0
+    for m in MONTHS:
+        b = round(bills.get(m, 0.0), 2); adj = round(b * scale, 2); cap_rev = round(float(rv.loc[m].get(True, 0.0)), 2); od = round(float(rv.loc[m].get(False, 0.0)), 2)
+        from_def = min(cap_rev, bal + b + adj); overage = round(cap_rev - from_def, 2); end = round(bal + b + adj - from_def, 2)
+        rows.append((m, round(bal, 2), b, adj, round(from_def, 2), end, overage, od, round(cap_rev + od, 2))); bal = end
+    return rows
+lo, hi = 0.0, 5.0
+for _ in range(60):
+    mid = (lo + hi) / 2
+    if roll(mid)[-1][5] < SNAP_DEF: lo = mid
+    else: hi = mid
+drf = roll(hi)
+fix = round(SNAP_DEF - drf[-1][5], 2)           # cents left after bisection go to the last month's adjustment
+r = list(drf[-1]); r[3] = round(r[3] + fix, 2); r[5] = round(r[5] + fix, 2); drf[-1] = tuple(r)
+assert abs(drf[-1][5] - SNAP_DEF) < 0.005 and all(x[5] >= -0.005 for x in drf)
+out("deferred_revenue_rollforward", drf, [("PERIOD", D2), ("OPENING_USD", N), ("BILLINGS_CAPACITY_USD", N), ("ADJUSTMENTS_USD", N), ("RECOGNIZED_FROM_DEFERRED_USD", N), ("CLOSING_USD", N),
                                           ("OVERAGE_BILLED_IN_ARREARS_USD", N), ("ON_DEMAND_REVENUE_USD", N), ("PRODUCT_REVENUE_USD", N)])
+# RPO rollforward: opening + new bookings (contract TCV at start) - capacity consumption + adjustments (expiries, rollover, amendments) = closing; Jan 2027 closes at the billing-system snapshot
+book = defaultdict(float)
+for _, c in CONTR.iterrows(): book[c.START_MONTH] += float(c.TOTAL_COMMIT_USD)
+cons = {m: round(float(rv.loc[m].get(True, 0.0)), 2) for m in MONTHS}
+tot_adj = SNAP_RPO - (sum(book.get(m, 0.0) for m in MONTHS) - sum(cons.values()))
+rpo, ob = [], 0.0
+bk_total = sum(book.get(m, 0.0) for m in MONTHS)
+for m in MONTHS:
+    nb = round(book.get(m, 0.0), 2); adj = round(tot_adj * nb / bk_total, 2); end = round(ob + nb - cons[m] + adj, 2)
+    rpo.append((m, round(ob, 2), nb, cons[m], adj, end)); ob = end
+d = round(SNAP_RPO - rpo[-1][5], 2); r = list(rpo[-1]); r[4] = round(r[4] + d, 2); r[5] = round(r[5] + d, 2); rpo[-1] = tuple(r)
+assert abs(rpo[-1][5] - SNAP_RPO) < 0.005 and all(x[5] > 0 for x in rpo), [x for x in rpo if x[5] <= 0][:3]
+SNAP_CRPO = 19368322.10
+out("rpo_rollforward", [x + (round(x[5] * SNAP_CRPO / SNAP_RPO, 2),) for x in rpo],
+    [("PERIOD", D2), ("OPENING_RPO_USD", N), ("NEW_BOOKINGS_USD", N), ("CONSUMED_USD", N), ("ADJUSTMENTS_USD", N), ("CLOSING_RPO_USD", N), ("CRPO_USD", N)])
+print("deferred adj total", sum(x[3] for x in drf), "rpo adj total", tot_adj, "bookings", bk_total)
 
 # ------------------------------------------------------------------ tax: provision split and indirect tax by jurisdiction
 JUR = {"US": [("US-CA", "Sales/use tax", .0, .30), ("US-NY", "Sales/use tax", .08875, .18), ("US-TX", "Sales/use tax", .0625, .16), ("US-WA", "Sales/use tax", .065, .12), ("US-OTHER", "Sales/use tax", .0, .24)],
@@ -391,8 +434,36 @@ for i in range(160):
     d = ["SALES", "MARKETING", "RND", "GA", "SUPPORT", "PROSERV"][i % 6]; reg = ["AMER", "EMEA", "APAC"][i % 3 if i % 4 else 0]
     isd = (pd.Timestamp("2023-02-01") + pd.DateOffset(months=(i * 7) % 48)).strftime("%Y-%m-%d")
     st = "DISPOSED" if (c.startswith("Laptops") and isd < "2023-09-01" and i % 3 == 0) else "IN_SERVICE"
-    fa.append((f"FA-{i + 1:04d}", c, f"{c} #{i + 1}", CC_ENT[f"{d}-{reg}"], d, f"{d}-{reg}", isd, round(rng.uniform(lo, hi), 2), life, st, f"PO-CAP-{i + 1:04d}"))
-out("fixed_assets", fa, [("ASSET_ID", V), ("ASSET_CLASS", V), ("DESCRIPTION", V), ("ENTITY_ID", V), ("DEPT_ID", V), ("COST_CENTER", V), ("IN_SERVICE_DATE", D2), ("COST_USD", N), ("USEFUL_LIFE_MONTHS", I), ("STATUS", V), ("PO_ID", V)])
+    disp = (pd.Timestamp(isd) + pd.DateOffset(months=life)).strftime("%Y-%m-%d") if st == "DISPOSED" else None
+    fa.append((f"FA-{i + 1:04d}", c, f"{c} #{i + 1}", CC_ENT[f"{d}-{reg}"], d, f"{d}-{reg}", isd, round(rng.uniform(lo, hi), 2), life, st, f"PO-CAP-{i + 1:04d}", disp))
+out("fixed_assets", fa, [("ASSET_ID", V), ("ASSET_CLASS", V), ("DESCRIPTION", V), ("ENTITY_ID", V), ("DEPT_ID", V), ("COST_CENTER", V), ("IN_SERVICE_DATE", D2), ("COST_USD", N), ("USEFUL_LIFE_MONTHS", I), ("STATUS", V), ("PO_ID", V), ("DISPOSAL_DATE", D2)])
+FAS = []
+for r_ in fa:
+    aid, isd, cost, life, disp = r_[0], pd.Timestamp(r_[6]), r_[7], r_[8], r_[11]
+    for pm in PERIODS:
+        pt = pd.Timestamp(pm)
+        if pt < isd or (disp and pt >= pd.Timestamp(disp)): continue
+        n = (pt.year - isd.year) * 12 + pt.month - isd.month + 1          # months in service including this one
+        dep = round(cost / life, 2) if n <= life else 0.0
+        acc = round(min(cost, cost / life * min(n, life)), 2)
+        FAS.append((aid, pm, dep, acc, round(cost - acc, 2)))
+out("fa_depreciation_schedule", FAS, [("ASSET_ID", V), ("PERIOD", D2), ("DEPRECIATION_USD", N), ("ACCUM_DEPR_USD", N), ("NBV_USD", N)])
+# leavers: former employees (not in the active roster; their cost is inside the GL payroll totals). Rates follow data/headcount/hc_attrition_assumptions.csv
+ATT = pd.read_csv(D + "/headcount/hc_attrition_assumptions.csv").set_index("DEPT_ID").ANNUAL_ATTRITION_PCT
+_lr = np.random.default_rng(4242); mv = []; n_ = 0
+TITLES = {"SALES": ["Account Executive", "Sales Development Rep"], "MARKETING": ["Marketing Manager", "Content Marketer"], "RND": ["Software Engineer", "Data Engineer"],
+          "GA": ["Accountant", "Recruiter"], "SUPPORT": ["Support Engineer", "Site Reliability Engineer"], "PROSERV": ["Solutions Consultant", "Implementation Engineer"]}
+REASONS = [("Resignation - new role", True, .5), ("Resignation - relocation", True, .1), ("Resignation - compensation", True, .15), ("Performance", False, .1), ("Restructuring", False, .1), ("Retirement", True, .05)]
+for fy_start in ("2025-02-01", "2026-02-01"):
+    for dpt, g in ROS.groupby("DEPT_ID"):
+        for _ in range(max(1, int(round(ATT[dpt] * len(g) * (.85 if fy_start < "2026" else 1.0))))):
+            n_ += 1
+            term = pd.Timestamp(fy_start) + pd.DateOffset(months=int(_lr.integers(0, 12)), days=int(_lr.integers(0, 27)))
+            hire = term - pd.DateOffset(months=int(_lr.integers(8, 60)))
+            rs = REASONS[int(_lr.choice(len(REASONS), p=[x[2] for x in REASONS]))]
+            reg = ["AMER", "EMEA", "APAC"][int(_lr.integers(0, 3))] if dpt != "CORP" else "AMER"
+            mv.append((f"LV-{n_:04d}", f"EMP-X{n_:03d}", dpt, f"{dpt}-{reg}", reg, TITLES[dpt][n_ % 2], hire.strftime("%Y-%m-%d"), term.strftime("%Y-%m-%d"), rs[0], rs[1]))
+out("employee_leavers", mv, [("LEAVER_ID", V), ("EMPLOYEE_ID", V), ("DEPT_ID", V), ("COST_CENTER", V), ("REGION", V), ("JOB_TITLE", V), ("HIRE_DATE", D2), ("TERM_DATE", D2), ("REASON", V), ("VOLUNTARY", B)])
 
 # ------------------------------------------------------------------ assumptions library
 OWN = {"growth": "maya.lindqvist", "churn": "maya.lindqvist", "new_logos": "grace.ellison", "price": "maya.lindqvist", "hosting": "hana.kim", "ai": "hana.kim"}

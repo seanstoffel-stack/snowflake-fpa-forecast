@@ -41,3 +41,4 @@ ACCOUNT_ID,ACCOUNT_NAME,ACCOUNT_TYPE,NORMAL_BALANCE,STATEMENT,STATEMENT_LINE,EXT
 2500,Indirect taxes payable,Liability,CREDIT,BS,Accrued expenses,Accrued expenses,,False,True,priya.raman,115
 2600,Income taxes payable,Liability,CREDIT,BS,Accrued expenses,Accrued expenses,,False,True,priya.raman,116
 3000,Additional paid-in capital,Equity,CREDIT,BS,Stockholders' equity,Stockholders' equity,,False,True,priya.raman,120
+6900,"Depreciation and amortization (memo: mapped, not posted in the GL extract)",Operating expense,DEBIT,MEMO,Depreciation (memo),Allocated by function,,False,True,priya.raman,130

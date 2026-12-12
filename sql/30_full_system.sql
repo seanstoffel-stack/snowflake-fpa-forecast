@@ -296,6 +296,7 @@ CREATE OR REPLACE TABLE FPA_LAB.ACCT.DEFERRED_REVENUE_ROLLFORWARD (
   period DATE,
   opening_usd NUMBER(18,2),
   billings_capacity_usd NUMBER(18,2),
+  adjustments_usd NUMBER(18,2),
   recognized_from_deferred_usd NUMBER(18,2),
   closing_usd NUMBER(18,2),
   overage_billed_in_arrears_usd NUMBER(18,2),
@@ -303,6 +304,17 @@ CREATE OR REPLACE TABLE FPA_LAB.ACCT.DEFERRED_REVENUE_ROLLFORWARD (
   product_revenue_usd NUMBER(18,2)
 );
 COPY INTO FPA_LAB.ACCT.DEFERRED_REVENUE_ROLLFORWARD FROM @FPA_LAB.RAW.LANDING/system/ FILES = ('deferred_revenue_rollforward.csv') FILE_FORMAT = (FORMAT_NAME = 'FPA_LAB.RAW.CSV_STD') ON_ERROR = ABORT_STATEMENT FORCE = TRUE;
+
+CREATE OR REPLACE TABLE FPA_LAB.ACCT.RPO_ROLLFORWARD (
+  period DATE,
+  opening_rpo_usd NUMBER(18,2),
+  new_bookings_usd NUMBER(18,2),
+  consumed_usd NUMBER(18,2),
+  adjustments_usd NUMBER(18,2),
+  closing_rpo_usd NUMBER(18,2),
+  crpo_usd NUMBER(18,2)
+);
+COPY INTO FPA_LAB.ACCT.RPO_ROLLFORWARD FROM @FPA_LAB.RAW.LANDING/system/ FILES = ('rpo_rollforward.csv') FILE_FORMAT = (FORMAT_NAME = 'FPA_LAB.RAW.CSV_STD') ON_ERROR = ABORT_STATEMENT FORCE = TRUE;
 
 CREATE OR REPLACE TABLE FPA_LAB.ACCT.INDIRECT_TAX (
   period DATE,
@@ -374,9 +386,33 @@ CREATE OR REPLACE TABLE FPA_LAB.FIN.FIXED_ASSETS (
   cost_usd NUMBER(18,2),
   useful_life_months NUMBER(18,0),
   status VARCHAR,
-  po_id VARCHAR
+  po_id VARCHAR,
+  disposal_date DATE
 );
 COPY INTO FPA_LAB.FIN.FIXED_ASSETS FROM @FPA_LAB.RAW.LANDING/system/ FILES = ('fixed_assets.csv') FILE_FORMAT = (FORMAT_NAME = 'FPA_LAB.RAW.CSV_STD') ON_ERROR = ABORT_STATEMENT FORCE = TRUE;
+
+CREATE OR REPLACE TABLE FPA_LAB.FIN.FA_DEPRECIATION_SCHEDULE (
+  asset_id VARCHAR,
+  period DATE,
+  depreciation_usd NUMBER(18,2),
+  accum_depr_usd NUMBER(18,2),
+  nbv_usd NUMBER(18,2)
+);
+COPY INTO FPA_LAB.FIN.FA_DEPRECIATION_SCHEDULE FROM @FPA_LAB.RAW.LANDING/system/ FILES = ('fa_depreciation_schedule.csv') FILE_FORMAT = (FORMAT_NAME = 'FPA_LAB.RAW.CSV_STD') ON_ERROR = ABORT_STATEMENT FORCE = TRUE;
+
+CREATE OR REPLACE TABLE FPA_LAB.FIN.EMPLOYEE_LEAVERS (
+  leaver_id VARCHAR,
+  employee_id VARCHAR,
+  dept_id VARCHAR,
+  cost_center VARCHAR,
+  region VARCHAR,
+  job_title VARCHAR,
+  hire_date DATE,
+  term_date DATE,
+  reason VARCHAR,
+  voluntary BOOLEAN
+);
+COPY INTO FPA_LAB.FIN.EMPLOYEE_LEAVERS FROM @FPA_LAB.RAW.LANDING/system/ FILES = ('employee_leavers.csv') FILE_FORMAT = (FORMAT_NAME = 'FPA_LAB.RAW.CSV_STD') ON_ERROR = ABORT_STATEMENT FORCE = TRUE;
 
 CREATE OR REPLACE TABLE FPA_LAB.FIN.ASSUMPTIONS (
   assumption_id VARCHAR,
@@ -473,6 +509,28 @@ FROM (SELECT d.je_id, d.period, d.entity_id,
       FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = d.account_id) x
 JOIN FPA_LAB.ACCT.JE_HEADER h ON h.je_id = x.je_id GROUP BY x.je_id, h.offset_account_id;
 
+CREATE OR REPLACE VIEW FPA_LAB.FIN.V_COMMITMENT_BURN AS
+SELECT m.commitment_id, m.vendor, m.start_date, m.end_date, m.total_commit_usd,
+       COALESCE(SUM(c.amount_usd), 0) AS consumed_usd,
+       m.total_commit_usd - COALESCE(SUM(c.amount_usd), 0) AS remaining_usd,
+       COALESCE(SUM(c.amount_usd), 0) / m.total_commit_usd AS pct_burned
+FROM FPA_LAB.FIN.CLOUD_COMMITMENTS m
+LEFT JOIN FPA_LAB.FIN.CLOUD_SPEND c ON c.vendor = m.vendor AND c.period BETWEEN m.start_date AND m.end_date
+GROUP BY m.commitment_id, m.vendor, m.start_date, m.end_date, m.total_commit_usd;
+
+CREATE OR REPLACE VIEW FPA_LAB.FIN.V_FA_RECON AS
+SELECT s.period, SUM(s.depreciation_usd) AS register_depreciation_usd, SUM(s.nbv_usd) AS register_nbv_usd,
+       COALESCE((SELECT SUM(g.amount_usd) FROM FPA_LAB.ACCT.GL_DETAIL g WHERE g.account_id = '6900' AND g.period = s.period), 0) AS gl_posted_usd,
+       SUM(s.depreciation_usd) - COALESCE((SELECT SUM(g.amount_usd) FROM FPA_LAB.ACCT.GL_DETAIL g WHERE g.account_id = '6900' AND g.period = s.period), 0) AS unposted_usd
+FROM FPA_LAB.FIN.FA_DEPRECIATION_SCHEDULE s GROUP BY s.period;
+
+CREATE OR REPLACE VIEW FPA_LAB.FIN.V_PLAN_ALLOC_MIX AS
+SELECT x.account_id, x.dept_id, x.cost_center, x.region, x.entity_id, x.amt / t.tot AS share
+FROM (SELECT account_id, dept_id, cost_center, region, entity_id, SUM(ABS(amount_usd)) AS amt FROM FPA_LAB.ACCT.GL_DETAIL
+      WHERE period BETWEEN '2026-02-01' AND '2027-01-01' GROUP BY account_id, dept_id, cost_center, region, entity_id) x
+JOIN (SELECT account_id, dept_id, SUM(ABS(amount_usd)) AS tot FROM FPA_LAB.ACCT.GL_DETAIL
+      WHERE period BETWEEN '2026-02-01' AND '2027-01-01' GROUP BY account_id, dept_id) t ON t.account_id = x.account_id AND t.dept_id = x.dept_id;
+
 -- Future grants cover new tables/views; re-issue explicitly for objects that already existed:
 GRANT SELECT ON TABLE FPA_LAB.ADM.ENTITIES TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ADM.DEPARTMENTS TO ROLE FPA_VIEWER;
@@ -496,6 +554,7 @@ GRANT SELECT ON TABLE FPA_LAB.ACCT.GL_DETAIL TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ACCT.JE_HEADER TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ACCT.JE_LINES_PENDING TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ACCT.DEFERRED_REVENUE_ROLLFORWARD TO ROLE FPA_VIEWER;
+GRANT SELECT ON TABLE FPA_LAB.ACCT.RPO_ROLLFORWARD TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ACCT.INDIRECT_TAX TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ACCT.BANK_ACCOUNTS TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ACCT.FX_RATES TO ROLE FPA_VIEWER;
@@ -503,10 +562,15 @@ GRANT SELECT ON TABLE FPA_LAB.ACCT.BANK_BALANCES TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ACCT.INVESTMENTS TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ACCT.CASH_FORECAST_13W TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.FIN.FIXED_ASSETS TO ROLE FPA_VIEWER;
+GRANT SELECT ON TABLE FPA_LAB.FIN.FA_DEPRECIATION_SCHEDULE TO ROLE FPA_VIEWER;
+GRANT SELECT ON TABLE FPA_LAB.FIN.EMPLOYEE_LEAVERS TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.FIN.ASSUMPTIONS TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.FIN.PLAN_LINE_ITEMS TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ADM.COMMENTS TO ROLE FPA_VIEWER;
 GRANT SELECT ON TABLE FPA_LAB.ADM.AUDIT_LOG TO ROLE FPA_VIEWER;
+GRANT SELECT ON VIEW FPA_LAB.FIN.V_COMMITMENT_BURN TO ROLE FPA_VIEWER;
+GRANT SELECT ON VIEW FPA_LAB.FIN.V_FA_RECON TO ROLE FPA_VIEWER;
+GRANT SELECT ON VIEW FPA_LAB.FIN.V_PLAN_ALLOC_MIX TO ROLE FPA_VIEWER;
 GRANT SELECT ON VIEW FPA_LAB.FIN.V_PLAN_ROLLUP TO ROLE FPA_VIEWER;
 GRANT SELECT ON VIEW FPA_LAB.ADM.V_USER_PERMISSIONS TO ROLE FPA_VIEWER;
 GRANT SELECT ON VIEW FPA_LAB.ADM.V_SOD_CONFLICTS TO ROLE FPA_VIEWER;
@@ -640,23 +704,34 @@ SELECT 'SYS GL detail cells not tying to GL actuals', (SELECT COUNT(*) FROM (SEL
   UNION ALL SELECT 'SYS plan line items not tying to FCST_Q3_FY2027 cells', (SELECT COUNT(*) FROM (SELECT b.period FROM CORE.FCT_PLAN_VERSIONS b LEFT JOIN FIN.V_PLAN_ROLLUP r ON r.version_id = 'FCST_Q3_FY2027' AND r.period = b.period AND r.account_id = b.account_id AND r.dept_id = b.dept_id WHERE b.version = 'FCST_Q3_FY2027' AND ABS(b.amount_usd - COALESCE(r.amount_usd, 0)) > 0.005) x), 0, 0
   UNION ALL SELECT 'SYS locked versions editable by anyone', (SELECT COUNT(*) FROM ADM.V_EDIT_PERMISSION WHERE status = 'LOCKED' AND can_edit), 0, 0
   UNION ALL SELECT 'SYS locked-version edit attempts rejected in audit log (>=1)', LEAST((SELECT COUNT(*) FROM ADM.AUDIT_LOG WHERE action = 'SAVE_PLAN_LINES' AND outcome = 'REJECTED'), 1), 1, 0
-  UNION ALL SELECT 'SYS open versions', (SELECT COUNT(*) FROM ADM.VERSIONS WHERE status = 'OPEN'), 1, 0
   UNION ALL SELECT 'SYS posted JEs unbalanced', (SELECT COUNT(*) FROM (SELECT je_id FROM ACCT.V_JE_LINES GROUP BY je_id HAVING ABS(SUM(debit_usd) - SUM(credit_usd)) > 0.005) x), 0, 0
   UNION ALL SELECT 'SYS pending manual JEs unbalanced', (SELECT COUNT(*) FROM (SELECT je_id FROM ACCT.JE_LINES_PENDING GROUP BY je_id HAVING ABS(SUM(debit_usd) - SUM(credit_usd)) > 0.005) x), 0, 0
-  UNION ALL SELECT 'SYS manual JEs pending approval', (SELECT COUNT(*) FROM ACCT.JE_HEADER WHERE status = 'PENDING_APPROVAL'), 6, 0
   UNION ALL SELECT 'SYS deferred revenue: product revenue vs GL (FY2027)', (SELECT SUM(product_revenue_usd) FROM ACCT.DEFERRED_REVENUE_ROLLFORWARD WHERE period BETWEEN '2026-02-01' AND '2027-01-01') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id IN ('4000', '4010', '4020', '4030') AND period BETWEEN '2026-02-01' AND '2027-01-01'), 0, 5
-  UNION ALL SELECT 'SYS deferred revenue rollforward breaks', (SELECT COUNT(*) FROM ACCT.DEFERRED_REVENUE_ROLLFORWARD WHERE ABS(opening_usd + billings_capacity_usd - recognized_from_deferred_usd - closing_usd) > 0.02), 0, 0
   UNION ALL SELECT 'SYS indirect tax base = product revenue (FY2027)', (SELECT SUM(taxable_sales_usd) FROM ACCT.INDIRECT_TAX WHERE period BETWEEN '2026-02-01' AND '2027-01-01') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id IN ('4000', '4010', '4020', '4030') AND period BETWEEN '2026-02-01' AND '2027-01-01'), 0, 5
   UNION ALL SELECT 'SYS tax provision lines = GL income taxes', (SELECT SUM(amount_usd) FROM ACCT.GL_DETAIL WHERE account_id = '7500') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id = '7500'), 0, 0.01
   UNION ALL SELECT 'SYS interest income by security = GL interest', (SELECT SUM(amount_usd) FROM ACCT.GL_DETAIL WHERE account_id = '7000' AND source = 'TREASURY') - (SELECT SUM(amount_usd) FROM CORE.FCT_GL_ACTUALS WHERE account_id = '7000'), 0, 0.01
   UNION ALL SELECT 'SYS lease schedule periods with negative liability', (SELECT COUNT(*) FROM ACCT.LEASE_SCHEDULE WHERE liability_end_usd < 0), 0, 0
   UNION ALL SELECT 'SYS cash at Jan 2027 across 8 bank accounts', (SELECT SUM(balance_usd) FROM ACCT.BANK_BALANCES WHERE period = '2027-01-01'), 3.0e7 * (1 + 0.015 * 23), 0.01
-  UNION ALL SELECT 'SYS SoD conflicts detected', (SELECT COUNT(*) FROM ADM.V_SOD_CONFLICTS), 4, 0
   UNION ALL SELECT 'SYS active app users', (SELECT COUNT(*) FROM ADM.APP_USERS WHERE status = 'ACTIVE'), 16, 0
   UNION ALL SELECT 'SYS cost centers mapped to entity', (SELECT COUNT(*) FROM ADM.COST_CENTERS c JOIN ADM.ENTITIES e ON e.entity_id = c.entity_id), 19, 0
   UNION ALL SELECT 'SYS GL accounts with attributes', (SELECT COUNT(*) FROM CORE.DIM_ACCOUNT d JOIN ADM.ACCOUNTS a ON a.account_id = d.account_id), 27, 0
   UNION ALL SELECT 'SYS assumptions with owners', (SELECT COUNT(*) FROM FIN.ASSUMPTIONS a JOIN ADM.APP_USERS u ON u.user_id = a.owner), 82, 0
-  UNION ALL SELECT 'SYS fixed assets in service', (SELECT COUNT(*) FROM FIN.FIXED_ASSETS WHERE status = 'IN_SERVICE'), 156, 0
   UNION ALL SELECT 'SYS comments with @mentions that resolve to no user', (SELECT COUNT(*) FROM ADM.COMMENTS WHERE COALESCE(mentions, '') <> '') - (SELECT COUNT(DISTINCT c.comment_id) FROM ADM.COMMENTS c JOIN ADM.APP_USERS u ON POSITION(u.user_id IN c.mentions) > 0), 0, 0
+  UNION ALL SELECT 'SYS versions with inconsistent lock state', (SELECT COUNT(*) FROM ADM.VERSIONS WHERE (status = 'LOCKED' AND locked_by IS NULL) OR (status = 'OPEN' AND version_type IN ('ACTUALS', 'MODEL'))), 0, 0
+  UNION ALL SELECT 'SYS pending JEs without lines, or approved by their preparer', (SELECT COUNT(*) FROM ACCT.JE_HEADER h WHERE (h.status = 'PENDING_APPROVAL' AND NOT EXISTS (SELECT 1 FROM ACCT.JE_LINES_PENDING l WHERE l.je_id = h.je_id)) OR (h.status = 'APPROVED' AND h.approved_by = h.prepared_by)), 0, 0
+  UNION ALL SELECT 'SYS SoD conflicts: view vs independent recomputation from roles', (SELECT COUNT(*) FROM ADM.V_SOD_CONFLICTS), (SELECT COUNT(*) FROM ADM.APP_USERS u CROSS JOIN ADM.SOD_RULES s WHERE EXISTS (SELECT 1 FROM ADM.USER_ROLES ur JOIN ADM.APP_ROLES r ON r.app_role = ur.app_role WHERE ur.user_id = u.user_id AND CASE s.permission_a WHEN 'CAN_PREPARE_JE' THEN r.can_prepare_je WHEN 'CAN_ADMIN_USERS' THEN r.can_admin_users WHEN 'CAN_PLAN' THEN r.can_plan WHEN 'CAN_APPROVE_JE' THEN r.can_approve_je WHEN 'CAN_LOCK_VERSION' THEN r.can_lock_version ELSE FALSE END) AND EXISTS (SELECT 1 FROM ADM.USER_ROLES ur JOIN ADM.APP_ROLES r ON r.app_role = ur.app_role WHERE ur.user_id = u.user_id AND CASE s.permission_b WHEN 'CAN_PREPARE_JE' THEN r.can_prepare_je WHEN 'CAN_ADMIN_USERS' THEN r.can_admin_users WHEN 'CAN_PLAN' THEN r.can_plan WHEN 'CAN_APPROVE_JE' THEN r.can_approve_je WHEN 'CAN_LOCK_VERSION' THEN r.can_lock_version ELSE FALSE END)), 0
+  UNION ALL SELECT 'SYS assets with inconsistent status or disposal date', (SELECT COUNT(*) FROM FIN.FIXED_ASSETS WHERE (status = 'DISPOSED' AND disposal_date IS NULL) OR (status = 'IN_SERVICE' AND disposal_date IS NOT NULL)), 0, 0
+  UNION ALL SELECT 'SYS FA schedule: accumulated depreciation above cost', (SELECT COUNT(*) FROM FIN.FA_DEPRECIATION_SCHEDULE s JOIN FIN.FIXED_ASSETS a ON a.asset_id = s.asset_id WHERE s.accum_depr_usd > a.cost_usd + 0.005 OR ABS(a.cost_usd - s.accum_depr_usd - s.nbv_usd) > 0.005), 0, 0
+  UNION ALL SELECT 'SYS FA register depreciation = GL posted + unposted (all periods)', (SELECT SUM(register_depreciation_usd - gl_posted_usd - unposted_usd) FROM FIN.V_FA_RECON), 0, 0.01
+  UNION ALL SELECT 'SYS FA depreciation mapped to a GL account', (SELECT COUNT(*) FROM ADM.ACCOUNTS WHERE account_id = '6900'), 1, 0
+  UNION ALL SELECT 'SYS deferred revenue rollforward breaks (opening + billings + adj - recognized = closing; opening = prior closing)', (SELECT COUNT(*) FROM (SELECT period, opening_usd, closing_usd, billings_capacity_usd + adjustments_usd - recognized_from_deferred_usd + opening_usd AS calc, LAG(closing_usd) OVER (ORDER BY period) AS prior FROM ACCT.DEFERRED_REVENUE_ROLLFORWARD) x WHERE ABS(calc - closing_usd) > 0.02 OR (prior IS NOT NULL AND ABS(prior - opening_usd) > 0.02)), 0, 0
+  UNION ALL SELECT 'SYS deferred revenue Jan 2027 = billing-system prepaid balance', (SELECT closing_usd FROM ACCT.DEFERRED_REVENUE_ROLLFORWARD WHERE period = '2027-01-01'), (SELECT SUM(prepaid_balance_usd) FROM CORE.FCT_CAPACITY_BALANCES), 0.01
+  UNION ALL SELECT 'SYS RPO Jan 2027 = billing-system remaining commitment', (SELECT closing_rpo_usd FROM ACCT.RPO_ROLLFORWARD WHERE period = '2027-01-01'), (SELECT SUM(remaining_commit_usd) FROM CORE.FCT_CAPACITY_BALANCES), 0.01
+  UNION ALL SELECT 'SYS cRPO Jan 2027 = snapshot cRPO', (SELECT crpo_usd FROM ACCT.RPO_ROLLFORWARD WHERE period = '2027-01-01'), 19368322.10, 1
+  UNION ALL SELECT 'SYS RPO rollforward breaks', (SELECT COUNT(*) FROM ACCT.RPO_ROLLFORWARD WHERE ABS(opening_rpo_usd + new_bookings_usd - consumed_usd + adjustments_usd - closing_rpo_usd) > 0.02), 0, 0
+  UNION ALL SELECT 'SYS commitment consumed + remaining <> total', (SELECT COUNT(*) FROM FIN.V_COMMITMENT_BURN WHERE ABS(consumed_usd + remaining_usd - total_commit_usd) > 0.01), 0, 0
+  UNION ALL SELECT 'SYS plan allocation shares not summing to 1 per account x dept', (SELECT COUNT(*) FROM (SELECT account_id, dept_id FROM FIN.V_PLAN_ALLOC_MIX GROUP BY account_id, dept_id HAVING ABS(SUM(share) - 1) > 0.000001) x), 0, 0
+  UNION ALL SELECT 'SYS leavers still on the active roster or with term date before hire date', (SELECT COUNT(*) FROM FIN.EMPLOYEE_LEAVERS l WHERE l.term_date <= l.hire_date OR l.employee_id IN (SELECT employee_id FROM CORE.EMPLOYEES)), 0, 0
+  UNION ALL SELECT 'SYS budget allocated to region/cost center by actuals mix = budget total', (SELECT SUM(b.amount_usd * m.share) FROM CORE.FCT_BUDGET b JOIN FIN.V_PLAN_ALLOC_MIX m ON m.account_id = b.account_id AND m.dept_id = b.dept_id) - (SELECT SUM(amount_usd) FROM CORE.FCT_BUDGET), 0, 0.5
 )
 SELECT check_name, ROUND(actual, 4) AS actual, expected, CASE WHEN ABS(actual - expected) <= tol THEN 'PASS' ELSE 'FAIL' END AS result FROM checks;

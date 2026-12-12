@@ -1,0 +1,23 @@
+LEAVER_ID,EMPLOYEE_ID,DEPT_ID,COST_CENTER,REGION,JOB_TITLE,HIRE_DATE,TERM_DATE,REASON,VOLUNTARY
+LV-0001,EMP-X001,GA,GA-APAC,APAC,Recruiter,2021-03-22,2025-07-22,Resignation - new role,True
+LV-0002,EMP-X002,MARKETING,MARKETING-EMEA,EMEA,Marketing Manager,2021-06-05,2025-10-05,Resignation - new role,True
+LV-0003,EMP-X003,PROSERV,PROSERV-AMER,AMER,Implementation Engineer,2020-06-09,2025-03-09,Resignation - relocation,True
+LV-0004,EMP-X004,RND,RND-EMEA,EMEA,Software Engineer,2025-04-25,2026-01-25,Performance,False
+LV-0005,EMP-X005,RND,RND-EMEA,EMEA,Data Engineer,2022-04-16,2025-10-16,Resignation - compensation,True
+LV-0006,EMP-X006,RND,RND-APAC,APAC,Software Engineer,2023-04-26,2025-11-26,Resignation - compensation,True
+LV-0007,EMP-X007,SALES,SALES-APAC,APAC,Sales Development Rep,2024-02-04,2025-11-04,Resignation - compensation,True
+LV-0008,EMP-X008,SALES,SALES-AMER,AMER,Account Executive,2022-11-10,2025-05-10,Restructuring,False
+LV-0009,EMP-X009,SALES,SALES-EMEA,EMEA,Sales Development Rep,2024-08-23,2025-10-23,Retirement,True
+LV-0010,EMP-X010,SUPPORT,SUPPORT-AMER,AMER,Support Engineer,2022-09-19,2025-05-19,Resignation - new role,True
+LV-0011,EMP-X011,GA,GA-EMEA,EMEA,Recruiter,2024-04-04,2026-03-04,Retirement,True
+LV-0012,EMP-X012,GA,GA-EMEA,EMEA,Accountant,2024-02-17,2027-01-17,Resignation - new role,True
+LV-0013,EMP-X013,MARKETING,MARKETING-APAC,APAC,Content Marketer,2023-08-08,2026-09-08,Restructuring,False
+LV-0014,EMP-X014,PROSERV,PROSERV-AMER,AMER,Solutions Consultant,2025-09-12,2026-08-12,Resignation - relocation,True
+LV-0015,EMP-X015,RND,RND-EMEA,EMEA,Data Engineer,2024-06-23,2026-04-23,Resignation - new role,True
+LV-0016,EMP-X016,RND,RND-APAC,APAC,Software Engineer,2023-08-16,2027-01-16,Resignation - compensation,True
+LV-0017,EMP-X017,RND,RND-AMER,AMER,Data Engineer,2022-06-23,2027-01-23,Resignation - new role,True
+LV-0018,EMP-X018,SALES,SALES-APAC,APAC,Account Executive,2025-06-01,2026-03-01,Resignation - new role,True
+LV-0019,EMP-X019,SALES,SALES-APAC,APAC,Sales Development Rep,2026-02-20,2026-11-20,Performance,False
+LV-0020,EMP-X020,SALES,SALES-AMER,AMER,Account Executive,2024-07-07,2026-02-07,Resignation - compensation,True
+LV-0021,EMP-X021,SALES,SALES-APAC,APAC,Sales Development Rep,2025-04-07,2026-04-07,Resignation - new role,True
+LV-0022,EMP-X022,SUPPORT,SUPPORT-EMEA,EMEA,Support Engineer,2025-07-10,2026-08-10,Restructuring,False
