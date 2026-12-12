@@ -1,4 +1,4 @@
-"""Snowflake Jr. Planning - FP&A app modeled on Workday Adaptive Planning (Streamlit in Snowflake, synthetic data).
+"""Snowflake Jr. Finance & Accounting Suite - finance app modeled on Workday Adaptive Planning (Streamlit in Snowflake, synthetic data).
 
 Layout: global filters in the left sidebar (version, fiscal year, time, level, basis, currency) and Adaptive-style
 navigation: Reporting, Finance, Accounting, Admin, Assistant (one filter bar at the top, T.top_filters).
@@ -18,7 +18,7 @@ import streamlit as st
 import fpa_data as Q
 import theme as T
 
-st.set_page_config(page_title=T.APP_TITLE, layout="wide", initial_sidebar_state="auto")
+st.set_page_config(page_title=T.APP_TITLE_SHORT, layout="wide", initial_sidebar_state="auto")
 T.inject_css()
 
 LINE_ORDER = ["Product revenue", "Professional services revenue", "Cost of product revenue", "Cost of professional services",
@@ -332,7 +332,42 @@ def page_pnl():
         for lbl, num in (("Gross margin %", "Gross profit"), ("Operating margin %", "Operating income (loss)")):
             stmt.loc[stmt["Line"] == lbl, "FY%d" % f.fiscal_year] = stmt.loc[stmt["Line"] == num, "FY%d" % f.fiscal_year].iloc[0] / rev if rev else None
         cols = cols + ["FY%d" % f.fiscal_year]
-    T.render_grid(stmt, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", total_cols=cols[-1:], max_height=1400)
+    phone_compact = T.is_phone() and f.grain != "Year" and len(cols) > 4
+    if phone_compact and not st.toggle("Show the columns by %s" % f.grain.lower(), value=False, key="pnl_phone_cols",
+                                       help="Off: a compact view with the full-year total, the budget and the variance. On: every %s." % f.grain.lower()):
+        fycol = "FY%d" % f.fiscal_year
+        bud = None
+        if f.fiscal_year == 2027:
+            b = long_pnl("BUDGET_FY2027")
+            if not b.empty:
+                b = b[b["FY"] == 2027]
+                if f.dept:
+                    b = b[b["DEPT_ID"] == f.dept]
+                b = apply_basis(b, f.basis).assign(_c="Budget")
+                bud = statement(b, ["Budget"], show_accts) if not b.empty else None
+        comp = stmt[["Line", "_lvl", "_style", "_fmt", fycol]].copy()
+        show = [fycol]
+        if bud is not None and not bud.empty:
+            bmap = {(r["Line"], r["_lvl"]): r["Budget"] for _, r in bud.iterrows()}
+            comp["Budget"] = [bmap.get((r["Line"], r["_lvl"])) for _, r in comp.iterrows()]
+            var = []
+            for _, r in comp.iterrows():
+                bv = r["Budget"]
+                if r["_style"] == "hdr" or bv is None or pd.isna(bv) or pd.isna(r[fycol]):
+                    var.append(None)
+                elif r["_fmt"] == "pct":
+                    var.append(float(r[fycol]) - float(bv))
+                else:
+                    var.append(T.foot_var(r[fycol], bv))
+            comp["Var vs budget"] = var
+            show += ["Budget", "Var vs budget"]
+        T.render_grid(comp, "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", total_cols=[fycol], max_height=1400)
+        T.note("Compact phone view: full-year total%s. Variance = rounded %s minus rounded budget, in $K. Turn on the switch above for the columns by %s."
+               % (" with the FY2027 budget and the variance to it" if len(show) > 1 else "", f.version_label.lower(), f.grain.lower()))
+    else:
+        if len(cols) > 8 and not phone_compact:
+            T.note("The statement is wider than the screen: scroll sideways inside the table to see every month. The Line column stays pinned.")
+        T.render_grid(stmt, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", total_cols=cols[-1:], max_height=1400)
     csv = stmt.drop(columns=["_lvl", "_style", "_fmt"]).to_csv(index=False).encode()
     st.download_button("Export to CSV", csv, file_name="income_statement.csv", mime="text/csv")
 
@@ -691,14 +726,35 @@ def page_headcount():
             r = ros[ros["DEPT_ID"].isin(depts)].copy()
             r["Department"] = r["DEPT_ID"].map(T.DEPT_NAMES)
             masked = r["BASE_SALARY_USD"].isna().all()
-            r["Compensation"] = "Restricted" if masked else r["BASE_SALARY_USD"].map(lambda x: T.fmt_num(x, "$K", 1))
-            st.dataframe(r[["EMPLOYEE_ID", "EMPLOYEE_NAME", "Department", "JOB_TITLE", "JOB_LEVEL", "LOCATION", "START_DATE", "Compensation", "STATUS"]],
-                         hide_index=True, width="stretch", height=420,
-                         column_config={"EMPLOYEE_ID": "ID", "EMPLOYEE_NAME": "Name", "JOB_TITLE": "Role", "JOB_LEVEL": "Level",
-                                        "LOCATION": "Location", "START_DATE": st.column_config.DateColumn("Start date", format="MMM D, YYYY"),
-                                        "STATUS": "Status"})
             if masked:
+                r["Compensation"] = "Restricted"
+                st.dataframe(r[["EMPLOYEE_ID", "EMPLOYEE_NAME", "Department", "JOB_TITLE", "JOB_LEVEL", "LOCATION", "START_DATE", "Compensation", "STATUS"]],
+                             hide_index=True, width="stretch", height=420,
+                             column_config={"EMPLOYEE_ID": "ID", "EMPLOYEE_NAME": "Name", "JOB_TITLE": "Role", "JOB_LEVEL": "Level",
+                                            "LOCATION": "Location", "START_DATE": st.column_config.DateColumn("Start date", format="MMM D, YYYY"),
+                                            "STATUS": "Status"})
                 T.note("Individual compensation is masked by policy for this app's read-only role; plans use department totals.")
+            else:
+                # Same compensation columns and units as the Open requisitions table: base salary, annual loaded cost, SBC grant (all $K).
+                r["Annual loaded cost"] = r["BASE_SALARY_USD"] * (1 + r["BONUS_TARGET_PCT"]) * (1 + r["BENEFITS_LOAD_PCT"])
+                cols_ = ["EMPLOYEE_ID", "EMPLOYEE_NAME", "Department", "JOB_TITLE", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD",
+                         "JOB_LEVEL", "LOCATION", "START_DATE", "STATUS"]
+                cfg = {"EMPLOYEE_ID": "ID", "EMPLOYEE_NAME": "Name", "JOB_TITLE": "Role", "JOB_LEVEL": "Level", "LOCATION": "Location",
+                       "START_DATE": st.column_config.DateColumn("Start date", format="MMM D, YYYY"), "STATUS": "Status",
+                       "BASE_SALARY_USD": T.money_column("Base salary"), "Annual loaded cost": T.money_column("Annual loaded cost"),
+                       "SBC_GRANT_USD": T.money_column("SBC grant (4-yr)")}
+                if T.is_phone():
+                    ph = r[["EMPLOYEE_NAME", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]].copy()
+                    for c_ in ("BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"):
+                        ph[c_] = ph[c_].astype(float) / 1000.0
+                    T.scroll_table(ph.rename(columns={"EMPLOYEE_NAME": "Name", "BASE_SALARY_USD": "Base salary ($K)",
+                                                      "Annual loaded cost": "Loaded annual ($K)", "SBC_GRANT_USD": "SBC grant ($K)"}), height=460)
+                    with st.expander("All roster columns"):
+                        st.dataframe(T.to_k(r[cols_], ["BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]), hide_index=True, width="stretch", height=420, column_config=cfg)
+                else:
+                    st.dataframe(T.to_k(r[cols_], ["BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]), hide_index=True, width="stretch", height=420, column_config=cfg)
+                T.note("Annual loaded cost = base salary x (1 + bonus target %) x (1 + benefits load %), the same formula the requisitions use and the one behind "
+                       "people cost (salary, bonus, benefits). Amounts in $K, annual. Synthetic compensation.")
     with t3:
         if need(rq, "No open requisitions."):
             r = rq.copy()
@@ -1023,7 +1079,10 @@ def page_board_pack():
         d["YoY"] = d["YoY"].map(lambda v: T.fmt_pct(v) if v is not None and pd.notna(v) else "n/m")
         mrow = {"Line": "Operating margin (GAAP / non-GAAP)", "FY%d" % fy: "%s / %s" % (pct(g1["oi"], g1["rev"]), pct(n1["oi"], n1["rev"])), "FY%d" % (fy - 1): "%s / %s" % (pct(g0["oi"], g0["rev"]), pct(n0["oi"], n0["rev"])), "YoY": ""}
         d = pd.concat([d, pd.DataFrame([mrow])], ignore_index=True)
-        st.dataframe(d, hide_index=True, use_container_width=True)
+        if T.is_phone():
+            T.wrapped_table(d)
+        else:
+            st.dataframe(d, hide_index=True, use_container_width=True)
     with c2:
         T.card_title("Cash and balance sheet")
         if not fcd.empty:

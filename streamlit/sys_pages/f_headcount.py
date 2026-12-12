@@ -4,10 +4,11 @@ import pandas as pd
 import streamlit as st
 import theme as T
 import sys_ui as U
+import fpa_data as Q
 
 f = U.filter_bar("Finance", "Headcount detail", show_compare=False)
 e = T.run_query("SELECT r.employee_id, r.employee_name, r.dept_id, r.job_title, r.job_level, r.location, r.region, r.start_date AS hire_date, r.status, a.manager_id, a.cost_center, a.entity_id, "
-                "a.vp_owner, a.ramp_months, a.annual_quota_usd FROM FPA_LAB.CORE.V_HC_ROSTER r JOIN FPA_LAB.FIN.EMPLOYEE_ATTRIBUTES a ON a.employee_id = r.employee_id")
+                "a.vp_owner, a.ramp_months, a.annual_quota_usd, r.base_salary_usd, r.bonus_target_pct, r.benefits_load_pct, r.sbc_grant_usd FROM FPA_LAB.CORE.V_HC_ROSTER r JOIN FPA_LAB.FIN.EMPLOYEE_ATTRIBUTES a ON a.employee_id = r.employee_id")
 pc = T.run_query("SELECT dept_id, ending_headcount, people_cost_usd, annualized_cost_per_head FROM FPA_LAB.PLAN.V_HC_PEOPLE_COST WHERE version = 'ACTUAL' "
                  "AND period = (SELECT MAX(period) FROM FPA_LAB.PLAN.HC_MONTHLY WHERE version = 'ACTUAL')")
 reqs = T.run_query("SELECT req_id, dept_id, job_title, job_level, location, region, req_type, status, planned_start_month, base_salary_usd, bonus_target_pct, benefits_load_pct FROM FPA_LAB.PLAN.HC_OPEN_REQS ORDER BY planned_start_month, req_id")
@@ -92,5 +93,66 @@ with t[3]:
         U.table(lv_fy, hide_index=True, use_container_width=True, height=260)
         T.note("Leavers are former employees outside the active roster. Their pay is already inside the GL payroll totals, so the roster-to-GL tie-out is unchanged.")
 with t[4]:
-    U.table(e.drop(columns=["ONE", "LOCATION"]), hide_index=True, use_container_width=True, height=420, column_config=U.fmt_df(e, ["ANNUAL_QUOTA_USD"]))
-    T.note("Read through CORE.V_HC_ROSTER (the governed view; CORE.EMPLOYEES is not granted to anyone). Individual pay is masked for this role, so cost is shown from the department aggregates in PLAN.V_HC_PEOPLE_COST.")
+    ros = e.drop(columns=["ONE", "LOCATION"]).copy()
+    if ros["BASE_SALARY_USD"].isna().all():
+        U.table(ros.drop(columns=["BASE_SALARY_USD", "BONUS_TARGET_PCT", "BENEFITS_LOAD_PCT", "SBC_GRANT_USD"]), hide_index=True, use_container_width=True, height=420, column_config=U.fmt_df(ros, ["ANNUAL_QUOTA_USD"]))
+        T.note("Read through CORE.V_HC_ROSTER (the governed view; CORE.EMPLOYEES is not granted to anyone). Individual pay is masked for this role, so cost is shown from the department aggregates in PLAN.V_HC_PEOPLE_COST.")
+    else:
+        # Same compensation columns and units as the Open reqs table: base salary, annual loaded cost, SBC grant (all $K).
+        ros["Annual loaded cost"] = ros["BASE_SALARY_USD"] * (1 + ros["BONUS_TARGET_PCT"]) * (1 + ros["BENEFITS_LOAD_PCT"])
+        ros = ros.drop(columns=["BONUS_TARGET_PCT", "BENEFITS_LOAD_PCT"])
+        if T.is_phone():
+            comp = ros[["EMPLOYEE_NAME", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]].copy()
+            for c_ in ("BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"):
+                comp[c_] = comp[c_].astype(float) / 1000.0
+            T.scroll_table(comp.rename(columns={"EMPLOYEE_NAME": "Name", "BASE_SALARY_USD": "Base salary ($K)", "Annual loaded cost": "Loaded annual ($K)",
+                                                "SBC_GRANT_USD": "SBC grant ($K)"}), height=460)
+            with st.expander("All roster columns"):
+                U.table(ros, hide_index=True, use_container_width=True, height=420, column_config=U.fmt_df(ros, ["ANNUAL_QUOTA_USD", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]))
+        else:
+            front = ["EMPLOYEE_ID", "EMPLOYEE_NAME", "DEPT_ID", "JOB_TITLE", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]
+            ros = ros[front + [c_ for c_ in ros.columns if c_ not in front]]
+            U.table(ros, hide_index=True, use_container_width=True, height=420, column_config=U.fmt_df(ros, ["ANNUAL_QUOTA_USD", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]))
+        T.note("Read through CORE.V_HC_ROSTER. Compensation uses the same columns as the Open reqs table, in $K: base salary, annual loaded cost = base salary x (1 + bonus target %) x (1 + benefits load %), "
+               "and SBC grant. Annual loaded cost is the formula behind people cost (salary, bonus, benefits). Synthetic compensation.")
+    # Tie-out: roster plus requisitions against the people-cost model and the GL, for the same period.
+    rc = T.run_query("SELECT employee_id, dept_id, start_date, base_salary_usd, bonus_target_pct, benefits_load_pct FROM FPA_LAB.CORE.V_HC_ROSTER")
+    qc = T.run_query("SELECT req_id, dept_id, planned_start_month, base_salary_usd, bonus_target_pct, benefits_load_pct FROM FPA_LAB.PLAN.HC_OPEN_REQS")
+    hm = Q.hc_monthly()[["VERSION", "PERIOD", "DEPT_ID", "PEOPLE_COST_USD"]].copy()
+    gl = T.run_query("SELECT period, dept_id, SUM(amount_usd) AS gl_usd FROM FPA_LAB.ACCT.GL_DETAIL WHERE account_id IN ('6000','5100','5200') GROUP BY 1, 2")
+    if not rc.empty and rc["BASE_SALARY_USD"].notna().all() and not hm.empty:
+        rc["LOADED"] = rc["BASE_SALARY_USD"] * (1 + rc["BONUS_TARGET_PCT"]) * (1 + rc["BENEFITS_LOAD_PCT"])
+        if not qc.empty:
+            qc["LOADED"] = qc["BASE_SALARY_USD"] * (1 + qc["BONUS_TARGET_PCT"]) * (1 + qc["BENEFITS_LOAD_PCT"])
+        rc["START_DATE"] = pd.to_datetime(rc["START_DATE"])
+        if not qc.empty:
+            qc["PLANNED_START_MONTH"] = pd.to_datetime(qc["PLANNED_START_MONTH"])
+        hm["PERIOD"] = pd.to_datetime(hm["PERIOD"])
+        if not gl.empty:
+            gl["PERIOD"] = pd.to_datetime(gl["PERIOD"])
+        rows_ = []
+        for label, p, fut in (("Jan 2027 (month)", pd.Timestamp("2027-01-01"), False), ("FY2027 (12 months)", None, False),
+                              ("Jan 2028 (month, forecast)", pd.Timestamp("2028-01-01"), True), ("FY2028 (12 months, forecast)", None, True)):
+            months = [p] if p is not None else list(pd.date_range("2026-02-01" if not fut else "2027-02-01", "2027-01-01" if not fut else "2028-01-01", freq="MS"))
+            rr = qq = 0.0
+            for m_ in months:
+                me = m_ + pd.offsets.MonthEnd(0)
+                fac = 1 / 1.035 ** (2026 - m_.year)       # the model's salary-year factor
+                rr += rc[rc["START_DATE"] <= me]["LOADED"].sum() / 12 * fac
+                if fut and not qc.empty:
+                    qq += qc[qc["PLANNED_START_MONTH"] <= me]["LOADED"].sum() / 12 * fac
+            model = hm[(hm["PERIOD"].isin(months)) & (hm["VERSION"] == ("WORKING_FORECAST" if fut else "ACTUAL"))]["PEOPLE_COST_USD"].sum()
+            glv = gl[gl["PERIOD"].isin(months)]["GL_USD"].sum() if (not fut and not gl.empty) else None
+            rows_.append({"Period": label, "Roster cost": rr, "Requisition cost": qq, "Roster + reqs": rr + qq, "People-cost model": model,
+                          "Gap vs model": rr + qq - model, "GL people cost": glv, "Gap vs GL": (glv - (rr + qq)) if glv is not None else None})
+        tie = pd.DataFrame(rows_)
+        T.card_title("Tie-out: roster + requisition cost vs people cost and GL ($K)")
+        show_ = tie.copy()
+        for c_ in show_.columns[1:]:
+            show_[c_] = show_[c_].map(lambda v: "–" if v is None or pd.isna(v) else ("$0.0K" if round(float(v) / 1000.0, 1) == 0 else T.fmt_num(v, "$K", 1)))
+        if T.is_phone():
+            T.wrapped_table(show_)
+        else:
+            T.scroll_table(show_, height=220)
+        T.note("Roster and requisition cost = annual loaded cost / 12 per month, times the model's salary-year factor 1.035^(2026 - calendar year), summed over the people employed at each month end. "
+               "Requisitions count from Feb 2027 (FY2028 forecast) only. GL people cost = accounts 6000, 5100 and 5200; it exists for actuals only, and differs from the roster by monthly accrual true-ups.")

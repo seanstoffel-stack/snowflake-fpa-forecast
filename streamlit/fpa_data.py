@@ -31,7 +31,7 @@ Q_SCENARIO = "CALL FPA_LAB.PLAN.FORECAST_SCENARIO(?, ?, ?, ?, ?, ?)"
 Q_HC = ("SELECT version, period, fiscal_year, fiscal_quarter, dept_id, ending_headcount, hires, reqs_filled, "
         "people_cost_usd, sbc_run_rate_usd FROM FPA_LAB.PLAN.HC_MONTHLY")
 Q_ROSTER = ("SELECT employee_id, employee_name, dept_id, job_title, job_level, location, region, start_date, "
-            "base_salary_usd, sbc_grant_usd, status FROM FPA_LAB.CORE.V_HC_ROSTER")
+            "base_salary_usd, bonus_target_pct, benefits_load_pct, sbc_grant_usd, status FROM FPA_LAB.CORE.V_HC_ROSTER")
 Q_REQS = ("SELECT req_id, dept_id, job_title, job_level, location, region, status, planned_start_month, "
           "base_salary_usd, bonus_target_pct, benefits_load_pct, sbc_grant_usd FROM FPA_LAB.PLAN.HC_OPEN_REQS")
 Q_HIRES = "SELECT period, dept_id, fiscal_year, actual_hires, planned_hires FROM FPA_LAB.PLAN.V_HC_HIRES_VS_PLAN"

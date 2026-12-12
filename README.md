@@ -1,6 +1,10 @@
-# Snowflake FP&A Forecast: consumption-model plan + ML + Cortex AI
+# Snowflake Jr. Finance & Accounting Suite
 
-Author: Sean Stoffel, 20/20 Solutions ([2020solutions.ai](https://2020solutions.ai))
+*Planning, close, reconciliations, AP/AR and reporting on Snowflake.*
+
+Snowflake FP&A Forecast: consumption-model plan + ML + Cortex AI
+
+Author: Sean Stoffel (personal project)
 
 > **All data is synthetic.** "Snowflake Jr. (Demo)" is a fictional ~100-person company, modeled on the
 > consumption business model Snowflake describes in its public filings; all numbers are synthetic.
@@ -120,7 +124,7 @@ restructuring was already booked at the Q2 close, so it is in both forecasts and
 In the app: **Reports › Budget cases & forecasts** (views *Budget cases* and *Forecast vs prior forecast*, with a change waterfall),
 and every new version in the sidebar Version filter. Agent: verified queries `vq_budget_cases` and `vq_forecast_change_*`.
 
-## The app: Snowflake Jr. Planning (modeled on Workday Adaptive Planning)
+## The app: Snowflake Jr. Finance & Accounting Suite (modeled on Workday Adaptive Planning)
 `streamlit/fpa_app.py` (pages), `streamlit/theme.py` (shared CSS, number formatting, sidebar filters, report grids),
 `streamlit/fpa_data.py` (every query, cached; no SQL is ever shown in the UI).
 
@@ -226,7 +230,7 @@ policies need Enterprise. Cortex AI features need a payment method on trial acco
 1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). If you fork, change the GitHub owner in 00 and 02.
 2. Files `01` to `14` in order (including `09b` and `09c`) as **FPA_ADMIN** (each starts with `USE ROLE`).
    If the repo is private, upload `data/` to `@FPA_LAB.RAW.LANDING` in Snowsight instead of the Git steps.
-3. Open **Projects › Streamlit › FP&A Copilot (Snowflake Jr. Planning)**.
+3. Open **Projects › Streamlit › FP&A Copilot (Snowflake Jr. Finance & Accounting Suite)**.
 4. `sql/99_teardown.sql` removes everything.
 
 Local: `python3 scripts/generate_data.py` (rebuild CSVs), `python3 scripts/verify_local.py` (expected
@@ -247,7 +251,7 @@ numbers), `python3 -m unittest discover -s snowpark -p 'test_*.py'` (model and a
 1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). If you fork, change the GitHub owner in 00 and 02.
 2. Files `01` to `14` in order (including `09b` and `09c`) as **FPA_ADMIN** (each starts with `USE ROLE`).
    If the repo is private, upload `data/` to `@FPA_LAB.RAW.LANDING` in Snowsight instead of the Git steps.
-3. Open **Projects › Streamlit › FP&A Copilot (Snowflake Jr. Planning)**.
+3. Open **Projects › Streamlit › FP&A Copilot (Snowflake Jr. Finance & Accounting Suite)**.
 4. `sql/99_teardown.sql` removes everything.
 
 Local: `python3 scripts/generate_data.py` (rebuild CSVs), `python3 scripts/verify_local.py` (expected

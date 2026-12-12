@@ -23,7 +23,9 @@ from typing import Iterable, Optional, Sequence
 import pandas as pd
 import streamlit as st
 
-APP_TITLE = "Snowflake Jr. Planning"
+APP_TITLE = "Snowflake Jr. Finance & Accounting Suite"
+APP_TITLE_SHORT = "Snowflake Jr. F&A Suite"   # phone header and browser tab
+APP_TAGLINE = "Planning, close, reconciliations, AP/AR and reporting on Snowflake."
 COMPANY = "Snowflake Jr. (Demo)"
 
 # ---------------------------------------------------------------- colors (navy / blue on white and light grey)
@@ -252,6 +254,11 @@ h3 { font-size: 1.05rem; margin-top: .6rem; }
 .sj-appbar { position: fixed; top: 0; left: 0; right: 0; height: 3rem; z-index: 1000100; display: flex; align-items: center;
   padding: 0 1.2rem 0 3.4rem; background: transparent; color: #FFFFFF; font-size: 0.95rem; pointer-events: none; white-space: nowrap; overflow: hidden; }
 .sj-appbar b { font-weight: 700; letter-spacing: .02em; }
+.sj-appbar .sj-name-short { display: none; }
+/* Desktop with the page menu open: start the app bar after the sidebar, so the longer product name is not drawn over it. */
+@media (min-width: 641px) {
+  body:has([data-testid="stSidebar"][aria-expanded="true"]) .sj-appbar { padding-left: 17rem; }
+}
 .sj-appbar .sj-dot { color: %(SKY)s; margin: 0 .55rem; }
 .sj-appbar .sj-tag { margin-left: .8rem; font-size: .72rem; background: rgba(255,255,255,.14); padding: 2px 8px; border-radius: 10px; }
 .sj-title { display: flex; align-items: baseline; gap: .8rem; border-bottom: 1px solid %(BORDER)s; padding-bottom: .4rem; margin-bottom: .8rem; }
@@ -268,7 +275,16 @@ h3 { font-size: 1.05rem; margin-top: .6rem; }
 .sj-card-title { font-weight: 650; color: %(NAVY)s; font-size: .95rem; margin: .4rem 0 .2rem 0; }
 .sj-note { color: %(AXIS)s; font-size: .78rem; }
 .sj-empty { border: 1px dashed %(BORDER)s; border-radius: 6px; padding: 1.2rem; color: %(GREY)s; text-align: center; background: %(LIGHT)s; }
-.sj-grid-wrap { overflow-x: auto; border: 1px solid %(BORDER)s; border-radius: 6px; margin-bottom: .8rem; }
+.sj-grid-wrap { overflow: auto; border: 1px solid %(BORDER)s; border-radius: 6px; margin-bottom: .8rem; }
+table.sj-grid td:first-child, table.sj-grid th:first-child { position: sticky; left: 0; z-index: 1; }
+table.sj-grid td:first-child { background: #FFFFFF; }
+table.sj-grid th:first-child { z-index: 3; }
+table.sj-grid.wrap td:first-child { position: static; }
+table.sj-grid.scroll th, table.sj-grid.scroll td { text-align: left; white-space: nowrap; vertical-align: top; }
+table.sj-grid.scroll td.num, table.sj-grid.scroll th.num { text-align: right; }
+table.sj-grid.scroll td.long, table.sj-grid.scroll th.long { white-space: normal; min-width: 220px; max-width: 380px; }
+table.sj-grid.scroll td:first-child { position: static; }
+table.sj-grid.scroll th:first-child { left: auto; min-width: 0; z-index: 2; }
 table.sj-grid { border-collapse: collapse; width: 100%%; font-size: .82rem; font-variant-numeric: tabular-nums; }
 table.sj-grid th { position: sticky; top: 0; background: %(NAVY)s; color: #FFFFFF; font-weight: 600; text-align: right;
   padding: .45rem .6rem; white-space: nowrap; border-right: 1px solid rgba(255,255,255,.12); }
@@ -297,7 +313,8 @@ div[data-testid="stExpander"] details { border-color: %(BORDER)s; }
 @media (max-width: 640px) {
   .block-container { padding-left: .8rem !important; padding-right: .8rem !important; padding-top: 4.1rem !important; }
   .sj-appbar { font-size: .85rem; padding-right: .6rem; height: 3.75rem; }
-  .sj-appbar .sj-dot, .sj-appbar .sj-sub, .sj-appbar .sj-tag { display: none; }
+  .sj-appbar .sj-dot, .sj-appbar .sj-sub, .sj-appbar .sj-tag, .sj-appbar .sj-name-full { display: none; }
+  .sj-appbar .sj-name-short { display: inline; }
   .sj-title { flex-wrap: wrap; gap: .1rem .6rem; }
   .sj-title h1 { font-size: 1.2rem; }
   .sj-title .sj-ctx { margin-left: 0; flex-basis: 100%%; }
@@ -309,6 +326,13 @@ div[data-testid="stExpander"] details { border-color: %(BORDER)s; }
   table.sj-grid td, table.sj-grid th { padding-left: .4rem; padding-right: .4rem; }
   table.sj-grid td:first-child, table.sj-grid th:first-child { position: sticky; left: 0; background: #FFFFFF; z-index: 1; }
   table.sj-grid th:first-child { background: %(NAVY)s; z-index: 2; }
+  /* Phone: the pinned Line / account column is capped at about 45%% of the screen and long names wrap, so the value columns are visible
+     without scrolling. Without the cap the column grows to the longest account name and fills the whole phone width. */
+  table.sj-grid:not(.scroll) td:first-child, table.sj-grid:not(.scroll) th:first-child { width: 44vw; min-width: 44vw; max-width: 44vw; white-space: normal; overflow-wrap: break-word; word-break: normal; line-height: 1.25; }
+  /* ...and narrow enough that the compact phone view (full-year total, budget, variance) fits without sideways scrolling down to 375px. */
+  table.sj-grid:not(.scroll) td:first-child, table.sj-grid:not(.scroll) th:first-child { width: 34vw; min-width: 34vw; max-width: 34vw; }
+  table.sj-grid:not(.scroll) td:first-child { font-size: .78rem; }
+  table.sj-grid:not(.scroll) td { padding-top: .42rem; padding-bottom: .42rem; }
   .stTabs [data-baseweb="tab"] { padding: .35rem .6rem; font-size: .8rem; }
   div[data-testid="stMetric"] { padding: .4rem .5rem; }
 }
@@ -323,6 +347,36 @@ def is_phone() -> bool:
     except Exception:
         return False
     return any(k in ua for k in ("iphone", "android", "mobile", "ipod"))
+
+
+def scroll_table(df: pd.DataFrame, height: int = 420, **_ignored) -> None:
+    """wide tables render as an HTML table inside a container that scrolls sideways and up/down (scrollbars stay on screen),
+    long text wraps, numbers are right-aligned and True/False show as check marks. Replaces st.dataframe on the wide admin and ops tables."""
+    if df is None or df.empty:
+        empty_state()
+        return
+    def cell(v):
+        if v is None or (not isinstance(v, (str, bool)) and pd.isna(v)):
+            return "–"
+        if isinstance(v, bool) or type(v).__name__ == "bool_":
+            return "✓" if v else "✗"
+        if isinstance(v, (int, float)) or type(v).__name__.startswith(("int", "float")):
+            f = float(v)
+            if f == int(f):
+                return "{:,.0f}".format(f)
+            return "{:,.1f}".format(f) if abs(f) >= 100 else "{:,.3f}".format(f).rstrip("0").rstrip(".")
+        if hasattr(v, "isoformat"):
+            return v.isoformat()[:19].replace("T", " ").replace(" 00:00:00", "")
+        return str(v)
+    cols = list(df.columns)
+    num = {c: pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c]) for c in cols}
+    cells = [[cell(v) for v in r] for r in df.itertuples(index=False, name=None)]
+    cls = {c: "num" if num[c] else ("long" if max((len(r[i]) for r in cells), default=0) > 44 else "") for i, c in enumerate(cols)}
+    head = "".join('<th class="%s">%s</th>' % (cls[c], html.escape(str(c))) for c in cols)
+    body = "".join("<tr>%s</tr>" % "".join('<td class="%s">%s</td>' % (cls[c], html.escape(v)) for c, v in zip(cols, r)) for r in cells)
+    st.markdown('<div class="sj-grid-wrap" style="max-height:%dpx"><table class="sj-grid scroll"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>'
+                % (height, head, body), unsafe_allow_html=True)
+
 
 
 def wrapped_table(df: pd.DataFrame) -> None:
@@ -346,8 +400,8 @@ def page_nav(nav: dict) -> None:
 
 def inject_css() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
-    st.markdown('<div class="sj-appbar"><b>%s</b><span class="sj-dot">|</span><span class="sj-sub">Planning &amp; Operations</span>'
-                '<span class="sj-tag">synthetic data</span></div>' % html.escape(APP_TITLE), unsafe_allow_html=True)
+    st.markdown('<div class="sj-appbar"><b class="sj-name-full">%s</b><b class="sj-name-short">%s</b><span class="sj-dot">|</span><span class="sj-sub">%s</span>'
+                '<span class="sj-tag">synthetic data</span></div>' % (html.escape(APP_TITLE), html.escape(APP_TITLE_SHORT), html.escape(APP_TAGLINE)), unsafe_allow_html=True)
 
 
 def page_header(title: str, section: str = "", context: str = "") -> None:

@@ -144,6 +144,19 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
     cfg = {c: st.column_config.NumberColumn(c, format="localized") for c in cols + ["Total", "Compare", "Variance"] if c in show}
     if fav: cfg["Variance"] = st.column_config.NumberColumn("Fav / (unfav)", format="localized")
     cfg["Line"] = st.column_config.TextColumn("Line (%s)" % ("heads" if unit == "count" else "$K"), width="large")
+    if T.is_phone():
+        # Phone: the dataframe gave the wide "Line" column the whole screen, hiding every number. Show a wrapping HTML table instead and pick the drill row below.
+        T.scroll_table(show, height=520)
+        st.caption("Rows are rollup subtotals of the rows beneath them. Scroll sideways inside the table to see every column.")
+        pick = st.selectbox("Drill into a row (transactions)", ["(none)"] + list(dict.fromkeys(show["Line"].astype(str).str.strip())), key=key + "_pick")
+        if pick == "(none)":
+            return None, None
+        r = t.iloc[list(show["Line"].astype(str).str.strip()).index(pick)]
+        colpick = st.selectbox("Drill column", ["Total"] + cols, key=key + "_c")
+        cell = r["Total"] if colpick == "Total" else r[colpick]
+        node = {l: r[l] for l in levels[:r["_lv"] + 1]}
+        node["_cell"] = float(cell)
+        return node, colpick
     ev = st.dataframe(show, hide_index=True, use_container_width=True, column_config=cfg, on_select="rerun", selection_mode="single-row",
                       key=key + "_t", height=min(38 + 35 * len(show), 560))
     sel = ev.selection.rows if ev and hasattr(ev, "selection") else []
