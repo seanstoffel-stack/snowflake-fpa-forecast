@@ -6,7 +6,7 @@ import sys_ui as U
 T.page_header("Version management", "Admin", "Create · copy · lock · unlock")
 user = U.acting_user()
 v = T.run_query("SELECT * FROM FPA_LAB.ADM.VERSIONS ORDER BY version_id")
-st.dataframe(v, hide_index=True, use_container_width=True)
+U.table(v, hide_index=True, use_container_width=True)
 c1, c2 = st.columns(2)
 with c1:
     T.card_title("Lock or unlock")
@@ -24,4 +24,4 @@ with c2:
     if st.button("Create", key="mv_create"):
         r = U.write("VERSION_CREATE", {"user": user, "version": name, "copy_from": src}); (st.success if r.get("ok") else st.error)("Created." if r.get("ok") else r.get("reason"))
 T.card_title("Version audit log")
-st.dataframe(T.run_query("SELECT * FROM FPA_LAB.ADM.AUDIT_LOG WHERE object_type = 'VERSION' ORDER BY event_ts DESC"), hide_index=True, use_container_width=True)
+U.table(T.run_query("SELECT * FROM FPA_LAB.ADM.AUDIT_LOG WHERE object_type = 'VERSION' ORDER BY event_ts DESC"), hide_index=True, use_container_width=True)

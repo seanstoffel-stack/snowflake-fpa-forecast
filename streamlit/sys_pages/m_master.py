@@ -12,4 +12,4 @@ for tab, (sql, note) in zip(t, [("SELECT * FROM FPA_LAB.ADM.ACCOUNTS ORDER BY so
     with tab:
         df = T.run_query(sql)
         T.note(note + " Changes go through the change log; master data is maintained by FINANCE_ADMIN.")
-        st.dataframe(df, hide_index=True, use_container_width=True, height=520)
+        U.table(df, hide_index=True, use_container_width=True, height=520)

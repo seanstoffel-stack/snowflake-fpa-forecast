@@ -19,21 +19,28 @@ cmp_df = None
 tgt = U.COMPARE.get(f["compare"])
 if tgt and not df.empty:
     ids = U.dept_ids(f) or ["__none__"]
+    mixf, mixp = "", []
+    for k, col in (("region", "m.region"), ("entity", "m.entity_id"), ("cc", "m.cost_center")):
+        if f[k] != U.ALL: mixf += f" AND {col} = ?"; mixp.append(f[k])
     if tgt == "PRIOR_YEAR":
-        s, e = (pd.Timestamp(f["start"]) - pd.DateOffset(years=1)).strftime("%Y-%m-%d"), (pd.Timestamp(f["end"]) - pd.DateOffset(years=1)).strftime("%Y-%m-%d")
-        src, pp = "SELECT period, account_id, dept_id, amount_usd FROM FPA_LAB.CORE.FCT_GL_ACTUALS WHERE period BETWEEN ? AND ?", [s, e]
-    elif tgt == "BUDGET_FY2027":
-        src, pp = "SELECT period, account_id, dept_id, amount_usd FROM FPA_LAB.CORE.FCT_BUDGET WHERE period BETWEEN ? AND ?", [f["start"], f["end"]]
+        sh = lambda x: (pd.Timestamp(x) - pd.DateOffset(years=1)).strftime("%Y-%m-%d")
+        f2 = dict(f, start=sh(f["start"]), end=sh(f["end"]))
+        w2, p2 = U.gl_where(f2, "x")
+        q = ("SELECT a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, x.dept_id AS dept, SUM(x.amount_usd) AS amount_usd "
+             f"FROM FPA_LAB.ACCT.GL_DETAIL x JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = x.account_id WHERE {w2}{extra} GROUP BY 1, 2, 3, 4")
+        c = T.run_query(q, p2)
     else:
-        src, pp = "SELECT period, account_id, dept_id, amount_usd FROM FPA_LAB.CORE.FCT_PLAN_VERSIONS WHERE version = ? AND period BETWEEN ? AND ?", [tgt, f["start"], f["end"]]
-    c = T.run_query("SELECT a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, x.dept_id AS dept, SUM(x.amount_usd) AS amount_usd "
-                    f"FROM ({src}) x JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = x.account_id WHERE x.dept_id IN ({','.join('?' * len(ids))}) GROUP BY 1, 2, 3, 4", pp + ids)
+        if tgt == "BUDGET_FY2027": src, pp = "SELECT period, account_id, dept_id, amount_usd FROM FPA_LAB.CORE.FCT_BUDGET WHERE period BETWEEN ? AND ?", [f["start"], f["end"]]
+        else: src, pp = "SELECT period, account_id, dept_id, amount_usd FROM FPA_LAB.CORE.FCT_PLAN_VERSIONS WHERE version = ? AND period BETWEEN ? AND ?", [tgt, f["start"], f["end"]]
+        c = T.run_query("SELECT a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, x.dept_id AS dept, SUM(x.amount_usd * m.share) AS amount_usd "
+                        f"FROM ({src}) x JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = x.account_id JOIN FPA_LAB.FIN.V_PLAN_ALLOC_MIX m ON m.account_id = x.account_id AND m.dept_id = x.dept_id "
+                        f"WHERE x.dept_id IN ({','.join('?' * len(ids))}){mixf}{extra} GROUP BY 1, 2, 3, 4", pp + ids + mixp)
     if not c.empty:
         c["STATEMENT_LINE"] = c["SORT_ORDER"].map(lambda s: "%02d" % (int(s) // 10)) + " " + c["STATEMENT_LINE"]
         cmp_df = c
 cm = T.run_query("SELECT account_id, dept_id FROM FPA_LAB.ADM.COMMENTS WHERE status = 'OPEN'")
 ck = set(cm["ACCOUNT_ID"].dropna().astype(str)) | set(cm["DEPT_ID"].dropna().astype(str)) if not cm.empty else set()
-st.caption("Sign convention: amounts as booked (revenue and costs positive). Comparison: %s%s." % (f["compare"], "; budget and forecasts are planned at account x department, so region, entity and cost-center filters apply to actuals only" if tgt else ""))
+st.caption("Sign convention: amounts as booked (revenue and costs positive). Comparison: %s. Budget and forecasts are planned at account x department and allocated to region, entity and cost center by the FY2027 actuals mix (FIN.V_PLAN_ALLOC_MIX), so those filters apply to them too; the allocated cells always add back to the plan total." % f["compare"])
 node, col = U.explorer(df.dropna(subset=["COL"]) if not df.empty else df, ["STATEMENT_LINE", "ACCOUNT", "DEPT"], "COL", "AMOUNT_USD", "rs", compare=cmp_df, depth_default=1, comment_keys=ck)
 if node:
     T.card_title("Transactions behind the selected cell")
@@ -46,5 +53,5 @@ if node:
     if col != "Total" and not det.empty:
         det = det[U.period_col(det, f) == col]
     U.tie_badge(float(det["AMOUNT_USD"].sum()) if not det.empty else 0.0, node["_cell"])
-    st.dataframe(det, hide_index=True, use_container_width=True, height=320, column_config=U.fmt_df(det, ["AMOUNT_USD"]))
+    U.table(det, hide_index=True, use_container_width=True, height=320, column_config=U.fmt_df(det, ["AMOUNT_USD"]))
     U.comments_panel(user, f["version"], None, node.get("ACCOUNT", " ").split(" ")[0] or None, node.get("DEPT"), "rs_cm")

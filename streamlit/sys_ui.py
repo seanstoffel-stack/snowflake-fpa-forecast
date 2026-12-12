@@ -10,7 +10,7 @@ import theme as T
 
 ALL = "All"
 GRAINS = ["Month", "Quarter", "Year", "YTD", "QTD", "TTM"]
-COMPARE = {"vs budget": "BUDGET_FY2027", "vs prior forecast": "FCST_Q3_FY2027", "vs prior year": "PRIOR_YEAR", "none": None}
+COMPARE = T.COMPARE
 
 
 def dims() -> Dict[str, pd.DataFrame]:
@@ -26,34 +26,10 @@ def _periods() -> List[str]:
 
 
 def filter_bar(section: str, title: str, show_compare: bool = True) -> dict:
-    """Renders the page title plus the global filter bar. Values persist in st.session_state['sys_f']."""
-    d = dims()
-    f = st.session_state.setdefault("sys_f", {"dept_group": ALL, "rollup": ALL, "vp": ALL, "region": ALL, "entity": ALL, "cc": ALL, "dept": ALL,
-                                              "version": "ACTUAL", "grain": "Quarter", "start": "2026-02-01", "end": "2027-01-01", "compare": "vs budget"})
+    """Page title for the new pages. The filters themselves live in the single top bar (T.top_filters); this returns their current values."""
+    f = st.session_state.get("sys_f") or {"dept_group": ALL, "rollup": ALL, "vp": ALL, "region": ALL, "entity": ALL, "cc": ALL, "dept": ALL, "version": "ACTUAL",
+                                         "grain": "Quarter", "start": "2026-02-01", "end": "2027-01-01", "compare": "vs budget"}
     T.page_header(title, section, "%s · %s · %s to %s" % (f["version"], f["grain"], f["start"][:7], f["end"][:7]))
-    dep = d["dept"]
-    def opts(col, df=dep): return [ALL] + (sorted(df[col].dropna().unique().tolist()) if not df.empty and col in df else [])
-    with st.container(border=True):
-        c = st.columns(7)
-        f["dept_group"] = c[0].selectbox("Department group", opts("DEPT_GROUP"), index=opts("DEPT_GROUP").index(f["dept_group"]) if f["dept_group"] in opts("DEPT_GROUP") else 0, key="fb_dg")
-        f["rollup"] = c[1].selectbox("External rollup", opts("EXTERNAL_ROLLUP"), index=opts("EXTERNAL_ROLLUP").index(f["rollup"]) if f["rollup"] in opts("EXTERNAL_ROLLUP") else 0, key="fb_ro")
-        f["vp"] = c[2].selectbox("VP owner", opts("VP_OWNER"), index=opts("VP_OWNER").index(f["vp"]) if f["vp"] in opts("VP_OWNER") else 0, key="fb_vp")
-        f["dept"] = c[3].selectbox("Department", opts("DEPT_ID"), index=opts("DEPT_ID").index(f["dept"]) if f["dept"] in opts("DEPT_ID") else 0, key="fb_dp")
-        regs = [ALL, "AMER", "EMEA", "APAC"]
-        f["region"] = c[4].selectbox("Region", regs, index=regs.index(f["region"]), key="fb_rg")
-        ents = opts("ENTITY_ID", d["ent"])
-        f["entity"] = c[5].selectbox("Entity", ents, index=ents.index(f["entity"]) if f["entity"] in ents else 0, key="fb_en")
-        ccs = opts("COST_CENTER", d["cc"])
-        f["cc"] = c[6].selectbox("Cost center", ccs, index=ccs.index(f["cc"]) if f["cc"] in ccs else 0, key="fb_cc")
-        c = st.columns([2, 2, 3, 2])
-        vers = d["ver"]["VERSION_ID"].tolist() if not d["ver"].empty else ["ACTUAL"]
-        f["version"] = c[0].selectbox("Version / scenario", vers, index=vers.index(f["version"]) if f["version"] in vers else 0, key="fb_ve")
-        f["grain"] = c[1].selectbox("Grain", GRAINS, index=GRAINS.index(f["grain"]), key="fb_gr")
-        ps = _periods()
-        f["start"], f["end"] = c[2].select_slider("Period range", ps, value=(f["start"], f["end"]), format_func=lambda s: pd.Timestamp(s).strftime("%b %Y"), key="fb_pr")
-        if show_compare:
-            ks = list(COMPARE)
-            f["compare"] = c[3].selectbox("Comparison", ks, index=ks.index(f["compare"]), key="fb_cp")
     return f
 
 
@@ -199,3 +175,15 @@ def fmt_df(df: pd.DataFrame, money: Sequence[str] = (), unit="$") -> dict:
 def esc(text: str) -> str:
     """Escape $ so Streamlit markdown does not render it as LaTeX."""
     return str(text).replace("$", "\\$")
+
+
+def table(df, *a, **k):
+    """st.dataframe with date columns shown as YYYY-MM-DD (no midnight timestamps)."""
+    if isinstance(df, pd.DataFrame):
+        df = df.copy()
+        for c in df.columns:
+            if pd.api.types.is_datetime64_any_dtype(df[c]):
+                df[c] = df[c].dt.strftime("%Y-%m-%d")
+            elif df[c].dtype == object and len(df) and hasattr(df[c].iloc[0], "isoformat") and not isinstance(df[c].iloc[0], str):
+                df[c] = df[c].map(lambda v: v.isoformat()[:10] if hasattr(v, "isoformat") else v)
+    return st.dataframe(df, *a, **k)

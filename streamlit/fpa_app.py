@@ -1,7 +1,7 @@
 """Snowflake Jr. Planning - FP&A app modeled on Workday Adaptive Planning (Streamlit in Snowflake, synthetic data).
 
 Layout: global filters in the left sidebar (version, fiscal year, time, level, basis, currency) and Adaptive-style
-navigation: Dashboards, Reports, Sheets, Planning, Assistant, plus an Operations group for any pages in streamlit/ops_pages/.
+navigation: Reporting, Finance, Accounting, Admin, Assistant (one filter bar at the top, T.top_filters).
 
 Security: runs with the app owner's read-only role (FPA_APP). Queries use bind parameters (fpa_data.py); no SQL,
 tracebacks or debug output is shown; the app never writes data (what-ifs are session-only).
@@ -972,8 +972,86 @@ def page_agent():
         st.rerun()
 
 
+def page_board_pack():
+    f = T.get_filters()
+    T.page_header("Board pack", "Reporting", ctx(f))
+    fy = f.fiscal_year
+    act, fcst = long_pnl("ACTUAL"), long_pnl("FORECAST_BASE")
+    if not need(act, "Financial data is not loaded yet. Run the setup scripts through sql/14."):
+        return
+    allv = pd.concat([act, fcst], ignore_index=True)
+    cur, prev = allv[allv["FY"] == fy], allv[allv["FY"] == fy - 1]
+    g1, g0 = totals(apply_basis(cur, "GAAP")), totals(apply_basis(prev, "GAAP"))
+    n1, n0 = totals(apply_basis(cur, "NON_GAAP")), totals(apply_basis(prev, "NON_GAAP"))
+    kpi, fcd = Q.kpi_annual(), Q.forecast()
+    ver = "ACTUAL" if fy <= 2027 else "FORECAST_BASE"
+    k = kpi[(kpi["FISCAL_YEAR"] == fy) & (kpi["VERSION"] == ver)] if not kpi.empty else kpi
+    k = k.iloc[0] if not k.empty else None
+    u = f.unit
+    def pct(a, b): return T.fmt_pct(a / b) if b else "–"
+    T.card_title("Key business metrics (10-K style) · FY%d%s" % (fy, "" if fy <= 2027 else " forecast"))
+    T.kpi_tiles([
+        {"label": "Total revenue", "value": T.fmt_num(g1["rev"], u), "delta": "%s YoY" % T.fmt_pct(g1["rev"] / g0["rev"] - 1) if g0["rev"] else "", "good": g1["rev"] >= g0["rev"]},
+        {"label": "Product revenue", "value": T.fmt_num(g1["prod"], u), "delta": "%s YoY" % T.fmt_pct(g1["prod"] / g0["prod"] - 1) if g0["prod"] else "", "good": g1["prod"] >= g0["prod"]},
+        {"label": "Net revenue retention", "value": T.fmt_pct(k["NRR"], 0) if k is not None and pd.notna(k["NRR"]) else "–"},
+        {"label": "Customers > $1M TTM", "value": T.fmt_count(k["CUSTOMERS_1M"]) if k is not None and pd.notna(k["CUSTOMERS_1M"]) else "–"},
+        {"label": "Forbes G2000 customers", "value": T.fmt_count(k["G2000_CUSTOMERS"]) if k is not None and pd.notna(k["G2000_CUSTOMERS"]) else "–"},
+        {"label": "RPO", "value": T.fmt_num(k["RPO_USD"], u) if k is not None and pd.notna(k["RPO_USD"]) else "–"},
+        {"label": "Current RPO", "value": T.fmt_num(k["CRPO_USD"], u) if k is not None and pd.notna(k["CRPO_USD"]) else "–"},
+        {"label": "Product GM, GAAP", "value": pct(g1["pgp"], g1["prod"])},
+        {"label": "Product GM, non-GAAP", "value": pct(n1["pgp"], n1["prod"])},
+    ])
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        T.card_title("P&L summary: FY%d vs FY%d" % (fy, fy - 1))
+        rows = []
+        for lbl, key, sign in (("Product revenue", "prod", 1), ("Total revenue", "rev", 1), ("Gross profit", "gp", 1), ("Operating expenses", "opx", 1), ("Operating income (GAAP)", "oi", 1)):
+            rows.append({"Line": lbl, "FY%d" % fy: g1[key], "FY%d" % (fy - 1): g0[key], "YoY": (g1[key] / g0[key] - 1) if g0[key] and g0[key] > 0 and g1[key] > 0 else None})
+        rows.append({"Line": "Operating income (non-GAAP)", "FY%d" % fy: n1["oi"], "FY%d" % (fy - 1): n0["oi"], "YoY": (n1["oi"] / n0["oi"] - 1) if n0["oi"] > 0 and n1["oi"] > 0 else None})
+        d = pd.DataFrame(rows)
+        for c in ("FY%d" % fy, "FY%d" % (fy - 1)):
+            d[c] = d[c].map(lambda v: T.fmt_num(v, u))
+        d["YoY"] = d["YoY"].map(lambda v: T.fmt_pct(v) if v is not None and pd.notna(v) else "n/m")
+        mrow = {"Line": "Operating margin (GAAP / non-GAAP)", "FY%d" % fy: "%s / %s" % (pct(g1["oi"], g1["rev"]), pct(n1["oi"], n1["rev"])), "FY%d" % (fy - 1): "%s / %s" % (pct(g0["oi"], g0["rev"]), pct(n0["oi"], n0["rev"])), "YoY": ""}
+        d = pd.concat([d, pd.DataFrame([mrow])], ignore_index=True)
+        st.dataframe(d, hide_index=True, use_container_width=True)
+    with c2:
+        T.card_title("Cash and balance sheet")
+        if not fcd.empty:
+            fy_c = fcd[fcd["FISCAL_YEAR"] == max(fy, 2028)]
+            cash = fy_c.sort_values("PERIOD")["ENDING_CASH"].iloc[-1] if not fy_c.empty else None
+            T.kpi_tiles([{"label": "Ending cash (FY%d forecast)" % max(fy, 2028), "value": T.fmt_num(cash, u) if cash is not None else "–"},
+                         {"label": "Free cash flow (FY%d forecast)" % max(fy, 2028), "value": T.fmt_num(fy_c["FREE_CASH_FLOW"].sum(), u)},
+                         {"label": "Deferred revenue", "value": T.fmt_num(k["DEFERRED_REVENUE_USD"], u) if k is not None and pd.notna(k["DEFERRED_REVENUE_USD"]) else "–"},
+                         {"label": "Opening cash (Jan 2027)", "value": T.fmt_num(30000000, u)}])
+            ch = alt.Chart(fcd.assign(Value=fcd["ENDING_CASH"] / T.UNITS[u])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
+                x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("Value:Q", title="Ending cash " + u, axis=alt.Axis(format=T.axis_format(u))))
+            T.show_chart(ch, 200)
+    T.card_title("Outlook: FY2028 working forecast (guidance-style, model range from the 90% interval)")
+    ml = Q.ml_vs_plan()
+    f28 = fcd[fcd["FISCAL_YEAR"] == 2028] if not fcd.empty else fcd
+    if not f28.empty:
+        fc28 = totals(apply_basis(fcst[fcst["FY"] == 2028], "GAAP")) if not fcst.empty else None
+        nn28 = totals(apply_basis(fcst[fcst["FY"] == 2028], "NON_GAAP")) if not fcst.empty else None
+        lo = hi = None
+        if not ml.empty:
+            m28 = ml[ml["PERIOD"].map(T.fiscal_year) == 2028].groupby("PERIOD")[["ML_FORECAST", "ML_LOWER_90", "ML_UPPER_90"]].sum()
+            if len(m28):
+                scale = fc28["prod"] / m28["ML_FORECAST"].sum() if fc28 and m28["ML_FORECAST"].sum() else 1.0
+                lo, hi = m28["ML_LOWER_90"].sum() * scale, m28["ML_UPPER_90"].sum() * scale
+        q1 = fcst[(fcst["FY"] == 2028) & (fcst["FQ"] == 1) & (fcst["PNL_LINE"] == "Product revenue")]["AMOUNT"].sum() if not fcst.empty else 0
+        o = [("Product revenue", T.fmt_num(fc28["prod"], u), ("%s to %s" % (T.fmt_num(lo, u), T.fmt_num(hi, u))) if lo else "–"),
+             ("Q1 FY2028 product revenue", T.fmt_num(q1, u), "–"),
+             ("Total revenue", T.fmt_num(fc28["rev"], u), "–"),
+             ("Operating margin, GAAP", pct(fc28["oi"], fc28["rev"]), "–"), ("Operating margin, non-GAAP", pct(nn28["oi"], nn28["rev"]), "–"),
+             ("Free cash flow", T.fmt_num(f28["FREE_CASH_FLOW"].sum(), u), "–"), ("Ending headcount", T.fmt_count(f28.sort_values("PERIOD")["HEADCOUNT"].iloc[-1]), "–")]
+        st.dataframe(pd.DataFrame(o, columns=["Metric", "Working forecast", "Model range (90%)"]), hide_index=True, use_container_width=True)
+        T.note("Synthetic company at about 1% of Snowflake's scale; the range scales the ML tier intervals to the working forecast. Not guidance.")
+    else:
+        T.empty_state("Forecast not loaded.")
+
+
 # =============================================================== navigation
-T.sidebar_filters(extra_versions=["Scenario"])
 def _sp(f, title, icon, url):
     return st.Page(os.path.join("sys_pages", f), title=title, icon=icon, url_path=url)
 
@@ -989,7 +1067,8 @@ nav = {
                   st.Page(page_gaap, title="GAAP vs non-GAAP", icon=":material/compare_arrows:", url_path="gaap"),
                   st.Page(page_bridge, title="Non-GAAP bridge", icon=":material/waterfall_chart:", url_path="bridge"),
                   st.Page(page_cash, title="Cash & balance sheet", icon=":material/account_balance:", url_path="cash"),
-                  st.Page(page_revenue, title="Revenue & KPIs", icon=":material/trending_up:", url_path="revenue")],
+                  st.Page(page_revenue, title="Revenue & KPIs", icon=":material/trending_up:", url_path="revenue"),
+                  st.Page(page_board_pack, title="Board pack", icon=":material/slideshow:", url_path="board_pack")],
     "Finance": [st.Page(page_plan_compare, title="Budget cases & forecasts", icon=":material/stacked_line_chart:", url_path="plan_compare"),
                 _sp("f_planning.py", "Line-item planning", ":material/edit_note:", "line_items"),
                 st.Page(page_scenarios, title="Scenarios", icon=":material/tune:", url_path="scenarios"),
@@ -1011,4 +1090,6 @@ _here = os.path.dirname(os.path.abspath(__file__))
 ops = sorted(glob.glob(os.path.join(_here, "ops_pages", "*.py")))
 if ops:
     nav["Accounting"] = [st.Page(os.path.relpath(p, _here)) for p in ops if not os.path.basename(p).startswith("_")] + nav["Accounting"]
-st.navigation(nav, expanded=True).run()
+_pg = st.navigation(nav, expanded=True)
+T.top_filters(extra_versions=["Scenario"], page=getattr(_pg, "url_path", None) or st.session_state.get("_page", ""))
+_pg.run()

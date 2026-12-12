@@ -12,11 +12,11 @@ T.kpi_tiles([{"label": "Mentions for %s" % user, "value": T.fmt_count(len(mine))
 T.card_title("Mentions for me")
 if mine.empty: T.empty_state("No mentions for this user.")
 else:
-    st.dataframe(mine, hide_index=True, use_container_width=True)
+    U.table(mine, hide_index=True, use_container_width=True)
     pick = st.selectbox("Comment", mine["COMMENT_ID"].tolist(), key="mi_pick")
     if st.button("Mark resolved", key="mi_res"):
         r = U.write("SET_COMMENT_STATUS", {"user": user, "comment_id": pick, "status": "RESOLVED"}); (st.success if r.get("ok") else st.error)("Resolved." if r.get("ok") else r.get("reason"))
 T.card_title("All comments")
 people = sorted({p for s in cm["MENTIONS"].fillna("") for p in s.split(",") if p}) if not cm.empty else []
 who = st.multiselect("Filter by tagged person", people, key="mi_who")
-st.dataframe(cm[cm["MENTIONS"].fillna("").map(lambda s: any(w in s.split(",") for w in who))] if who else cm, hide_index=True, use_container_width=True)
+U.table(cm[cm["MENTIONS"].fillna("").map(lambda s: any(w in s.split(",") for w in who))] if who else cm, hide_index=True, use_container_width=True)

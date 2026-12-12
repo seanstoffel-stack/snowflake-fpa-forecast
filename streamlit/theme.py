@@ -3,7 +3,7 @@
 Every page imports this module:
     import theme as T
     T.page_header("Close calendar", "Operations")
-    f = T.get_filters()                      # global sidebar filters (set once in fpa_app.py)
+    f = T.get_filters()                      # global filters (the top filter bar, set once in fpa_app.py)
     df = T.run_query("SELECT ... WHERE fiscal_year = ?", [f.fiscal_year])
     T.render_grid(df, label_col="line", value_cols=[...], unit=f.unit)
 
@@ -393,7 +393,7 @@ def run_query(sql: str, params: Optional[Sequence] = None) -> pd.DataFrame:
         return pd.DataFrame()
 
 
-# ---------------------------------------------------------------- global filters (left sidebar)
+# ---------------------------------------------------------------- global filters (one bar at the top of the page)
 @dataclass
 class Filters:
     version_label: str = "Actual"
@@ -411,33 +411,74 @@ class Filters:
         return "%s  ·  FY%d  ·  %s  ·  %s" % (self.version_label, self.fiscal_year, self.dept_label, self.basis_label)
 
 
-def sidebar_filters(extra_versions: Sequence[str] = ()) -> Filters:
-    """Render the global filters in the sidebar and store them in st.session_state['sj_filters'].
+PERSIST_KEYS = ("g_version", "g_fy", "g_grain", "g_dept", "g_basis", "g_unit", "fb_dg", "fb_ro", "fb_vp", "fb_rg", "fb_en", "fb_cc", "fb_win", "fb_cp")
+DIM_PAGES = ("statements", "line_items", "headcount_detail", "cloud", "assets", "journals", "subledgers")   # pages that also use the dimension filters
+BARE_PAGES = ("agent", "master_data", "versions", "security", "mentions")                                                  # no filter bar
+COMPARE = {"vs budget": "BUDGET_FY2027", "vs prior forecast": "FCST_Q3_FY2027", "vs prior year": "PRIOR_YEAR", "none": None}
 
-    Called once per run from fpa_app.py, before st.navigation(...).run(), so the values persist across pages.
+
+def _restore_state() -> None:
+    """Widgets that are not rendered on a page lose their value; keep a copy and restore it before they are created again."""
+    for k in PERSIST_KEYS:
+        if k not in st.session_state and ("_p_" + k) in st.session_state:
+            st.session_state[k] = st.session_state["_p_" + k]
+
+
+def _save_state() -> None:
+    for k in PERSIST_KEYS:
+        if k in st.session_state:
+            st.session_state["_p_" + k] = st.session_state[k]
+
+
+def top_filters(extra_versions: Sequence[str] = (), page: str = "") -> Filters:
+    """The single filter bar, rendered at the top of the main area (the sidebar only has navigation and the demo-user picker).
+
+    Row 1 is the original global filter set (version, fiscal year, time grain, department, basis, currency; same widget keys,
+    so every existing page reads it through get_filters()). Row 2 (dimension filters, window, comparison) is shown only on the pages
+    that use them. Values persist across pages in st.session_state.
     """
+    _restore_state()
     versions = list(VERSIONS) + [v for v in extra_versions if v not in VERSIONS]
-    sb = st.sidebar
-    sb.markdown('<div class="sj-note" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700;'
-                'color:%s">Filters</div>' % NAVY, unsafe_allow_html=True)
-    ver = sb.selectbox("Version", versions, key="g_version")
+    bare = page in BARE_PAGES
+    if bare:
+        f = st.session_state.get("sj_filters") or Filters()
+        return f
+    box = st.container(border=True)
+    c = box.columns([2.2, 1.2, 1.9, 2.0, 3.2, 2.0])
+    ver = c[0].selectbox("Version", versions, key="g_version")
     fy_default = 2028 if ver in ("Working Forecast",) or ver not in VERSIONS else 2027
     years = [2027] if ver in FY2027_ONLY else [y for y in FISCAL_YEARS if (y >= 2028) == (ver != "Actual")]
     if st.session_state.get("g_fy") not in years:
         st.session_state["g_fy"] = fy_default if fy_default in years else years[-1]
-    fy = sb.selectbox("Fiscal year", years, key="g_fy", format_func=lambda y: "FY%d  (Feb %d – Jan %d)" % (y, y - 1, y))
-    grain = sb.segmented_control("Time", GRAINS, key="g_grain", default="Month") or "Month"
-    dept_label = sb.selectbox("Level", list(DEPARTMENTS), key="g_dept")
-    basis_label = sb.segmented_control("Basis", list(BASES), key="g_basis", default="GAAP") or "GAAP"
-    unit = sb.segmented_control("Currency", list(UNITS), key="g_unit", default="$K") or "$K"
-    f = Filters(ver, VERSIONS.get(ver, "SCENARIO"), int(fy), grain, dept_label, DEPARTMENTS[dept_label],
-                basis_label, BASES[basis_label], unit)
+    fy = c[1].selectbox("Fiscal year", years, key="g_fy", format_func=lambda y: "FY%d" % y)
+    grain = c[2].segmented_control("Time", GRAINS, key="g_grain", default="Month") or "Month"
+    dept_label = c[3].selectbox("Department", list(DEPARTMENTS), key="g_dept")
+    basis_label = c[4].segmented_control("Basis", list(BASES), key="g_basis", default="GAAP") or "GAAP"
+    unit = c[5].segmented_control("Currency", list(UNITS), key="g_unit", default="$K") or "$K"
+    f = Filters(ver, VERSIONS.get(ver, "SCENARIO"), int(fy), grain, dept_label, DEPARTMENTS[dept_label], basis_label, BASES[basis_label], unit)
     st.session_state["sj_filters"] = f
+    if page in DIM_PAGES:
+        dep = run_query("SELECT * FROM FPA_LAB.ADM.DEPARTMENTS ORDER BY sort_order")
+        ent = run_query("SELECT entity_id FROM FPA_LAB.ADM.ENTITIES ORDER BY 1")
+        ccs = run_query("SELECT cost_center FROM FPA_LAB.ADM.COST_CENTERS ORDER BY 1")
+        def opts(df, col): return ["All"] + (sorted(df[col].dropna().unique().tolist()) if not df.empty and col in df else [])
+        d = box.columns([1.5, 1.4, 1.5, 1.1, 1.4, 1.5, 1.3, 1.5])
+        dg = d[0].selectbox("Department group", opts(dep, "DEPT_GROUP"), key="fb_dg")
+        ro = d[1].selectbox("External rollup", opts(dep, "EXTERNAL_ROLLUP"), key="fb_ro")
+        vp = d[2].selectbox("VP owner", opts(dep, "VP_OWNER"), key="fb_vp")
+        rg = d[3].selectbox("Region", ["All", "AMER", "EMEA", "APAC"], key="fb_rg")
+        en = d[4].selectbox("Entity", opts(ent, "ENTITY_ID"), key="fb_en")
+        cc = d[5].selectbox("Cost center", opts(ccs, "COST_CENTER"), key="fb_cc")
+        win = d[6].selectbox("Window", ["Per grain", "YTD", "QTD", "TTM"], key="fb_win")
+        cp = d[7].selectbox("Comparison", list(COMPARE), key="fb_cp")
+        st.session_state["sys_f"] = {"dept_group": dg, "rollup": ro, "vp": vp, "region": rg, "entity": en, "cc": cc, "dept": f.dept or "All", "version": f.version,
+                                     "grain": grain if win == "Per grain" else win, "start": "%d-02-01" % (fy - 1), "end": "%d-01-01" % fy, "compare": cp}
+    _save_state()
     return f
 
 
 def get_filters() -> Filters:
-    """Current global filters (defaults if the sidebar has not been rendered yet)."""
+    """Current global filters (defaults if the bar has not been rendered yet)."""
     return st.session_state.get("sj_filters") or Filters()
 
 

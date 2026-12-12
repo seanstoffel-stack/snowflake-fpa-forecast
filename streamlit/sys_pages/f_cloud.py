@@ -1,4 +1,4 @@
-"""Finance > Cloud spend: AWS / Azure / GCP by top-10 billing category, unit cost, gross-margin impact and commitment burn-down."""
+"""Finance > Cloud spend: AWS / Azure / GCP by top-10 billing category, unit-cost trend, gross-margin impact and commitment burn-down."""
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -6,28 +6,37 @@ import theme as T
 import sys_ui as U
 
 f = U.filter_bar("Finance", "Cloud spend", show_compare=False)
-cs = T.run_query("SELECT * FROM FPA_LAB.FIN.CLOUD_SPEND WHERE period BETWEEN ? AND ?", [f["start"], f["end"]])
-if cs.empty: T.empty_state(); st.stop()
+hist = T.run_query("SELECT * FROM FPA_LAB.FIN.CLOUD_SPEND WHERE period <= ?", [f["end"]])
+if hist.empty: T.empty_state(); st.stop()
+hist["PERIOD"] = pd.to_datetime(hist["PERIOD"])
+cs = hist[(hist["PERIOD"] >= pd.Timestamp(f["start"])) & (hist["PERIOD"] <= pd.Timestamp(f["end"]))].copy()
+ids = U.dept_ids(f)
+cs = cs[cs["DEPT_ID"].isin(ids)]
 cs["COL"] = U.period_col(cs, f)
-rev = T.run_query("SELECT period, SUM(amount_usd) rev FROM FPA_LAB.ACCT.GL_DETAIL WHERE account_id IN ('4000','4010','4020','4030') AND period BETWEEN ? AND ? GROUP BY 1", [f["start"], f["end"]])
+rev = T.run_query("SELECT SUM(amount_usd) AS rev FROM FPA_LAB.ACCT.GL_DETAIL WHERE account_id IN ('4000','4010','4020','4030') AND period BETWEEN ? AND ?", [f["start"], f["end"]])
+r_tot = float(rev["REV"].iloc[0]) if not rev.empty and pd.notna(rev["REV"].iloc[0]) else 0.0
 cogs_cloud = cs[cs["ACCOUNT_ID"].astype(str).str.startswith("50")]["AMOUNT_USD"].sum()
-r_tot = rev["REV"].sum() if not rev.empty else 0
-cmt = T.run_query("SELECT * FROM FPA_LAB.FIN.CLOUD_COMMITMENTS")
-T.kpi_tiles([{"label": "Cloud spend (range)", "value": T.fmt_num(cs["AMOUNT_USD"].sum(), "$K")},
+tot = cs["AMOUNT_USD"].sum()
+T.kpi_tiles([{"label": "Cloud spend (range)", "value": T.fmt_num(tot, "$K")},
              {"label": "In cost of revenue", "value": T.fmt_num(cogs_cloud, "$K"), "delta": "%s of product revenue" % T.fmt_pct(cogs_cloud / r_tot if r_tot else 0)},
-             {"label": "GM points from cloud", "value": "%.1f pts" % (100 * cogs_cloud / r_tot if r_tot else 0)},
-             {"label": "AWS share", "value": T.fmt_pct(cs.loc[cs["VENDOR"] == "AWS", "AMOUNT_USD"].sum() / cs["AMOUNT_USD"].sum())}])
+             {"label": "Gross-margin impact", "value": "%.1f pts" % (100 * cogs_cloud / r_tot if r_tot else 0), "delta": "cloud cost / product revenue"},
+             {"label": "AWS share", "value": T.fmt_pct(cs.loc[cs["VENDOR"] == "AWS", "AMOUNT_USD"].sum() / tot if tot else 0)}])
 c1, c2 = st.columns([3, 2])
 with c1:
-    T.card_title("Spend by vendor and category")
-    g = cs.groupby(["COL", "VENDOR"])["AMOUNT_USD"].sum().reset_index()
-    T.show_chart(alt.Chart(g).mark_bar().encode(x=alt.X("COL:N", title=None), y=alt.Y("AMOUNT_USD:Q", title="USD", axis=alt.Axis(format="$,.0f")), color=alt.Color("VENDOR:N", title=None)), 260)
+    T.card_title("Spend by vendor")
+    g = cs.dropna(subset=["COL"]).groupby(["COL", "VENDOR"])["AMOUNT_USD"].sum().reset_index()
+    g["VALUE"] = g["AMOUNT_USD"] / 1e3
+    T.show_chart(alt.Chart(g).mark_bar().encode(x=alt.X("COL:N", title=None, sort=None), y=alt.Y("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")), color=alt.Color("VENDOR:N", title=None),
+                                                tooltip=["COL", "VENDOR", alt.Tooltip("VALUE:Q", format=",.0f", title="$K")]), 260)
 with c2:
-    T.card_title("Unit cost: compute $ per unit of usage")
-    u = cs[cs["CATEGORY"] == "Compute instances"].groupby("COL").agg(a=("AMOUNT_USD", "sum"), q=("USAGE_QTY", "sum")).reset_index()
+    T.card_title("Unit cost: compute $ per instance-hour (monthly, trailing history)")
+    u = hist[hist["CATEGORY"] == "Compute instances"].groupby(["PERIOD", "VENDOR"]).agg(a=("AMOUNT_USD", "sum"), q=("USAGE_QTY", "sum")).reset_index()
     u["RATE"] = u["a"] / u["q"]
-    T.show_chart(alt.Chart(u).mark_line(point=True).encode(x=alt.X("COL:N", title=None), y=alt.Y("RATE:Q", title="$ per instance-hour")), 260)
-T.card_title("Explorer: vendor > category > account (click a row to see the usage lines)")
+    lo, hi = float(u["RATE"].min()), float(u["RATE"].max())
+    T.show_chart(alt.Chart(u).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+                                                              y=alt.Y("RATE:Q", title="$ per instance-hour", scale=alt.Scale(domain=[round(lo * .95, 2), round(hi * 1.03, 2)], zero=False), axis=alt.Axis(format="$.2f")),
+                                                              color=alt.Color("VENDOR:N", title=None), tooltip=["VENDOR", alt.Tooltip("PERIOD:T", format="%b %Y"), alt.Tooltip("RATE:Q", format="$.3f")]), 260)
+T.card_title("Explorer: vendor > category > account (select a row to see the usage lines)")
 cs["ACCOUNT"] = cs["ACCOUNT_ID"].astype(str) + " " + cs["DEPT_ID"]
 node, col = U.explorer(cs.dropna(subset=["COL"]), ["VENDOR", "CATEGORY", "ACCOUNT"], "COL", "AMOUNT_USD", "cl")
 if node:
@@ -37,12 +46,31 @@ if node:
     if col != "Total": m &= cs["COL"] == col
     det = cs[m]
     U.tie_badge(det["AMOUNT_USD"].sum(), node["_cell"])
-    st.dataframe(det.drop(columns=["COL"]), hide_index=True, use_container_width=True, height=260)
-T.card_title("Commitment burn-down (synthetic; mirrors the multi-year cloud commitments disclosed in the 10-K)")
-if not cmt.empty:
-    rows = []
-    allc = T.run_query("SELECT c.vendor, SUM(c.amount_usd) spent FROM FPA_LAB.FIN.CLOUD_SPEND c JOIN FPA_LAB.FIN.CLOUD_COMMITMENTS m ON m.vendor = c.vendor AND c.period BETWEEN m.start_date AND m.end_date GROUP BY 1")
-    cm = cmt.merge(allc, on="VENDOR", how="left").fillna({"SPENT": 0})
-    cm["REMAINING_USD"] = (cm["TOTAL_COMMIT_USD"] - cm["SPENT"]).clip(lower=0)
-    cm["BURN_PCT"] = cm["SPENT"] / cm["TOTAL_COMMIT_USD"]
-    st.dataframe(cm, hide_index=True, use_container_width=True, column_config=U.fmt_df(cm, ["TOTAL_COMMIT_USD", "SPENT", "REMAINING_USD"]) | {"BURN_PCT": st.column_config.ProgressColumn("Burned", format="percent", min_value=0, max_value=1)})
+    U.table(det.drop(columns=["COL", "ACCOUNT"]), hide_index=True, use_container_width=True, height=260)
+T.card_title("Commitment burn-down (synthetic; modeled on the multi-year cloud commitments in the 10-K)")
+cm = T.run_query("SELECT * FROM FPA_LAB.FIN.V_COMMITMENT_BURN ORDER BY start_date")
+if not cm.empty:
+    asof = pd.to_datetime(hist["PERIOD"]).max()
+    for c in ("START_DATE", "END_DATE"): cm[c] = pd.to_datetime(cm[c])
+    cm["TERM_ELAPSED"] = ((asof - cm["START_DATE"]).dt.days / (cm["END_DATE"] - cm["START_DATE"]).dt.days).clip(0, 1)
+    tbl = pd.DataFrame({"Commitment": cm["COMMITMENT_ID"], "Vendor": cm["VENDOR"], "Start": cm["START_DATE"].dt.strftime("%Y-%m-%d"), "End": cm["END_DATE"].dt.strftime("%Y-%m-%d"),
+                        "Total ($K)": (cm["TOTAL_COMMIT_USD"] / 1e3).round(0), "Consumed to date ($K)": (cm["CONSUMED_USD"] / 1e3).round(0), "Remaining ($K)": (cm["REMAINING_USD"] / 1e3).round(0),
+                        "% burned": cm["PCT_BURNED"], "% of term elapsed": cm["TERM_ELAPSED"]})
+    st.dataframe(tbl, hide_index=True, use_container_width=True, column_config={
+        **{c: st.column_config.NumberColumn(c, format="localized") for c in ("Total ($K)", "Consumed to date ($K)", "Remaining ($K)")},
+        "% burned": st.column_config.ProgressColumn("% burned", format="percent", min_value=0, max_value=1),
+        "% of term elapsed": st.column_config.ProgressColumn("% of term elapsed", format="percent", min_value=0, max_value=1)})
+    full = T.run_query("SELECT period, vendor, SUM(amount_usd) amt FROM FPA_LAB.FIN.CLOUD_SPEND GROUP BY 1, 2 ORDER BY 1")
+    full["PERIOD"] = pd.to_datetime(full["PERIOD"]); rows = []
+    for _, r in cm.iterrows():
+        sp = full[(full["VENDOR"] == r["VENDOR"]) & (full["PERIOD"] >= r["START_DATE"]) & (full["PERIOD"] <= r["END_DATE"])].sort_values("PERIOD")
+        rem = r["TOTAL_COMMIT_USD"] - sp["AMT"].cumsum()
+        for p, v in zip(sp["PERIOD"], rem): rows.append((p, r["VENDOR"], "Remaining commitment", v / 1e3))
+        span = (r["END_DATE"] - r["START_DATE"]).days
+        for p in pd.date_range(r["START_DATE"], min(r["END_DATE"], asof + pd.DateOffset(years=1)), freq="MS"):
+            rows.append((p, r["VENDOR"], "Straight-line pace", r["TOTAL_COMMIT_USD"] * (1 - (p - r["START_DATE"]).days / span) / 1e3))
+    b = pd.DataFrame(rows, columns=["PERIOD", "VENDOR", "SERIES", "VALUE"])
+    T.show_chart(alt.Chart(b).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("VALUE:Q", title="$K remaining", axis=alt.Axis(format="$,.0f")),
+                                                              color=alt.Color("VENDOR:N", title=None), strokeDash=alt.StrokeDash("SERIES:N", title=None, scale=alt.Scale(domain=["Remaining commitment", "Straight-line pace"], range=[[1, 0], [4, 3]])),
+                                                              tooltip=["VENDOR", "SERIES", alt.Tooltip("PERIOD:T", format="%b %Y"), alt.Tooltip("VALUE:Q", format=",.0f")]), 280)
+    T.note("Remaining below the straight-line pace means spend is running ahead of the commitment schedule; above it, a shortfall payment is possible at the end of the term.")
