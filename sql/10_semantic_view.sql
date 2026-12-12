@@ -236,7 +236,7 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
       COMMENT = 'GAAP to non-GAAP reconciliation in earnings-release format for product gross profit, operating income, net income and free cash flow',
     con AS FPA_LAB.PLAN.CONSUMPTION_MONTHLY
       PRIMARY KEY (row_id)
-      WITH SYNONYMS ('consumption', 'credits')
+      WITH SYNONYMS ('consumption', 'consumption credits')
       COMMENT = 'Monthly consumption (credits, storage TB, product revenue) by customer tier, edition, cloud and region (actuals)',
     cloud AS FPA_LAB.FIN.V_CLOUD_SPEND_SV
       PRIMARY KEY (row_id)
@@ -268,7 +268,7 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
       COMMENT = 'ANSWER TABLE: total revenue vs Base budget for the fiscal year, one row (revenue is the same on both bases).',
     bridge_q AS FPA_LAB.PLAN.V_ANS_BRIDGE_QUARTER
       PRIMARY KEY (fiscal_year, fiscal_quarter, measure, step_order)
-      WITH SYNONYMS ('bridge by quarter', 'GAAP to non-GAAP bridge')
+      WITH SYNONYMS ('bridge by quarter', 'quarterly GAAP to non-GAAP bridge')
       COMMENT = 'ANSWER TABLE: actual GAAP to non-GAAP bridge by fiscal quarter and measure; one row per bridge step (1 = GAAP, 2-6 adjustments, 9 = non-GAAP).',
     line_q AS FPA_LAB.PLAN.V_ANS_LINE_VARIANCE_QUARTER
       PRIMARY KEY (fiscal_year, fiscal_quarter, basis, pnl_line)
@@ -429,7 +429,7 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
     cloud.period     AS period       COMMENT = 'First day of the month',
     cloud.fiscal_year AS fiscal_year COMMENT = 'Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027',
     cloud.fiscal_quarter AS fiscal_quarter COMMENT = 'Fiscal quarter 1-4: Q1 = Feb-Apr, Q2 = May-Jul, Q3 = Aug-Oct, Q4 = Nov-Jan',
-    cloud.vendor     AS vendor       WITH SYNONYMS = ('cloud provider', 'hyperscaler') COMMENT = 'AWS, AZURE or GCP' SAMPLE_VALUES ('AWS', 'AZURE', 'GCP') IS_ENUM,
+    cloud.vendor     AS vendor       WITH SYNONYMS = ('cloud provider') COMMENT = 'AWS, AZURE or GCP' SAMPLE_VALUES ('AWS', 'AZURE', 'GCP') IS_ENUM,
     cloud.category   AS category     WITH SYNONYMS = ('billing category', 'service category') COMMENT = 'Compute instances; Memory-optimized & cache instances; Managed databases & metadata; Networking & load balancing; Support plans & marketplace; Committed-use & reserved amortization; Object storage; Block storage; Data transfer & egress; GPU & AI accelerators',
     cloud.dept_id    AS dept_id      COMMENT = 'CORP for hosting in cost of revenue; RND for R&D cloud environments',
     cloud.pricing    AS pricing      COMMENT = 'ON_DEMAND or COMMITTED',

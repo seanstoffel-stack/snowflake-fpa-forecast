@@ -55,7 +55,7 @@ V.append(("rev_fy", "V_ANS_REVENUE_YEAR", "ANSWER TABLE: total revenue vs Base b
            "SELECT fiscal_year, a AS actual_revenue_usd, b AS budget_revenue_usd, a - b AS variance_usd, (a - b) / ABS(NULLIF(b, 0)) AS variance_pct, %s AS variance_direction,\n"
            "       %s AS actual_revenue_display, %s AS budget_revenue_display, %s AS variance_display\nFROM s") % (P, A, A, B, B, A, B, dir_simple("a", "b"), disp("a"), disp("b"), fdisp("a", "b"))))
 V.append(("bridge_q", "V_ANS_BRIDGE_QUARTER", "ANSWER TABLE: actual GAAP to non-GAAP bridge by fiscal quarter and measure; one row per bridge step (1 = GAAP, 2-6 adjustments, 9 = non-GAAP).",
-          ("bridge by quarter", "GAAP to non-GAAP bridge"), ("fiscal_year", "fiscal_quarter", "measure", "step_order"),
+          ("bridge by quarter", "quarterly GAAP to non-GAAP bridge"), ("fiscal_year", "fiscal_quarter", "measure", "step_order"),
           [("fiscal_year", "Fiscal year"), ("fiscal_quarter", "Fiscal quarter 1-4"), ("measure", "PRODUCT_GROSS_PROFIT, OPERATING_INCOME, NET_INCOME or FREE_CASH_FLOW"), ("step_order", "1 = GAAP, 2-6 = adjustments, 9 = non-GAAP")],
           [("step_label", "D", "Bridge line label"), ("amount_usd", "F", "Amount in USD"), ("amount_display", "D", "Amount in $K, copy exactly")],
           "SELECT fiscal_year, fiscal_quarter, measure, step_order, step_label, SUM(amount_usd) AS amount_usd, %s AS amount_display\nFROM FPA_LAB.PLAN.PNL_RECON WHERE version = 'ACTUAL'\nGROUP BY fiscal_year, fiscal_quarter, measure, step_order, step_label" % disp("SUM(amount_usd)")))
@@ -169,6 +169,11 @@ GEN = ("Fiscal year ends Jan 31: FY2027 = Feb 2026 - Jan 2027; fiscal_quarter 3 
 
 def build():
     t = BASE
+    # Synonym collisions that predate file 39 (they were accepted live, but the name-rule check below treats the whole view strictly):
+    for a, b in (("WITH SYNONYMS = ('cloud provider', 'hyperscaler')", "WITH SYNONYMS = ('cloud provider')"),                 # 'hyperscaler' also on con.cloud
+                 ("WITH SYNONYMS ('consumption', 'credits')", "WITH SYNONYMS ('consumption', 'consumption credits')")):      # 'credits' is the fact con.credits
+        assert t.count(a) == 1, a
+        t = t.replace(a, b)
     views = "\n".join("CREATE OR REPLACE VIEW FPA_LAB.PLAN.%s AS\n%s;\nGRANT SELECT ON VIEW FPA_LAB.PLAN.%s TO ROLE FPA_VIEWER;\n" % (v[1], v[7], v[1]) for v in V)
     anchor = "GRANT SELECT ON VIEW FPA_LAB.PLAN.V_BUDGET_CASES TO ROLE FPA_VIEWER;\n"
     assert t.count(anchor) == 1
@@ -188,9 +193,81 @@ def build():
         t = pat.sub(lambda m: m.group(1) + q + m.group(3), t, count=1)
     return t
 
+
+# ---- Semantic-view name rules Snowflake enforces at CREATE time that the local mock cannot catch (added after file 39 failed live:
+# ---- "Duplicate synonym 'GAAP to non-GAAP bridge'"). Checked on the generated sql/10 by --check, case-insensitively.
+def _sv_block(text):
+    i = text.index("CREATE OR REPLACE SEMANTIC VIEW"); j = text.index("\n);", i)
+    return text[i:j]
+
+def _section(sv, name):
+    m = re.search(r"\n  %s \(\n(.*?)\n  \)\n" % name, sv, re.S)
+    return m.group(1) if m else ""
+
+def _synonyms(entry):
+    m = re.search(r"WITH SYNONYMS\s*=?\s*\((.*?)\)", entry, re.S)
+    return re.findall(r"'((?:[^']|'')*)'", m.group(1)) if m else []
+
+def sv_name_rules(text):
+    """Returns (problems, summary). Rules: logical names unique within tables / relationships / verified queries and within each
+    logical table's facts+dimensions+metrics+filters; every synonym unique across the whole view; no synonym equal to any logical
+    name (tables, relationships, verified queries, facts, dimensions, metrics, filters); AI_SQL_GENERATION under 3000 characters."""
+    sv = _sv_block(text); probs = []
+    tables, rels, vqs = [], [], []
+    for e in re.split(r"\n(?=    \w+ AS )", "\n" + _section(sv, "TABLES")):
+        m = re.match(r"\s*(\w+) AS ", e)
+        if m: tables.append((m.group(1), _synonyms(e)))
+    for e in _section(sv, "RELATIONSHIPS").splitlines():
+        m = re.match(r"\s*(\w+) AS ", e)
+        if m: rels.append(m.group(1))
+    vqb = sv[sv.index("AI_VERIFIED_QUERIES ("):] if "AI_VERIFIED_QUERIES (" in sv else ""
+    vqs = re.findall(r"\n    (\w+) AS \(", vqb)
+    cols = []   # (table, name, kind, synonyms)
+    for sec, kind in (("FACTS", "fact"), ("DIMENSIONS", "dimension"), ("METRICS", "metric")):
+        for e in re.split(r",?\n(?=    \w+\.\w+)", "\n" + _section(sv, sec)):
+            m = re.match(r"\s*(\w+)\.(\w+)(?:\s+LABELS = \(FILTER\))?\s+AS\b", e)
+            if m: cols.append((m.group(1), m.group(2), "filter" if "LABELS = (FILTER)" in e.split(" AS ")[0] else kind, _synonyms(e)))
+    def dups(names):
+        c = {}
+        for n in names: c[n.lower()] = c.get(n.lower(), 0) + 1
+        return sorted(n for n, k in c.items() if k > 1)
+    for label, names in (("logical table", [t for t, _ in tables]), ("relationship", rels), ("verified query", vqs)):
+        for d in dups(names): probs.append("duplicate %s name '%s'" % (label, d))
+    by_table = {}
+    for t, n, k, _ in cols: by_table.setdefault(t.lower(), []).append(n)
+    for t, names in by_table.items():
+        for d in dups(names): probs.append("duplicate column name '%s' in logical table %s" % (d, t))
+    syn = [(s, "table " + t) for t, ss in tables for s in ss] + [(s, "%s %s.%s" % (k, t, n)) for t, n, k, ss in cols for s in ss]
+    seen = {}
+    for s, owner in syn: seen.setdefault(s.strip().lower(), []).append(owner)
+    for s, owners in seen.items():
+        if len(owners) > 1: probs.append("duplicate synonym '%s' on %s" % (s, " and ".join(owners)))
+    names = {n.lower(): "table " + n for n, _ in tables}
+    for n in rels: names.setdefault(n.lower(), "relationship " + n)
+    for n in vqs: names.setdefault(n.lower(), "verified query " + n)
+    for t, n, k, _ in cols: names.setdefault(n.lower(), "%s %s.%s" % (k, t, n))
+    for s, owner in syn:
+        if s.strip().lower() in names: probs.append("synonym '%s' on %s equals the name of %s" % (s, owner, names[s.strip().lower()]))
+    g = re.search(r"AI_SQL_GENERATION '((?:[^']|'')*)'", sv, re.S)
+    glen = len(g.group(1).replace("''", "'")) if g else -1
+    if not (0 < glen < 3000): probs.append("AI_SQL_GENERATION length %d (must be 1..2999)" % glen)
+    summ = "%d tables, %d relationships, %d verified queries, %d facts/dimensions/metrics/filters, %d synonyms, AI_SQL_GENERATION %d chars" % (
+        len(tables), len(rels), len(vqs), len(cols), len(syn), glen)
+    return probs, summ
+
 if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if a != "--check"]
+    if "--check" in sys.argv:   # exit 1 if sql/10 differs from what this script generates, or if any semantic-view name rule fails.
+        path = args[0] if args else os.path.join(ROOT, "sql", "10_semantic_view.sql")   # a path (e.g. an older copy) checks only the name rules
+        cur = open(path).read(); bad = 0
+        if not args:
+            same = cur == build(); print("PASS" if same else "FAIL", "sql/10_semantic_view.sql is exactly what this script generates")
+            bad |= not same
+        probs, summ = sv_name_rules(cur)
+        print("semantic view names:", summ)
+        for x in probs: print("FAIL", x)
+        print("PASS no duplicate synonym or alias, unique logical names, no synonym equal to another object's name, AI_SQL_GENERATION < 3000" if not probs else "FAIL %d name-rule problem(s) in %s" % (len(probs), path))
+        sys.exit(1 if (bad or probs) else 0)
     out = build()
-    if "--check" in sys.argv:   # exit 1 if sql/10 differs from what this script generates
-        sys.exit(0 if open(os.path.join(ROOT, "sql", "10_semantic_view.sql")).read() == out else 1)
     open(os.path.join(ROOT, "sql", "10_semantic_view.sql"), "w").write(out)
     print("answer views:", len(V), " verified queries rewritten:", len(VQ), " AI_SQL_GENERATION chars:", len(GEN))
