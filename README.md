@@ -408,4 +408,4 @@ department × loaded cost with merit, plus revenue- and head-driven costs; SBC-r
 Cash: billings collected with a one-month lag − cash opex − capex.
 
 ## License
-MIT. See `LICENSE`. Security: see `SECURITY.md`.
+All rights reserved. See `LICENSE`. Security: see `SECURITY.md`.
