@@ -309,7 +309,7 @@ def page_pnl():
         df = df[df["DEPT_ID"] == f.dept]
     elif f.dept:
         T.note("Department detail is available for Actual and Budget; the forecast is planned by function.")
-    show_accts = st.toggle("Show account detail", value=f.version in T.GL_VERSIONS)
+    show_accts = st.toggle("Show account detail", value=False)   # opens at the summary line level; the user turns detail on
     df = period_scope(df, f)
     if f.basis == "BOTH":
         df = df.assign(_c="")
