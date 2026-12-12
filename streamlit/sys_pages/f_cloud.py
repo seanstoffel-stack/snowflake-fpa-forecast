@@ -6,7 +6,7 @@ import theme as T
 import sys_ui as U
 
 f = U.filter_bar("Finance", "Cloud spend", show_compare=False)
-hist = T.run_query("SELECT * FROM FPA_LAB.FIN.CLOUD_SPEND WHERE period <= ?", [f["end"]])
+hist = T.run_query("SELECT period, vendor, category, account_id, dept_id, usage_qty, usage_unit, unit_rate_usd, pricing, amount_usd FROM FPA_LAB.FIN.CLOUD_SPEND WHERE period <= ?", [f["end"]])
 if hist.empty: T.empty_state(); st.stop()
 hist["PERIOD"] = pd.to_datetime(hist["PERIOD"])
 cs = hist[(hist["PERIOD"] >= pd.Timestamp(f["start"])) & (hist["PERIOD"] <= pd.Timestamp(f["end"]))].copy()
@@ -48,7 +48,7 @@ if node:
     U.tie_badge(det["AMOUNT_USD"].sum(), node["_cell"])
     U.table(det.drop(columns=["COL", "ACCOUNT"]), hide_index=True, use_container_width=True, height=260)
 T.card_title("Commitment burn-down (synthetic; modeled on the multi-year cloud commitments in the 10-K)")
-cm = T.run_query("SELECT * FROM FPA_LAB.FIN.V_COMMITMENT_BURN ORDER BY start_date")
+cm = T.run_query("SELECT commitment_id, vendor, start_date, end_date, total_commit_usd, consumed_usd, remaining_usd, pct_burned FROM FPA_LAB.FIN.V_COMMITMENT_BURN ORDER BY start_date")
 if not cm.empty:
     asof = pd.to_datetime(hist["PERIOD"]).max()
     for c in ("START_DATE", "END_DATE"): cm[c] = pd.to_datetime(cm[c])

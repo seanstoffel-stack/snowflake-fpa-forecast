@@ -250,7 +250,7 @@ section[data-testid="stSidebar"] .stMarkdown p { font-size: 0.82rem; }
 h1, h2, h3 { color: %(NAVY)s; font-weight: 650; letter-spacing: -0.01em; }
 h3 { font-size: 1.05rem; margin-top: .6rem; }
 .sj-appbar { position: fixed; top: 0; left: 0; right: 0; height: 3rem; z-index: 1000100; display: flex; align-items: center;
-  padding: 0 1.2rem; background: %(NAVY)s; color: #FFFFFF; font-size: 0.95rem; pointer-events: none; }
+  padding: 0 1.2rem 0 3.4rem; background: transparent; color: #FFFFFF; font-size: 0.95rem; pointer-events: none; white-space: nowrap; overflow: hidden; }
 .sj-appbar b { font-weight: 700; letter-spacing: .02em; }
 .sj-appbar .sj-dot { color: %(SKY)s; margin: 0 .55rem; }
 .sj-appbar .sj-tag { margin-left: .8rem; font-size: .72rem; background: rgba(255,255,255,.14); padding: 2px 8px; border-radius: 10px; }
@@ -280,6 +280,8 @@ table.sj-grid tr.sub td { font-weight: 700; background: #EEF3F9 !important; bord
 table.sj-grid tr.tot td { font-weight: 700; background: #DCE8F5 !important; border-top: 2px solid %(NAVY)s; }
 table.sj-grid tr.hdr td { font-weight: 700; color: %(NAVY)s; background: #FFFFFF !important; padding-top: .55rem; }
 table.sj-grid tr.pct td { color: %(AXIS)s; font-style: italic; }
+table.sj-grid.wrap th, table.sj-grid.wrap td { white-space: normal; text-align: left; }
+table.sj-grid.wrap th:first-child { min-width: 0; }
 table.sj-grid td.neg { color: %(RED)s; }
 table.sj-grid td.col-tot, table.sj-grid th.col-tot { border-left: 2px solid %(BORDER)s; font-weight: 650; }
 .stTabs [data-baseweb="tab-list"] { gap: 0; border-bottom: 1px solid %(BORDER)s; }
@@ -288,13 +290,63 @@ table.sj-grid td.col-tot, table.sj-grid th.col-tot { border-left: 2px solid %(BO
 div[data-testid="stMetric"] { background: #FFFFFF; border: 1px solid %(BORDER)s; border-radius: 6px; padding: .5rem .7rem; }
 .stButton button, .stDownloadButton button { border-radius: 4px; }
 div[data-testid="stExpander"] details { border-color: %(BORDER)s; }
+/* Page menu toggle: never covered or hidden. The app bar leaves room for it (3.4rem left padding) and the toggle is white on the navy header. */
+[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] { display: flex !important; visibility: visible !important; opacity: 1 !important; }
+[data-testid="stExpandSidebarButton"] *, [data-testid="stSidebarCollapsedControl"] * { color: #FFFFFF !important; fill: #FFFFFF !important; }
+[data-testid="stSidebarCollapseButton"] { visibility: visible !important; }
+@media (max-width: 640px) {
+  .block-container { padding-left: .8rem !important; padding-right: .8rem !important; padding-top: 4.1rem !important; }
+  .sj-appbar { font-size: .85rem; padding-right: .6rem; height: 3.75rem; }
+  .sj-appbar .sj-dot, .sj-appbar .sj-sub, .sj-appbar .sj-tag { display: none; }
+  .sj-title { flex-wrap: wrap; gap: .1rem .6rem; }
+  .sj-title h1 { font-size: 1.2rem; }
+  .sj-title .sj-ctx { margin-left: 0; flex-basis: 100%%; }
+  .sj-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .sj-tile { padding: .5rem .6rem; }
+  .sj-tile .v { font-size: 1.1rem; }
+  table.sj-grid { font-size: .75rem; }
+  table.sj-grid th:first-child { min-width: 150px; }
+  table.sj-grid td, table.sj-grid th { padding-left: .4rem; padding-right: .4rem; }
+  table.sj-grid td:first-child, table.sj-grid th:first-child { position: sticky; left: 0; background: #FFFFFF; z-index: 1; }
+  table.sj-grid th:first-child { background: %(NAVY)s; z-index: 2; }
+  .stTabs [data-baseweb="tab"] { padding: .35rem .6rem; font-size: .8rem; }
+  div[data-testid="stMetric"] { padding: .4rem .5rem; }
+}
 </style>
 """ % dict(NAVY=NAVY, BLUE=BLUE, SKY=SKY, LIGHT=LIGHT, BORDER=BORDER, TEXT=TEXT, GREY=GREY, GREEN=GREEN, RED=RED, AXIS=AXIS_TEXT)
 
 
+def is_phone() -> bool:
+    """True when the browser user agent looks like a phone. Safe fallback: False (desktop layout) if headers are unavailable."""
+    try:
+        ua = (st.context.headers.get("User-Agent") or "").lower()
+    except Exception:
+        return False
+    return any(k in ua for k in ("iphone", "android", "mobile", "ipod"))
+
+
+def wrapped_table(df: pd.DataFrame) -> None:
+    """Small text table whose cells wrap, for phone widths (st.dataframe would scroll sideways)."""
+    head = "".join("<th>%s</th>" % html.escape(str(c)) for c in df.columns)
+    rows = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % html.escape(str(v)) for v in r) for r in df.itertuples(index=False))
+    st.markdown('<div class="sj-grid-wrap"><table class="sj-grid wrap"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % (head, rows),
+                unsafe_allow_html=True)
+
+
+def page_nav(nav: dict) -> None:
+    """Shared top-of-page navigation, rendered on every page: an st.page_link to every page, grouped by section.
+    The sidebar page menu stays as well; this is the fallback so no page is ever a dead end (phone or desktop)."""
+    with st.expander(":material/menu: Menu: jump to any page", expanded=False):
+        for section, pages in nav.items():
+            st.caption(section.upper())
+            cols = st.columns(3)
+            for i, p in enumerate(pages):
+                cols[i % 3].page_link(p)
+
+
 def inject_css() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
-    st.markdown('<div class="sj-appbar"><b>%s</b><span class="sj-dot">|</span>Planning &amp; Operations'
+    st.markdown('<div class="sj-appbar"><b>%s</b><span class="sj-dot">|</span><span class="sj-sub">Planning &amp; Operations</span>'
                 '<span class="sj-tag">synthetic data</span></div>' % html.escape(APP_TITLE), unsafe_allow_html=True)
 
 
@@ -484,7 +536,7 @@ def top_filters(extra_versions: Sequence[str] = (), page: str = "") -> Filters:
     if bare:
         f = st.session_state.get("sj_filters") or Filters()
         return f
-    box = st.container(border=True)
+    box = st.expander("Filters: version, year, time, department, basis", expanded=False) if is_phone() else st.container(border=True)
     c = box.columns([2.2, 1.2, 1.9, 2.0, 3.2])
     ver = c[0].selectbox("Version", versions, key="g_version")
     fy_default = 2028 if ver in ("Working Forecast",) or ver not in VERSIONS else 2027
@@ -499,7 +551,7 @@ def top_filters(extra_versions: Sequence[str] = (), page: str = "") -> Filters:
     f = Filters(ver, VERSIONS.get(ver, "SCENARIO"), int(fy), grain, dept_label, DEPARTMENTS[dept_label], basis_label, BASES[basis_label], unit)
     st.session_state["sj_filters"] = f
     if page in DIM_PAGES:
-        dep = run_query("SELECT * FROM FPA_LAB.ADM.DEPARTMENTS ORDER BY sort_order")
+        dep = run_query("SELECT dept_group, external_rollup, vp_owner FROM FPA_LAB.ADM.DEPARTMENTS ORDER BY sort_order")
         ent = run_query("SELECT entity_id FROM FPA_LAB.ADM.ENTITIES ORDER BY 1")
         ccs = run_query("SELECT cost_center FROM FPA_LAB.ADM.COST_CENTERS ORDER BY 1")
         def opts(df, col): return ["All"] + (sorted(df[col].dropna().unique().tolist()) if not df.empty and col in df else [])

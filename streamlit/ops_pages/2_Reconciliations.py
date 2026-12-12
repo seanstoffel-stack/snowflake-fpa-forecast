@@ -18,7 +18,7 @@ def kdf(df, **kw):
     return st.dataframe(T.to_k(df, [c for c in df.columns if c in _MONEY]), **kw)
 
 T.page_header("Reconciliations & journal review", "Operations", "Operating account · January 2027")
-s = T.run_query("SELECT * FROM FPA_LAB.OPS.V_RECON_SUMMARY")
+s = T.run_query("SELECT auto_match_rate, auto_matched, items, exceptions, unreconciled_usd FROM FPA_LAB.OPS.V_RECON_SUMMARY")
 if s.empty:
     T.empty_state("Reconciliation data is not loaded yet. Run the operations build (files 20 to 24).")
     st.stop()

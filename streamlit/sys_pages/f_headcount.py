@@ -11,7 +11,7 @@ e = T.run_query("SELECT r.employee_id, r.employee_name, r.dept_id, r.job_title, 
 pc = T.run_query("SELECT dept_id, ending_headcount, people_cost_usd, annualized_cost_per_head FROM FPA_LAB.PLAN.V_HC_PEOPLE_COST WHERE version = 'ACTUAL' "
                  "AND period = (SELECT MAX(period) FROM FPA_LAB.PLAN.HC_MONTHLY WHERE version = 'ACTUAL')")
 reqs = T.run_query("SELECT req_id, dept_id, job_title, job_level, location, region, req_type, status, planned_start_month, base_salary_usd, bonus_target_pct, benefits_load_pct FROM FPA_LAB.PLAN.HC_OPEN_REQS ORDER BY planned_start_month, req_id")
-lv = T.run_query("SELECT * FROM FPA_LAB.FIN.EMPLOYEE_LEAVERS ORDER BY term_date")
+lv = T.run_query("SELECT leaver_id, dept_id, cost_center, region, job_title, hire_date, term_date, reason, voluntary FROM FPA_LAB.FIN.EMPLOYEE_LEAVERS ORDER BY term_date")
 plan = T.run_query("SELECT period, dept_id, planned_hires FROM FPA_LAB.PLAN.HC_HIRING_PLAN")
 att = T.run_query("SELECT dept_id, annual_attrition_pct FROM FPA_LAB.PLAN.HC_ATTRITION_ASSUMPTIONS")
 if e.empty: T.empty_state("Employee data not loaded."); st.stop()
@@ -89,7 +89,7 @@ with t[3]:
         U.table(d, hide_index=True, use_container_width=True, column_config={"Actual attrition": st.column_config.NumberColumn(format="percent"), "Assumed attrition": st.column_config.NumberColumn(format="percent")})
         r = lv_fy.groupby("REASON").size().rename("N").reset_index()
         T.show_chart(alt.Chart(r).mark_bar().encode(y=alt.Y("REASON:N", sort="-x", title=None), x=alt.X("N:Q", title="Leavers")), 220)
-        U.table(lv_fy.drop(columns=["EMPLOYEE_ID"]), hide_index=True, use_container_width=True, height=260)
+        U.table(lv_fy, hide_index=True, use_container_width=True, height=260)
         T.note("Leavers are former employees outside the active roster. Their pay is already inside the GL payroll totals, so the roster-to-GL tie-out is unchanged.")
 with t[4]:
     U.table(e.drop(columns=["ONE", "LOCATION"]), hide_index=True, use_container_width=True, height=420, column_config=U.fmt_df(e, ["ANNUAL_QUOTA_USD"]))

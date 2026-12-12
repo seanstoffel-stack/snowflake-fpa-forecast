@@ -7,8 +7,10 @@ import theme as T
 
 T.page_header("Close & controls", "Operations", "January 2027 close · as of business day 4")
 
-k = T.run_query("SELECT * FROM FPA_LAB.OPS.V_CLOSE_KPIS")
-ctl = T.run_query("SELECT * FROM FPA_LAB.CTRL.V_CONTROL_STATUS ORDER BY control_id")
+k = T.run_query("SELECT pct_complete, tasks_complete, tasks, tasks_late, planned_days_to_close, last_close_days, slowest_close_days_12m, "
+                "key_controls_complete, key_control_tasks FROM FPA_LAB.OPS.V_CLOSE_KPIS")
+ctl = T.run_query("SELECT control_id, process, control_name, risk, control_type, nature, frequency, owner_role, exceptions, result "
+                    "FROM FPA_LAB.CTRL.V_CONTROL_STATUS ORDER BY control_id")
 if k.empty:
     T.empty_state("Close data is not loaded yet. Run the operations build (files 20 to 24).")
     st.stop()

@@ -39,9 +39,9 @@ with t[0]:
                                                  "non_gaap_category": None if (adj == "N" or cat == "(none)") else cat})
             (st.success if r.get("ok") else st.error)("Saved. The bridge and the non-GAAP basis pick the change up immediately." if r.get("ok") else r.get("reason"))
 
-for tab, (sql, note) in zip(t[1:], [("SELECT * FROM FPA_LAB.ADM.DEPARTMENTS ORDER BY sort_order", "Department group, external rollup (COGS / S&M / R&D / G&A) and VP owner feed the global filter bar."),
-                                    ("SELECT * FROM FPA_LAB.ADM.COST_CENTERS ORDER BY cost_center", "Cost center = department x region, mapped to a legal entity."),
-                                    ("SELECT * FROM FPA_LAB.ADM.ENTITIES ORDER BY entity_id", "Legal entities, functional currency and consolidation parent.")]):
+for tab, (sql, note) in zip(t[1:], [("SELECT dept_id, dept_name, dept_group, external_rollup, function, opex_cogs, vp_owner, parent_dept, sort_order FROM FPA_LAB.ADM.DEPARTMENTS ORDER BY sort_order", "Department group, external rollup (COGS / S&M / R&D / G&A) and VP owner feed the global filter bar."),
+                                    ("SELECT cost_center, cost_center_name, dept_id, region, entity_id, owner FROM FPA_LAB.ADM.COST_CENTERS ORDER BY cost_center", "Cost center = department x region, mapped to a legal entity."),
+                                    ("SELECT entity_id, entity_name, country, functional_ccy, parent_entity_id, consolidation, tax_jurisdiction, region FROM FPA_LAB.ADM.ENTITIES ORDER BY entity_id", "Legal entities, functional currency and consolidation parent.")]):
     with tab:
         df = T.run_query(sql)
         T.note(note + " Changes go through the change log; master data is maintained by FINANCE_ADMIN.")

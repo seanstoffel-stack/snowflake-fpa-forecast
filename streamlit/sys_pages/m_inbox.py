@@ -5,7 +5,7 @@ import sys_ui as U
 
 T.page_header("Comments & mentions", "Admin", "Mentions inbox · all comments")
 user = U.acting_user()
-cm = T.run_query("SELECT * FROM FPA_LAB.ADM.COMMENTS ORDER BY created_at DESC")
+cm = T.run_query("SELECT comment_id, version_id, period, account_id, dept_id, line_item_id, note_text, mentions, status, author, created_at FROM FPA_LAB.ADM.COMMENTS ORDER BY created_at DESC")
 mine = cm[cm["MENTIONS"].fillna("").str.split(",").map(lambda l: user in l)] if not cm.empty else cm
 T.kpi_tiles([{"label": "Mentions for %s" % user, "value": T.fmt_count(len(mine))}, {"label": "Open", "value": T.fmt_count((mine["STATUS"] == "OPEN").sum() if not mine.empty else 0)},
              {"label": "All open comments", "value": T.fmt_count((cm["STATUS"] == "OPEN").sum() if not cm.empty else 0)}])

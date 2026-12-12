@@ -23,10 +23,11 @@ m = T.run_query("SELECT invoice_id, vendor_name, vendor_invoice_no, po_id, invoi
 if m.empty:
     T.empty_state("Payables data is not loaded yet. Run the operations build (files 20 to 24).")
     st.stop()
-dup = T.run_query("SELECT * FROM FPA_LAB.OPS.V_AP_DUPLICATES")
+dup = T.run_query("SELECT original_invoice_id, suspect_invoice_id, vendor_id, amount_usd, original_no, suspect_no, original_date, suspect_date, rule "
+                    "FROM FPA_LAB.OPS.V_AP_DUPLICATES")
 jep = T.run_query("SELECT proposal_id, je_type, debit_account_id, credit_account_id, dept_id, amount_usd, memo, prepared_by, status, decided_by, decision_note "
                   "FROM FPA_LAB.OPS.JE_PROPOSED ORDER BY proposal_id")
-k = T.run_query("SELECT * FROM FPA_LAB.OPS.V_P2P_KPIS")
+k = T.run_query("SELECT avg_req_to_pay_days, touchless_rate FROM FPA_LAB.OPS.V_P2P_KPIS")
 exc = m[m["MATCH_STATUS"].isin(["QTY_MISMATCH", "PRICE_VARIANCE", "NO_RECEIPT"])]
 T.kpi_tiles([
     {"label": "Invoices matched first pass", "value": T.fmt_pct((m["MATCH_STATUS"] == "MATCHED").mean(), 0), "delta": "%d invoices" % len(m), "good": True},

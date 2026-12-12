@@ -17,7 +17,8 @@ Q_ADJ = ("SELECT a.version, a.period, a.adj_type, t.adj_label, t.sort_order, a.p
 Q_GL = ("SELECT g.version, g.period, g.account_id, a.account_name, a.sort_order, g.dept_id, g.pnl_line, g.adj_type, a.favorable_when, "
         "SUM(g.amount_usd)::FLOAT AS amount_usd FROM FPA_LAB.CORE.V_GL_PNL g "
         "JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = g.account_id GROUP BY ALL")
-Q_FORECAST = "SELECT * FROM FPA_LAB.PLAN.FORECAST_BASE ORDER BY period"
+Q_FORECAST = ("SELECT period, fiscal_year, compute_rev, storage_rev, transfer_rev, ai_rev, product_rev, services_rev, total_rev, credits, storage_tb, nongaap_op_income, sbc_cogs_product, sbc_cogs_services, sbc_sm, sbc_rnd, sbc_ga, amort_cogs_product, amort_sm, amort_rnd, acq_expense, restructuring, impairment, gaap_product_cogs, gaap_services_cogs, gaap_sm_opex, gaap_rnd_opex, gaap_ga_opex, gaap_op_income, interest_income, income_tax, payroll_tax_equity, adjusted_fcf, headcount, billings, deferred_rev, rpo, crpo, collections, capex, free_cash_flow, ending_cash, nrr, customers_1m, g2000_customers, capacity_customers "
+              "FROM FPA_LAB.PLAN.FORECAST_BASE ORDER BY period")
 Q_KPI = "SELECT version, fiscal_year, nrr, customers_1m, g2000_customers, rpo_usd, crpo_usd, deferred_revenue_usd FROM FPA_LAB.PLAN.KPI_ANNUAL"
 Q_CONS = ("SELECT period, size_tier, edition, cloud, SUM(active_customers) AS active_customers, "
           "SUM(compute_credits) AS compute_credits, SUM(storage_tb) AS storage_tb, SUM(product_rev_usd) AS product_rev_usd, "

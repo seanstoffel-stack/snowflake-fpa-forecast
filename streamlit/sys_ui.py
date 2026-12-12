@@ -14,11 +14,9 @@ COMPARE = T.COMPARE
 
 
 def dims() -> Dict[str, pd.DataFrame]:
-    return {"dept": T.run_query("SELECT * FROM FPA_LAB.ADM.DEPARTMENTS ORDER BY sort_order"),
-            "cc": T.run_query("SELECT * FROM FPA_LAB.ADM.COST_CENTERS ORDER BY cost_center"),
-            "ent": T.run_query("SELECT * FROM FPA_LAB.ADM.ENTITIES ORDER BY entity_id"),
-            "users": T.run_query("SELECT * FROM FPA_LAB.ADM.APP_USERS ORDER BY user_id"),
-            "ver": T.run_query("SELECT * FROM FPA_LAB.ADM.VERSIONS ORDER BY version_id")}
+    return {"dept": T.run_query("SELECT dept_id, dept_group, external_rollup, vp_owner FROM FPA_LAB.ADM.DEPARTMENTS ORDER BY sort_order"),
+            "users": T.run_query("SELECT user_id FROM FPA_LAB.ADM.APP_USERS ORDER BY user_id"),
+            "ver": T.run_query("SELECT version_id, version_type, status FROM FPA_LAB.ADM.VERSIONS ORDER BY version_id")}
 
 
 def _periods() -> List[str]:
@@ -167,7 +165,7 @@ def tie_badge(detail_total: float, cell: float):
 
 def comments_panel(user: str, version: str, period: Optional[str], account: Optional[str], dept: Optional[str], key: str):
     users = dims()["users"]
-    q = "SELECT * FROM FPA_LAB.ADM.COMMENTS WHERE 1=1"
+    q = "SELECT created_at, author, note_text, mentions, status, period FROM FPA_LAB.ADM.COMMENTS WHERE 1=1"
     p = []
     for col, v in (("version_id", version), ("account_id", account), ("dept_id", dept)):
         if v: q += f" AND {col} = ?"; p.append(v)

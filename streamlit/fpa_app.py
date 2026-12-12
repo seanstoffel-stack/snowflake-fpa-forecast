@@ -18,7 +18,7 @@ import streamlit as st
 import fpa_data as Q
 import theme as T
 
-st.set_page_config(page_title=T.APP_TITLE, layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title=T.APP_TITLE, layout="wide", initial_sidebar_state="auto")
 T.inject_css()
 
 LINE_ORDER = ["Product revenue", "Professional services revenue", "Cost of product revenue", "Cost of professional services",
@@ -977,6 +977,10 @@ def page_agent():
         st.rerun()
 
 
+LIKELY_RANGE_HELP = ("Low to high value the ML forecast gives with 90% confidence: the actual should land inside it about 9 times out of 10. "
+                     "Scaled to the working forecast. Shown for product revenue only.")
+
+
 def page_board_pack():
     f = T.get_filters()
     T.page_header("Board pack", "Reporting", ctx(f))
@@ -1032,7 +1036,7 @@ def page_board_pack():
             ch = alt.Chart(fcd.assign(Value=fcd["ENDING_CASH"] / T.UNITS[u])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
                 x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("Value:Q", title="Ending cash " + u, axis=alt.Axis(format=T.axis_format(u))))
             T.show_chart(ch, 200)
-    T.card_title("Outlook: FY2028 working forecast (guidance-style, model range from the 90% interval)")
+    T.card_title("Outlook: FY2028 working forecast (guidance-style, with a likely range)")
     ml = Q.ml_vs_plan()
     f28 = fcd[fcd["FISCAL_YEAR"] == 2028] if not fcd.empty else fcd
     if not f28.empty:
@@ -1050,8 +1054,14 @@ def page_board_pack():
              ("Total revenue", T.fmt_num(fc28["rev"], u), "–"),
              ("Operating margin, GAAP", pct(fc28["oi"], fc28["rev"]), "–"), ("Operating margin, non-GAAP", pct(nn28["oi"], nn28["rev"]), "–"),
              ("Free cash flow", T.fmt_num(f28["FREE_CASH_FLOW"].sum(), u), "–"), ("Ending headcount", T.fmt_count(f28.sort_values("PERIOD")["HEADCOUNT"].iloc[-1]), "–")]
-        st.dataframe(pd.DataFrame(o, columns=["Metric", "Working forecast", "Model range (90%)"]), hide_index=True, use_container_width=True)
-        T.note("Synthetic company at about 1% of Snowflake's scale; the range scales the ML tier intervals to the working forecast. Not guidance.")
+        outlook = pd.DataFrame(o, columns=["Metric", "Working forecast", "Likely range (90%)"])
+        if T.is_phone():
+            T.wrapped_table(outlook)      # a phone is too narrow for three dataframe columns; same values, wrapped text
+        else:
+            st.dataframe(outlook, hide_index=True, use_container_width=True,
+                         column_config={"Likely range (90%)": st.column_config.TextColumn("Likely range (90%)", help=LIKELY_RANGE_HELP)})
+        T.note("Likely range = the low and high value the ML forecast gives with 90% confidence, so the actual should land inside it about 9 times out of 10 (shown for product revenue only). "
+               "Synthetic company at about 1% of Snowflake's scale; the range is scaled to the working forecast. Not guidance.")
     else:
         T.empty_state("Forecast not loaded.")
 
@@ -1096,5 +1106,6 @@ ops = sorted(glob.glob(os.path.join(_here, "ops_pages", "*.py")))
 if ops:
     nav["Accounting"] = [st.Page(os.path.relpath(p, _here)) for p in ops if not os.path.basename(p).startswith("_")] + nav["Accounting"]
 _pg = st.navigation(nav, expanded=True)
+T.page_nav(nav)
 T.top_filters(extra_versions=["Scenario"], page=getattr(_pg, "url_path", None) or st.session_state.get("_page", ""))
 _pg.run()
