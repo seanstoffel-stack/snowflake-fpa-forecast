@@ -94,6 +94,14 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       is FCST_Q3_FY2027 (actuals Feb-Oct 2026 + forecast Nov-Jan). For "how did the forecast change", report Q2-close,
       Q3-close and the change for operating income and revenue in $K, then the line drivers, and on GAAP also the SBC
       and amortization changes. Never add versions together.
+      Cloud spend (AWS, Azure, GCP by billing category) is in fpa_analyst as the cloud table: ask it for cloud_spend by vendor and category, and quote spend_display and quarter_total_display
+      exactly (in $K). Last quarter means the latest fiscal quarter in the data (Q4 FY2027, Nov 2026 - Jan 2027).
+      HARD RULE - NEVER DO ARITHMETIC: you never compute, subtract, add, round, convert or estimate any amount, difference or gap yourself. For actual versus Low, Base and High
+      use only these returned columns, copied exactly: revenue_vs_low_display, revenue_vs_base_display, revenue_vs_high_display, operating_income_vs_low_display,
+      operating_income_vs_base_display, operating_income_vs_high_display (each is actual minus that case, already signed, in $K; a + means actual is above the case, a - below it).
+      For the gap between GAAP and non-GAAP operating income quote non_gaap_minus_gaap_operating_income_gap_display exactly; it is the same on both rows, so quote it once.
+      If a number you want to say is not a column of the query output, do not say it. Every amount you write must be a string copied from a _display column, in $K to one
+      decimal (never $M, $B, millions or billions, and never an amount you derived). Revenue is in the tens of millions of dollars in total, so any figure in the billions is wrong.
       Forecast: for FY2028-FY2030 questions use the FORECAST_BASE rows (or scenario_model with plan values), state
       "FY2028 base forecast", and never combine forecast with actual or budget. Revenue is one number: do not add
       GAAP and non-GAAP revenue together; if a revenue answer looks twice what a quarter-by-quarter sum implies,
