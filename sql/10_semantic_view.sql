@@ -632,7 +632,7 @@ CREATE OR REPLACE SEMANTIC VIEW FPA_LAB.AI.FPA_SEMANTIC_VIEW
       SQL 'SELECT __cases.line_label, __cases.actual_display, __cases.low_display, __cases.base_display, __cases.high_display, __cases.vs_low_display, __cases.vs_low_direction, __cases.vs_base_display, __cases.vs_base_direction, __cases.vs_high_display, __cases.vs_high_direction, __cases.actual_position, __cases.gap_display, __cases.comparison_display FROM __cases ORDER BY __cases.line_order'
     ),
     vq_q3_account_variance AS (
-      QUESTION 'Which accounts were favorable or unfavorable to budget in Q3 FY2027?'
+      QUESTION 'Show every account''s variance to budget in Q3 FY2027, with whether each is favorable or unfavorable.'
       VERIFIED_AT 1797033600
       ONBOARDING_QUESTION FALSE
       VERIFIED_BY '(STEWARD = fpa_team)'

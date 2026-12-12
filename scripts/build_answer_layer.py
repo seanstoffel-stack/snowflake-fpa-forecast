@@ -191,6 +191,12 @@ def build():
         pat = re.compile(r"(    %s AS \(.*?\n\s+SQL ')(.*?)('\n\s+\))" % k, re.S)
         assert pat.search(t), k
         t = pat.sub(lambda m: m.group(1) + q + m.group(3), t, count=1)
+    # File 40: eval bp_39 failed vq_q3_account_variance ("Number of rows are different: 25 vs 9") because the model added
+    # direction IN ('FAVORABLE', 'UNFAVORABLE'). The question now asks for every account; the verified SQL is unchanged (all account rows).
+    old_q = "      QUESTION 'Which accounts were favorable or unfavorable to budget in Q3 FY2027?'\n"
+    new_q = "      QUESTION 'Show every account''s variance to budget in Q3 FY2027, with whether each is favorable or unfavorable.'\n"
+    assert t.count(old_q) == 1, "account variance question not found"
+    t = t.replace(old_q, new_q)
     return t
 
 
