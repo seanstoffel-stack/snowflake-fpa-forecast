@@ -209,6 +209,7 @@ flowchart LR
 | GAAP / non-GAAP P&L fact, adjustment table, reconciliation view | `sql/09b` | Basis dimension, bridge by adjustment type, margins on both bases |
 | Semantic view (Cortex Analyst) | `sql/10` | Ask plan-vs-actual, GAAP vs non-GAAP, bridge, consumption and KPI questions in English |
 | Cortex Search | `sql/11` | Find the pricing policy, contract term or optimization note behind an answer |
+| Account-name search | `sql/11b` | Cortex Search on the 43 account names so Analyst matches loose wording to the exact account; run before `sql/10`. Best-practice notes: `docs/snowflake_best_practices.md` |
 | Cortex Agent with Analyst, Search and a **procedure tool** | `sql/12` | "If customers optimize 15%, what happens to product revenue and NRR?" |
 | Workforce planning tables, governed roster, GL tie-out | `sql/09c` | Headcount, people cost, hires vs plan, attrition |
 | Streamlit in Snowflake | `sql/13`, `streamlit/` | Adaptive-style planning app: dashboards, reports, sheets, scenarios, headcount, agent |
