@@ -9,10 +9,10 @@ f = U.filter_bar("Reporting", "Financial statements explorer")
 user = U.acting_user()
 stmt = st.segmented_control("Statement", ["Income statement", "Opex by department", "Cost of revenue"], default="Income statement", key="rs_stmt") or "Income statement"
 w, p = U.gl_where(f)
-extra = {"Income statement": "", "Opex by department": " AND a.account_type = 'Operating expense'", "Cost of revenue": " AND a.account_type = 'Cost of revenue'"}[stmt]
-df = T.run_query("SELECT d.period, a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, a.account_id, d.dept_id AS dept, "
-                 "SUM(d.amount_usd) AS amount_usd FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = d.account_id "
-                 f"WHERE {w}{extra} GROUP BY 1, 2, 3, 4, 5, 6", p)
+extra = {"Income statement": "", "Opex by department": " AND a.account_type = 'OPEX'", "Cost of revenue": " AND a.account_type = 'COGS'"}[stmt]
+df = T.run_query("SELECT d.period, a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, a.account_id, a.favorable_when, d.dept_id AS dept, "
+                 "SUM(d.amount_usd) AS amount_usd FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = d.account_id "
+                 f"WHERE {w}{extra} GROUP BY 1, 2, 3, 4, 5, 6, 7", p)
 df["STATEMENT_LINE"] = df["SORT_ORDER"].map(lambda s: "%02d" % (int(s) // 10)) + " " + df["STATEMENT_LINE"] if not df.empty else df.get("STATEMENT_LINE")
 df["COL"] = U.period_col(df, f) if not df.empty else None
 cmp_df = None
@@ -26,26 +26,26 @@ if tgt and not df.empty:
         sh = lambda x: (pd.Timestamp(x) - pd.DateOffset(years=1)).strftime("%Y-%m-%d")
         f2 = dict(f, start=sh(f["start"]), end=sh(f["end"]))
         w2, p2 = U.gl_where(f2, "x")
-        q = ("SELECT a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, x.dept_id AS dept, SUM(x.amount_usd) AS amount_usd "
-             f"FROM FPA_LAB.ACCT.GL_DETAIL x JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = x.account_id WHERE {w2}{extra} GROUP BY 1, 2, 3, 4")
+        q = ("SELECT a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, a.favorable_when, x.dept_id AS dept, SUM(x.amount_usd) AS amount_usd "
+             f"FROM FPA_LAB.ACCT.GL_DETAIL x JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = x.account_id WHERE {w2}{extra} GROUP BY 1, 2, 3, 4, 5")
         c = T.run_query(q, p2)
     else:
         if tgt == "BUDGET_FY2027": src, pp = "SELECT period, account_id, dept_id, amount_usd FROM FPA_LAB.CORE.FCT_BUDGET WHERE period BETWEEN ? AND ?", [f["start"], f["end"]]
         else: src, pp = "SELECT period, account_id, dept_id, amount_usd FROM FPA_LAB.CORE.FCT_PLAN_VERSIONS WHERE version = ? AND period BETWEEN ? AND ?", [tgt, f["start"], f["end"]]
-        c = T.run_query("SELECT a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, x.dept_id AS dept, SUM(x.amount_usd * m.share) AS amount_usd "
-                        f"FROM ({src}) x JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = x.account_id JOIN FPA_LAB.FIN.V_PLAN_ALLOC_MIX m ON m.account_id = x.account_id AND m.dept_id = x.dept_id "
-                        f"WHERE x.dept_id IN ({','.join('?' * len(ids))}){mixf}{extra} GROUP BY 1, 2, 3, 4", pp + ids + mixp)
+        c = T.run_query("SELECT a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, a.favorable_when, x.dept_id AS dept, SUM(x.amount_usd * m.share) AS amount_usd "
+                        f"FROM ({src}) x JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = x.account_id JOIN FPA_LAB.FIN.V_PLAN_ALLOC_MIX m ON m.account_id = x.account_id AND m.dept_id = x.dept_id "
+                        f"WHERE x.dept_id IN ({','.join('?' * len(ids))}){mixf}{extra} GROUP BY 1, 2, 3, 4, 5", pp + ids + mixp)
     if not c.empty:
         c["STATEMENT_LINE"] = c["SORT_ORDER"].map(lambda s: "%02d" % (int(s) // 10)) + " " + c["STATEMENT_LINE"]
         cmp_df = c
 cm = T.run_query("SELECT account_id, dept_id FROM FPA_LAB.ADM.COMMENTS WHERE status = 'OPEN'")
 ck = set(cm["ACCOUNT_ID"].dropna().astype(str)) | set(cm["DEPT_ID"].dropna().astype(str)) if not cm.empty else set()
-st.caption("Sign convention: amounts as booked (revenue and costs positive). Comparison: %s. Budget and forecasts are planned at account x department and allocated to region, entity and cost center by the FY2027 actuals mix (FIN.V_PLAN_ALLOC_MIX), so those filters apply to them too; the allocated cells always add back to the plan total." % f["compare"])
-node, col = U.explorer(df.dropna(subset=["COL"]) if not df.empty else df, ["STATEMENT_LINE", "ACCOUNT", "DEPT"], "COL", "AMOUNT_USD", "rs", compare=cmp_df, depth_default=1, comment_keys=ck)
+st.caption("Sign convention: amounts as booked (revenue and costs positive). Fav / (unfav) = effect on income, signed by each account's type (revenue above plan is favorable, expense above plan is unfavorable; ADM.ACCOUNT_TYPES). Comparison: %s. Budget and forecasts are planned at account x department and allocated to region, entity and cost center by the FY2027 actuals mix (FIN.V_PLAN_ALLOC_MIX), so those filters apply to them too; the allocated cells always add back to the plan total." % f["compare"])
+node, col = U.explorer(df.dropna(subset=["COL"]) if not df.empty else df, ["STATEMENT_LINE", "ACCOUNT", "DEPT"], "COL", "AMOUNT_USD", "rs", compare=cmp_df, depth_default=1, comment_keys=ck, fav_col="FAVORABLE_WHEN")
 if node:
     T.card_title("Transactions behind the selected cell")
     q, qp = "SELECT d.line_id, d.je_id, d.post_date, d.period, d.account_id, d.dept_id, d.cost_center, d.entity_id, d.source, d.counterparty_type, d.counterparty_name, d.doc_type, d.doc_id, d.memo, d.amount_usd " \
-            "FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = d.account_id WHERE " + w, list(p)
+            "FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = d.account_id WHERE " + w, list(p)
     if "STATEMENT_LINE" in node: q += " AND a.statement_line = ?"; qp.append(node["STATEMENT_LINE"][3:])
     if "ACCOUNT" in node: q += " AND d.account_id = ?"; qp.append(node["ACCOUNT"].split(" ")[0])
     if "DEPT" in node: q += " AND d.dept_id = ?"; qp.append(node["DEPT"])

@@ -16,8 +16,8 @@ with t[0]:
         T.kpi_tiles([{"label": "Billings (capacity)", "value": T.fmt_num(d["BILLINGS_CAPACITY_USD"].sum(), "$K")},
                      {"label": "Recognized from deferred", "value": T.fmt_num(d["RECOGNIZED_FROM_DEFERRED_USD"].sum(), "$K")},
                      {"label": "Closing deferred revenue", "value": T.fmt_num(d["CLOSING_USD"].iloc[-1], "$K")},
-                     {"label": "Product revenue vs GL", "value": T.fmt_num(diff, "$", 2), "good": abs(diff) < 5},
-                     {"label": "Closing vs billing snapshot", "value": T.fmt_num(d["CLOSING_USD"].iloc[-1] - float(T.run_query("SELECT SUM(prepaid_balance_usd) AS x FROM FPA_LAB.CORE.FCT_CAPACITY_BALANCES")["X"].iloc[0]), "$", 2) if str(d["PERIOD"].iloc[-1])[:7] == "2027-01" else "n/a", "delta": "Jan 2027 ties to the snapshot"}])
+                     {"label": "Product revenue vs GL", "value": T.fmt_num(diff, "$K", 3), "good": abs(diff) < 5},
+                     {"label": "Closing vs billing snapshot", "value": T.fmt_num(d["CLOSING_USD"].iloc[-1] - float(T.run_query("SELECT SUM(prepaid_balance_usd) AS x FROM FPA_LAB.CORE.FCT_CAPACITY_BALANCES")["X"].iloc[0]), "$K", 3) if str(d["PERIOD"].iloc[-1])[:7] == "2027-01" else "n/a", "delta": "Jan 2027 ties to the snapshot"}])
         m = d.melt("PERIOD", ["OPENING_USD", "CLOSING_USD"])
         T.show_chart(alt.Chart(m.assign(value=m["value"] / 1e3)).mark_line().encode(x=alt.X("PERIOD:T", title=None), y=alt.Y("value:Q", title="$K", axis=alt.Axis(format="$,.0f")), color=alt.Color("variable:N", title=None)), 220)
         U.table(d, hide_index=True, use_container_width=True, height=260)
@@ -28,9 +28,9 @@ with t[1]:
         last = r.iloc[-1]
         T.kpi_tiles([{"label": "Closing RPO", "value": T.fmt_num(last["CLOSING_RPO_USD"], "$K")}, {"label": "Current RPO (cRPO)", "value": T.fmt_num(last["CRPO_USD"], "$K"), "delta": "%s of RPO" % T.fmt_pct(last["CRPO_USD"] / last["CLOSING_RPO_USD"], 0)},
                      {"label": "New bookings (range)", "value": T.fmt_num(r["NEW_BOOKINGS_USD"].sum(), "$K")}, {"label": "Consumed (range)", "value": T.fmt_num(r["CONSUMED_USD"].sum(), "$K")},
-                     {"label": "RPO vs billing snapshot", "value": T.fmt_num(last["CLOSING_RPO_USD"] - snap["R"].iloc[0], "$", 2) if str(last["PERIOD"])[:7] == "2027-01" else "n/a (range ends before Jan 2027)"}])
+                     {"label": "RPO vs billing snapshot", "value": T.fmt_num(last["CLOSING_RPO_USD"] - snap["R"].iloc[0], "$K", 3) if str(last["PERIOD"])[:7] == "2027-01" else "n/a (range ends before Jan 2027)"}])
         m = r.melt("PERIOD", ["CLOSING_RPO_USD", "CRPO_USD"]); m["VALUE"] = m["value"] / 1e3
-        T.show_chart(alt.Chart(m).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")), color=alt.Color("variable:N", title=None)), 240)
+        T.show_chart(alt.Chart(m).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")), color=alt.Color("variable:N", title=None)), 240)
         U.table(r, hide_index=True, use_container_width=True, height=280, column_config=U.fmt_df(r, [c for c in r.columns if c.endswith("_USD")]))
         T.note("Opening + new bookings - consumption + adjustments (expansions, amendments, rollover, expiries) = closing. January 2027 closes at the billing-system snapshot (CORE.V_RPO_SNAPSHOT); deferred revenue on the previous tab closes at the snapshot prepaid balance. cRPO uses the snapshot ratio in every month.")
 with t[2]:
@@ -64,7 +64,7 @@ with t[4]:
     with c1: T.card_title("Cash by bank and entity"); U.table(bb, hide_index=True, use_container_width=True, column_config=U.fmt_df(bb, ["BALANCE_USD"]))
     with c2:
         T.card_title("13-week cash forecast")
-        if not cf.empty: T.show_chart(alt.Chart(cf).mark_bar().encode(x=alt.X("WEEK_START:T", title=None), y=alt.Y("sum(AMOUNT_USD):Q", title="USD", axis=alt.Axis(format="$,.0f")), color=alt.Color("CATEGORY:N", title=None)), 240)
+        if not cf.empty: T.show_chart(alt.Chart(cf.assign(AMOUNT_USD=cf["AMOUNT_USD"] / 1000.0)).mark_bar().encode(x=alt.X("WEEK_START:T", title=None), y=alt.Y("sum(AMOUNT_USD):Q", title="$K", axis=alt.Axis(format="$,.0f")), color=alt.Color("CATEGORY:N", title=None)), 240)
     fx = T.run_query("SELECT * FROM FPA_LAB.ACCT.FX_RATES WHERE period = ?", [f["end"]])
     U.table(inv, hide_index=True, use_container_width=True); U.table(fx, hide_index=True)
 with t[5]:

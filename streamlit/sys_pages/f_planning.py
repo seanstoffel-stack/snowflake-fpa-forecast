@@ -31,14 +31,16 @@ T.kpi_tiles([{"label": "Version status", "value": status, "good": status == "OPE
 items = T.run_query("SELECT line_item_id, item_type, item_key, item_name, driver, qty, rate, amount_usd, updated_by FROM FPA_LAB.FIN.PLAN_LINE_ITEMS "
                     "WHERE version_id = ? AND period = ? AND account_id = ? AND dept_id = ? ORDER BY item_type, item_key", [v, per, a, d])
 T.card_title("Line items for %s · %s · %s · %s (driver lines: amount = qty x rate)" % (v, per[:7], a, d))
-ed = st.data_editor(items, hide_index=True, use_container_width=True, num_rows="dynamic" if can else "fixed", disabled=not can and True or ["LINE_ITEM_ID", "AMOUNT_USD", "UPDATED_BY"],
-                    column_config=U.fmt_df(items, ["AMOUNT_USD"]) | {"RATE": st.column_config.NumberColumn("RATE", format="localized")}, key="pl_ed")
-new_total = float((pd.to_numeric(ed["QTY"], errors="coerce").fillna(0) * pd.to_numeric(ed["RATE"], errors="coerce").fillna(0)).round(2).sum()) if not ed.empty else 0.0
+items_k = T.to_k(items, ["RATE", "AMOUNT_USD"])      # the editor works in $K: rate is $K per unit, amount is $K
+ed = st.data_editor(items_k, hide_index=True, use_container_width=True, num_rows="dynamic" if can else "fixed", disabled=not can and True or ["LINE_ITEM_ID", "AMOUNT_USD", "UPDATED_BY"],
+                    column_config={"AMOUNT_USD": st.column_config.NumberColumn("AMOUNT ($K)", format="localized"),
+                                   "RATE": st.column_config.NumberColumn("RATE ($K per unit)", format="%.3f", step=0.001)}, key="pl_ed")
+new_total = float((pd.to_numeric(ed["QTY"], errors="coerce").fillna(0) * pd.to_numeric(ed["RATE"], errors="coerce").fillna(0) * 1000).round(2).sum()) if not ed.empty else 0.0
 cell = T.run_query("SELECT amount_usd FROM FPA_LAB.FIN.V_PLAN_ROLLUP WHERE version_id = ? AND period = ? AND account_id = ? AND dept_id = ?", [v, per, a, d])
-st.caption(U.esc("Saved account x dept cell: %s · line items after edits: %s" % (T.fmt_num(cell.iloc[0]["AMOUNT_USD"] if not cell.empty else 0, "$", 2), T.fmt_num(new_total, "$", 2))))
+st.caption(U.esc("Saved account x dept cell: %s · line items after edits: %s" % (T.fmt_num(cell.iloc[0]["AMOUNT_USD"] if not cell.empty else 0, "$K", 3), T.fmt_num(new_total, "$K", 3))))
 if st.button("Save line items", type="primary", key="pl_save"):
-    r = U.write("SAVE_PLAN_LINES", {"user": user, "version": v, "period": per, "account_id": a, "dept_id": d, "lines": ed.drop(columns=["AMOUNT_USD", "UPDATED_BY"]).to_dict("records")})
-    (st.success if r.get("ok") else st.error)(U.esc("Saved. New cell total %s." % T.fmt_num(r.get("total"), "$", 2)) if r.get("ok") else r.get("reason"))
+    r = U.write("SAVE_PLAN_LINES", {"user": user, "version": v, "period": per, "account_id": a, "dept_id": d, "lines": ed.drop(columns=["AMOUNT_USD", "UPDATED_BY"]).assign(RATE=lambda d: pd.to_numeric(d["RATE"], errors="coerce") * 1000.0).to_dict("records")})
+    (st.success if r.get("ok") else st.error)(U.esc("Saved. New cell total %s." % T.fmt_num(r.get("total"), "$K", 3)) if r.get("ok") else r.get("reason"))
 if not can:
     T.note("Read only: %s. Locked versions reject edits in the database too (the procedure checks the lock and the role, and logs the attempt)." % (perm.iloc[0]["REASON"] if not perm.empty else "no permission"))
 U.comments_panel(user, v, per, a, d, "pl_cm")

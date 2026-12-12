@@ -14,9 +14,9 @@ AGENT = "FPA_LAB.AI.FPA_AGENT"
 Q_PNL = ("SELECT version, period, basis, pnl_line, line_group, amount_usd FROM FPA_LAB.PLAN.FCT_PNL")
 Q_ADJ = ("SELECT a.version, a.period, a.adj_type, t.adj_label, t.sort_order, a.pnl_line, a.amount_usd "
          "FROM FPA_LAB.PLAN.FCT_PNL_ADJUSTMENT a JOIN FPA_LAB.PLAN.DIM_ADJUSTMENT_TYPE t ON t.adj_type = a.adj_type")
-Q_GL = ("SELECT g.version, g.period, g.account_id, a.account_name, a.sort_order, g.dept_id, g.pnl_line, g.adj_type, "
+Q_GL = ("SELECT g.version, g.period, g.account_id, a.account_name, a.sort_order, g.dept_id, g.pnl_line, g.adj_type, a.favorable_when, "
         "SUM(g.amount_usd)::FLOAT AS amount_usd FROM FPA_LAB.CORE.V_GL_PNL g "
-        "JOIN FPA_LAB.CORE.DIM_ACCOUNT a ON a.account_id = g.account_id GROUP BY ALL")
+        "JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = g.account_id GROUP BY ALL")
 Q_FORECAST = "SELECT * FROM FPA_LAB.PLAN.FORECAST_BASE ORDER BY period"
 Q_KPI = "SELECT version, fiscal_year, nrr, customers_1m, g2000_customers, rpo_usd, crpo_usd, deferred_revenue_usd FROM FPA_LAB.PLAN.KPI_ANNUAL"
 Q_CONS = ("SELECT period, size_tier, edition, cloud, SUM(active_customers) AS active_customers, "

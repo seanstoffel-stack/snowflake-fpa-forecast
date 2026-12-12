@@ -50,7 +50,7 @@ with t[0]:
     c1, c2 = st.columns(2)
     with c1:
         T.card_title("Explorer: department > level > location")
-        U.explorer(e.assign(COL="Heads"), ["DEPT_ID", "LEVEL", "LOCATION"], "COL", "ONE", "hc", unit="$", depth_default=1)
+        U.explorer(e.assign(COL="Heads"), ["DEPT_ID", "LEVEL", "LOCATION"], "COL", "ONE", "hc", unit="count", depth_default=1)
     with c2:
         T.card_title("Annualized fully loaded people cost by department ($K)")
         if pc.empty: T.empty_state("People-cost aggregates are not available.")
@@ -69,7 +69,7 @@ with t[1]:
         d = hv.groupby("DEPT_ID")[["ACTUAL", "PLAN"]].sum().reset_index(); d["VARIANCE"] = d["ACTUAL"] - d["PLAN"]
         U.table(d, hide_index=True, use_container_width=True)
         m = hv.groupby("PERIOD")[["ACTUAL", "PLAN"]].sum().reset_index().melt("PERIOD")
-        T.show_chart(alt.Chart(m).mark_bar().encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("value:Q", title="Hires"), color=alt.Color("variable:N", title=None), xOffset="variable:N"), 240)
+        T.show_chart(alt.Chart(m).mark_bar().encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("value:Q", title="Hires"), color=alt.Color("variable:N", title=None), xOffset="variable:N"), 240)
 with t[2]:
     if reqs.empty: T.empty_state("No open requisitions for these filters.")
     else:

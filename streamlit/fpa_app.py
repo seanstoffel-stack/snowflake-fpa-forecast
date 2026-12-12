@@ -232,12 +232,12 @@ def page_dashboard():
         end_hc, avg_hc = float(h.iloc[-1]), float(h.mean())
     growth = tg["prod"] / tp["prod"] - 1 if tp["prod"] else None
     T.kpi_tiles([
-        {"label": "Revenue FY%d" % fy, "value": T.fmt_num(tg["rev"], "$M"), "delta": "%s YoY" % T.fmt_pct(tg["rev"] / tp["rev"] - 1) if tp["rev"] else ""},
+        {"label": "Revenue FY%d" % fy, "value": T.fmt_num(tg["rev"], "$K"), "delta": "%s YoY" % T.fmt_pct(tg["rev"] / tp["rev"] - 1) if tp["rev"] else ""},
         {"label": "Product revenue growth", "value": T.fmt_pct(growth) if growth is not None else "–", "good": (growth or 0) > 0},
         {"label": "Net revenue retention", "value": T.fmt_pct(nrr, 0) if nrr else "–"},
         {"label": "GAAP operating margin", "value": T.fmt_pct(tg["oi"] / tg["rev"]) if tg["rev"] else "–", "good": tg["oi"] > 0},
         {"label": "Non-GAAP operating margin", "value": T.fmt_pct(tn["oi"] / tn["rev"]) if tn["rev"] else "–", "good": tn["oi"] > 0},
-        {"label": fcf_lbl, "value": T.fmt_num(fcf_val, "$M") if fcf_val is not None else "–"},
+        {"label": fcf_lbl, "value": T.fmt_num(fcf_val, "$K") if fcf_val is not None else "–"},
         {"label": "Ending headcount", "value": T.fmt_count(end_hc) if end_hc else "–"},
         {"label": "Revenue per employee", "value": T.fmt_num(tg["rev"] / avg_hc, "$K") if avg_hc else "–"},
     ])
@@ -252,11 +252,11 @@ def page_dashboard():
         rv = pd.concat(parts)
         rv["Value"] = rv["AMOUNT"] / T.UNITS[f.unit]
         ch = alt.Chart(rv).mark_line(strokeWidth=2.8).encode(
-            x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+            x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")),
             y=alt.Y("Value:Q", title=f.unit, axis=alt.Axis(format=T.axis_format(f.unit))),
             color=alt.Color("Version:N", scale=alt.Scale(domain=list(T.VERSION_COLORS)[:3], range=list(T.VERSION_COLORS.values())[:3])),
             strokeDash=alt.StrokeDash("Version:N", scale=alt.Scale(domain=list(T.VERSION_DASH)[:3], range=list(T.VERSION_DASH.values())[:3])),
-            tooltip=[alt.Tooltip("PERIOD:T", format="%b %Y"), "Version:N", alt.Tooltip("Value:Q", format=",.1f")])
+            tooltip=[alt.Tooltip("PERIOD:T", format="%Y-%m-%d"), "Version:N", alt.Tooltip("Value:Q", format=",.1f")])
         T.show_chart(ch, 300, "stroke")
     with c2:
         T.card_title("FY2027 operating income: budget to actual (%s)" % f.basis_label.replace("Side by side", "GAAP"))
@@ -292,8 +292,8 @@ def page_dashboard():
             h = hc.groupby(["PERIOD", "DEPT_ID"])["ENDING_HEADCOUNT"].sum().reset_index()
             h["Department"] = h["DEPT_ID"].map(T.DEPT_NAMES)
             ch = alt.Chart(h[h["PERIOD"] >= "2024-02-01"]).mark_area(opacity=0.9).encode(
-                x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("ENDING_HEADCOUNT:Q", title="Employees", stack=True),
-                color=alt.Color("Department:N", scale=alt.Scale(range=T.PALETTE)), tooltip=["Department", "ENDING_HEADCOUNT", alt.Tooltip("PERIOD:T", format="%b %Y")])
+                x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("ENDING_HEADCOUNT:Q", title="Employees", stack=True),
+                color=alt.Color("Department:N", scale=alt.Scale(range=T.PALETTE)), tooltip=["Department", "ENDING_HEADCOUNT", alt.Tooltip("PERIOD:T", format="%Y-%m-%d")])
             rule = alt.Chart(pd.DataFrame({"x": [pd.Timestamp("2027-02-01")]})).mark_rule(strokeDash=[4, 3], color=T.GREY).encode(x="x:T")
             T.show_chart(ch + rule, 260)
     T.note(T.as_of())
@@ -384,8 +384,8 @@ def page_gaap():
         for (fy_, fq_), d in df.groupby(["FY", "FQ"]):
             a, b = totals(d), totals(apply_basis(d, "NON_GAAP"))
             if a["rev"]:
-                q += [dict(Q="Q%d FY%s" % (fq_, str(fy_)[2:]), o=fy_ * 10 + fq_, Basis="GAAP", m=a["oi"] / a["rev"]),
-                      dict(Q="Q%d FY%s" % (fq_, str(fy_)[2:]), o=fy_ * 10 + fq_, Basis="Non-GAAP", m=b["oi"] / b["rev"])]
+                q += [dict(Q="FY%s Q%d" % (str(fy_)[2:], fq_), o=fy_ * 10 + fq_, Basis="GAAP", m=a["oi"] / a["rev"]),
+                      dict(Q="FY%s Q%d" % (str(fy_)[2:], fq_), o=fy_ * 10 + fq_, Basis="Non-GAAP", m=b["oi"] / b["rev"])]
         qd = pd.DataFrame(q)
         if need(qd):
             ch = alt.Chart(qd).mark_line(point=True, strokeWidth=2).encode(
@@ -442,9 +442,9 @@ def page_cash():
         k = kpi[(kpi["VERSION"] == "ACTUAL") & (kpi["FISCAL_YEAR"] == 2027)]
         if not k.empty:
             r = k.iloc[0]
-            T.kpi_tiles([{"label": "Deferred revenue · Jan 31 2027", "value": T.fmt_num(r["DEFERRED_REVENUE_USD"], "$M")},
-                         {"label": "RPO · Jan 31 2027", "value": T.fmt_num(r["RPO_USD"], "$M")},
-                         {"label": "Current RPO · Jan 31 2027", "value": T.fmt_num(r["CRPO_USD"], "$M")},
+            T.kpi_tiles([{"label": "Deferred revenue · Jan 31 2027", "value": T.fmt_num(r["DEFERRED_REVENUE_USD"], "$K")},
+                         {"label": "RPO · Jan 31 2027", "value": T.fmt_num(r["RPO_USD"], "$K")},
+                         {"label": "Current RPO · Jan 31 2027", "value": T.fmt_num(r["CRPO_USD"], "$K")},
                          {"label": "Opening cash", "value": "$30.0M"}])
     if not need(fc):
         return
@@ -467,7 +467,7 @@ def page_cash():
         rows.append(dict(Line=lbl, _lvl=1, _style="sub" if lbl == "Ending cash" else "", _fmt="money", **s.to_dict()))
     T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
     ch = alt.Chart(fc.assign(Value=fc["ENDING_CASH"] / T.UNITS[f.unit])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
-        x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("Value:Q", title="Ending cash " + f.unit, axis=alt.Axis(format=T.axis_format(f.unit))))
+        x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("Value:Q", title="Ending cash " + f.unit, axis=alt.Axis(format=T.axis_format(f.unit))))
     T.show_chart(ch, 220)
 
 
@@ -575,19 +575,23 @@ def page_opex():
                 b = b[b["DEPT_ID"] == f.dept]
             if f.basis == "NON_GAAP":
                 b = b[b["ADJ_TYPE"].isna()]
+            # fav/(unfav) is the effect on income, signed by each account's favorable_when (ADM.ACCOUNT_TYPES)
+            d, b = (fr.assign(_S=fr["AMOUNT_USD"] * fr["FAVORABLE_WHEN"].map(T.fav_sign)) for fr in (d, b))
+            sd, sa = d.groupby("DEPT_ID")["_S"].sum(), d.groupby(["DEPT_ID", "ACCOUNT_NAME"])["_S"].sum()
+            bsd, bsa = b.groupby("DEPT_ID")["_S"].sum(), b.groupby(["DEPT_ID", "ACCOUNT_NAME"])["_S"].sum()
             bd = b.groupby("DEPT_ID")["AMOUNT_USD"].sum()
             ba = b.groupby(["DEPT_ID", "ACCOUNT_NAME"])["AMOUNT_USD"].sum()
-            bud, cur = [], None
+            bud, var, cur = [], [], None
             for r in rows:
                 if r["_style"] == "sub":
                     cur = [k for k, v_ in T.DEPT_NAMES.items() if v_ == r["Line"]][0]
-                    bud.append(bd.get(cur, 0.0))
+                    bud.append(bd.get(cur, 0.0)); var.append(sd.get(cur, 0.0) - bsd.get(cur, 0.0))
                 elif r["_style"] == "tot":
-                    bud.append(bd.sum())
+                    bud.append(bd.sum()); var.append(sd.sum() - bsd.sum())
                 else:
-                    bud.append(ba.get((cur, r["Line"]), 0.0))
+                    bud.append(ba.get((cur, r["Line"]), 0.0)); var.append(sa.get((cur, r["Line"]), 0.0) - bsa.get((cur, r["Line"]), 0.0))
             out["Budget FY2027"] = bud
-            out["Var (fav/(unfav))"] = out["Budget FY2027"] - out["Total FY2027"]
+            out["Var (fav/(unfav))"] = var
             show += ["Budget FY2027", "Var (fav/(unfav))"]
     T.render_grid(out.assign(_fmt="money"), "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
                   total_cols=[c for c in show if c.startswith("Total") or c.startswith("Budget")])
@@ -673,7 +677,7 @@ def page_headcount():
             c1, c2 = st.columns(2)
             with c1:
                 T.card_title("FY2028 headcount: plan vs what-if")
-                ch = alt.Chart(ch_d).mark_line(point=True).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+                ch = alt.Chart(ch_d).mark_line(point=True).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")),
                     y=alt.Y("Headcount:Q", scale=alt.Scale(zero=False)), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
                 T.show_chart(ch, 240, "stroke")
             with c2:
@@ -687,7 +691,7 @@ def page_headcount():
             r = ros[ros["DEPT_ID"].isin(depts)].copy()
             r["Department"] = r["DEPT_ID"].map(T.DEPT_NAMES)
             masked = r["BASE_SALARY_USD"].isna().all()
-            r["Compensation"] = "Restricted" if masked else r["BASE_SALARY_USD"].map(lambda x: T.fmt_num(x, "$"))
+            r["Compensation"] = "Restricted" if masked else r["BASE_SALARY_USD"].map(lambda x: T.fmt_num(x, "$K", 1))
             st.dataframe(r[["EMPLOYEE_ID", "EMPLOYEE_NAME", "Department", "JOB_TITLE", "JOB_LEVEL", "LOCATION", "START_DATE", "Compensation", "STATUS"]],
                          hide_index=True, width="stretch", height=420,
                          column_config={"EMPLOYEE_ID": "ID", "EMPLOYEE_NAME": "Name", "JOB_TITLE": "Role", "JOB_LEVEL": "Level",
@@ -700,7 +704,7 @@ def page_headcount():
             r = rq.copy()
             r["Department"] = r["DEPT_ID"].map(T.DEPT_NAMES)
             r["Annual loaded cost"] = r["BASE_SALARY_USD"] * (1 + r["BONUS_TARGET_PCT"]) * (1 + r["BENEFITS_LOAD_PCT"])
-            st.dataframe(r[["REQ_ID", "Department", "JOB_TITLE", "JOB_LEVEL", "LOCATION", "STATUS", "PLANNED_START_MONTH", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]],
+            st.dataframe(T.to_k(r[["REQ_ID", "Department", "JOB_TITLE", "JOB_LEVEL", "LOCATION", "STATUS", "PLANNED_START_MONTH", "BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]], ["BASE_SALARY_USD", "Annual loaded cost", "SBC_GRANT_USD"]),
                          hide_index=True, width="stretch", height=420,
                          column_config={"REQ_ID": "Req", "JOB_TITLE": "Role", "JOB_LEVEL": "Level", "LOCATION": "Location", "STATUS": "Status",
                                         "PLANNED_START_MONTH": st.column_config.DateColumn("Planned start", format="MMM YYYY"),
@@ -772,12 +776,12 @@ def page_scenarios():
     A, B = ann(base), ann(scn if not scn.empty else base)
     y = 2028
     T.kpi_tiles([
-        {"label": "FY2028 product revenue", "value": T.fmt_num(B.loc[y, "prod"], "$M"), "delta": "%s vs base" % T.fmt_num(B.loc[y, "prod"] - A.loc[y, "prod"], "$M"),
+        {"label": "FY2028 product revenue", "value": T.fmt_num(B.loc[y, "prod"], "$K"), "delta": "%s vs base" % T.fmt_num(B.loc[y, "prod"] - A.loc[y, "prod"], "$K"),
          "good": B.loc[y, "prod"] >= A.loc[y, "prod"]},
         {"label": "FY2028 NRR", "value": T.fmt_pct(B.loc[y, "nrr"], 0), "delta": "base %s" % T.fmt_pct(A.loc[y, "nrr"], 0)},
         {"label": "FY2028 non-GAAP op margin", "value": T.fmt_pct(B.loc[y, "ngm"]), "delta": "base %s" % T.fmt_pct(A.loc[y, "ngm"]), "good": B.loc[y, "ngm"] >= A.loc[y, "ngm"]},
         {"label": "FY2028 GAAP op margin", "value": T.fmt_pct(B.loc[y, "gam"]), "delta": "base %s" % T.fmt_pct(A.loc[y, "gam"])},
-        {"label": "FY2030 ending cash", "value": T.fmt_num(B.loc[2030, "cash"], "$M"), "delta": "base %s" % T.fmt_num(A.loc[2030, "cash"], "$M")},
+        {"label": "FY2030 ending cash", "value": T.fmt_num(B.loc[2030, "cash"], "$K"), "delta": "base %s" % T.fmt_num(A.loc[2030, "cash"], "$K")},
     ])
     rows = []
     for lbl, k, fmt in (("Product revenue", "prod", "money"), ("Total revenue", "rev", "money"), ("Non-GAAP operating income", "ng", "money"),
@@ -792,7 +796,7 @@ def page_scenarios():
     T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, fmt_col="_fmt", style_col="_style", level_col="_lvl")
     d = pd.concat([base.assign(Version="Working Forecast"), scn.assign(Version="Scenario")])
     d["Value"] = d["PRODUCT_REV"] / T.UNITS[f.unit]
-    ch = alt.Chart(d).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+    ch = alt.Chart(d).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")),
         y=alt.Y("Value:Q", title="Product revenue " + f.unit), color=alt.Color("Version:N", scale=alt.Scale(domain=["Working Forecast", "Scenario"], range=[T.BLUE, T.AMBER])))
     T.show_chart(ch, 260, "stroke")
     T.note("The scenario runs the Snowpark forecast procedure with your inputs; nothing is saved. Pick Version → Scenario in the sidebar to see it in every report.")
@@ -809,7 +813,7 @@ def page_ml():
             m = ml.copy()
             for c in ("PLAN_PRODUCT_REV", "ML_FORECAST", "ML_LOWER_90", "ML_UPPER_90"):
                 m[c] = m[c] / T.UNITS[f.unit]
-            band = alt.Chart(m).mark_area(color=T.SKY, opacity=0.18).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
+            band = alt.Chart(m).mark_area(color=T.SKY, opacity=0.18).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")),
                                                                             y=alt.Y("ML_LOWER_90:Q", title=f.unit), y2="ML_UPPER_90:Q")
             lines = alt.Chart(m.melt(id_vars="PERIOD", value_vars=["PLAN_PRODUCT_REV", "ML_FORECAST"], var_name="s", value_name="v").replace(
                 {"PLAN_PRODUCT_REV": "Driver plan", "ML_FORECAST": "ML forecast"})).mark_line(strokeWidth=2).encode(
@@ -821,10 +825,11 @@ def page_ml():
         T.card_title("Daily hyperscaler hosting spend and flagged anomalies")
         if need(an, "Run sql/08 to score hosting spend."):
             a = an.copy()
-            base = alt.Chart(a).mark_line(strokeWidth=1).encode(x=alt.X("SPEND_DATE:T", title=None), y=alt.Y("AMOUNT_USD:Q", title="$ per day"),
+            a["AMOUNT_USD"] = a["AMOUNT_USD"] / 1000.0; a["UPPER_BOUND"] = a["UPPER_BOUND"] / 1000.0
+            base = alt.Chart(a).mark_line(strokeWidth=1).encode(x=alt.X("SPEND_DATE:T", title=None), y=alt.Y("AMOUNT_USD:Q", title="$K per day"),
                                                                color=alt.Color("CLOUD:N", title=None, scale=alt.Scale(range=[T.BLUE, T.TEAL, T.AMBER])))
             pts = alt.Chart(a[a["IS_ANOMALY"] & (a["AMOUNT_USD"] > a["UPPER_BOUND"])]).mark_point(color=T.RED, size=90, filled=True).encode(
-                x="SPEND_DATE:T", y="AMOUNT_USD:Q", tooltip=["CLOUD", alt.Tooltip("SPEND_DATE:T"), alt.Tooltip("AMOUNT_USD:Q", format="$,.0f")])
+                x="SPEND_DATE:T", y="AMOUNT_USD:Q", tooltip=["CLOUD", alt.Tooltip("SPEND_DATE:T"), alt.Tooltip("AMOUNT_USD:Q", format="$,.1f", title="$K")])
             T.show_chart(base + pts, 300)
             top = a[a["IS_ANOMALY"] & (a["AMOUNT_USD"] > a["UPPER_BOUND"])].sort_values("DISTANCE", ascending=False).head(5)
             st.dataframe(top[["CLOUD", "SPEND_DATE", "AMOUNT_USD", "UPPER_BOUND"]], hide_index=True, width="stretch",
@@ -1025,7 +1030,7 @@ def page_board_pack():
                          {"label": "Deferred revenue", "value": T.fmt_num(k["DEFERRED_REVENUE_USD"], u) if k is not None and pd.notna(k["DEFERRED_REVENUE_USD"]) else "–"},
                          {"label": "Opening cash (Jan 2027)", "value": T.fmt_num(30000000, u)}])
             ch = alt.Chart(fcd.assign(Value=fcd["ENDING_CASH"] / T.UNITS[u])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
-                x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("Value:Q", title="Ending cash " + u, axis=alt.Axis(format=T.axis_format(u))))
+                x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("Value:Q", title="Ending cash " + u, axis=alt.Axis(format=T.axis_format(u))))
             T.show_chart(ch, 200)
     T.card_title("Outlook: FY2028 working forecast (guidance-style, model range from the 90% interval)")
     ml = Q.ml_vs_plan()

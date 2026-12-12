@@ -5,9 +5,17 @@ import streamlit as st
 import theme as T
 
 
-def money(label, unit="$"):
-    """Dollar column with thousands separators (Streamlit's built-in 'dollar' format)."""
-    return st.column_config.NumberColumn(label, format="dollar")
+_MONEY = set()
+
+
+def money(label, unit="$K"):
+    """Money column shown in $K: the column is registered here and kdf() divides it by 1,000."""
+    _MONEY.add(label)
+    return T.money_column(label)
+
+
+def kdf(df, **kw):
+    return st.dataframe(T.to_k(df, [c for c in df.columns if c in _MONEY]), **kw)
 
 T.page_header("Reconciliations & journal review", "Operations", "Operating account · January 2027")
 s = T.run_query("SELECT * FROM FPA_LAB.OPS.V_RECON_SUMMARY")
@@ -22,7 +30,7 @@ je = T.run_query("SELECT je_id, posted_ts, source, account_id, amount_usd, prepa
 T.kpi_tiles([
     {"label": "Auto-match rate", "value": T.fmt_pct(r["AUTO_MATCH_RATE"], 0), "delta": "%d of %d items" % (r["AUTO_MATCHED"], r["ITEMS"]), "good": True},
     {"label": "Open exceptions", "value": T.fmt_count(r["EXCEPTIONS"]), "delta": "triaged by Cortex", "good": None},
-    {"label": "Bank vs GL difference", "value": T.fmt_num(r["UNRECONCILED_USD"], "$"), "delta": "explained by exceptions"},
+    {"label": "Bank vs GL difference", "value": T.fmt_num(r["UNRECONCILED_USD"]), "delta": "explained by exceptions"},
     {"label": "Intercompany breaks", "value": T.fmt_count((ic["IC_STATUS"] != "MATCHED").sum() if not ic.empty else 0), "good": False},
     {"label": "Journal entries flagged", "value": T.fmt_count(len(je)), "delta": "for controller review", "good": None},
 ])
@@ -38,37 +46,37 @@ with c1:
             tooltip=[alt.Tooltip("AI_CATEGORY:N", title="Root cause"), alt.Tooltip("count():Q", title="Items")])
         T.show_chart(bar, 220)
 with c2:
-    st.dataframe(ex.rename(columns={"REFERENCE": "Reference", "MATCH_STATUS": "Status", "DESCRIPTION": "Description",
+    kdf(ex.rename(columns={"REFERENCE": "Reference", "MATCH_STATUS": "Status", "DESCRIPTION": "Description",
                                                   "BANK_AMOUNT_USD": "Bank", "GL_AMOUNT_USD": "GL", "DIFFERENCE_USD": "Difference",
                                                   "AI_CATEGORY": "AI root cause", "AI_EXPLANATION": "AI suggested action", "OWNER_ROLE": "Owner"}),
                  hide_index=True, use_container_width=True, height=240,
-                 column_config={"Bank": money("Bank", "$"), "GL": money("GL", "$"), "Difference": money("Difference", "$")})
+                 column_config={"Bank": money("Bank"), "GL": money("GL"), "Difference": money("Difference")})
 T.note("Match rule R1: same reference, same amount, value dates within 3 days. Cortex classifies and explains exceptions; "
        "it never changes amounts or clears items.")
 
 c3, c4 = st.columns(2)
 with c3:
     T.card_title("Intercompany matching")
-    st.dataframe(ic.rename(columns={"IC_ID": "Pair", "FROM_ENTITY": "From", "TO_ENTITY": "To", "DESCRIPTION": "Description",
+    kdf(ic.rename(columns={"IC_ID": "Pair", "FROM_ENTITY": "From", "TO_ENTITY": "To", "DESCRIPTION": "Description",
                                     "FROM_BOOKED_USD": "From side", "TO_BOOKED_USD": "To side", "DIFFERENCE_USD": "Difference", "IC_STATUS": "Status"}),
                  hide_index=True, use_container_width=True, height=300,
-                 column_config={"From side": money("From side", "$"), "To side": money("To side", "$"),
-                                "Difference": money("Difference", "$")})
+                 column_config={"From side": money("From side"), "To side": money("To side"),
+                                "Difference": money("Difference")})
 with c4:
     T.card_title("Flux review: January vs December")
     fx = T.run_query("SELECT pnl_line, dec_2026_usd, jan_2027_usd, change_usd, change_pct, needs_explanation FROM FPA_LAB.OPS.V_FLUX ORDER BY ABS(change_usd) DESC")
-    st.dataframe(fx.rename(columns={"PNL_LINE": "P&L line", "DEC_2026_USD": "Dec 2026", "JAN_2027_USD": "Jan 2027", "CHANGE_USD": "Change",
+    kdf(fx.rename(columns={"PNL_LINE": "P&L line", "DEC_2026_USD": "Dec 2026", "JAN_2027_USD": "Jan 2027", "CHANGE_USD": "Change",
                                     "CHANGE_PCT": "Change %", "NEEDS_EXPLANATION": "Explain"}),
                  hide_index=True, use_container_width=True, height=300,
-                 column_config={"Dec 2026": money("Dec 2026", "$K"), "Jan 2027": money("Jan 2027", "$K"),
-                                "Change": money("Change", "$K"), "Change %": st.column_config.NumberColumn("Change %", format="percent")})
+                 column_config={"Dec 2026": money("Dec 2026"), "Jan 2027": money("Jan 2027"),
+                                "Change": money("Change"), "Change %": st.column_config.NumberColumn("Change %", format="percent")})
 
 T.card_title("Journal entries flagged for review")
 if je.empty:
     T.empty_state("No flagged entries.")
 else:
     for _, e in je.iterrows():
-        with st.expander("%s · %s · score %d · %s" % (e["JE_ID"], T.fmt_num(e["AMOUNT_USD"], "$"), e["RISK_SCORE"], e["FLAGS"])):
+        with st.expander("%s · %s · score %d · %s" % (e["JE_ID"], T.fmt_num(e["AMOUNT_USD"]), e["RISK_SCORE"], e["FLAGS"])):
             st.markdown(T.md_safe("**Source** %s · **Account** %s · **Prepared by** %s · **Approved by** %s · **Posted** %s"
                                   % (e["SOURCE"], e["ACCOUNT_ID"], e["PREPARED_BY"], e["APPROVED_BY"], e["POSTED_TS"])))
             st.markdown(T.md_safe(e["AI_REVIEW_NOTE"]))

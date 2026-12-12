@@ -57,7 +57,7 @@ def period_col(df: pd.DataFrame, f, col="PERIOD") -> pd.Series:
     fy = p.dt.year + (p.dt.month >= 2).astype(int)
     fq = ((p.dt.month - 2) % 12) // 3 + 1
     g = f["grain"]
-    if g == "Month": return p.dt.strftime("%Y-%m")
+    if g == "Month": return p.dt.strftime("%Y-%m-%d")
     if g == "Quarter": return "FY" + fy.astype(str).str[2:] + " Q" + fq.astype(str)
     if g == "Year": return "FY" + fy.astype(str).str[2:]
     end = pd.Timestamp(f["end"]); efy = end.year + (end.month >= 2); efq = ((end.month - 2) % 12) // 3 + 1
@@ -89,9 +89,11 @@ def write(action: str, payload: dict) -> dict:
 
 # ---------------------------------------------------------------- hierarchy explorer + drill
 def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, key: str, unit="$K", compare: Optional[pd.DataFrame] = None,
-             depth_default: int = 1, comment_keys: Optional[set] = None):
+             depth_default: int = 1, comment_keys: Optional[set] = None, fav_col: Optional[str] = None):
     """df: detail rows with the level columns, a column-label column and a value column. Returns (selected node dict, chosen column) or (None, None).
-    Expand and collapse with the depth control; every row is a rollup subtotal of the rows under it."""
+    Expand and collapse with the depth control; every row is a rollup subtotal of the rows under it.
+    fav_col: name of the FAVORABLE_WHEN column (from ADM.V_ACCOUNT_ATTR) on df and compare. With it the variance is "Fav/(unfav)": the effect
+    on income (+ = favorable) computed from the attribute, plus a Direction column; without it the variance is a plain Total - Compare."""
     if df.empty:
         T.empty_state(); return None, None
     names = {"STATEMENT_LINE": "Statement line", "ACCOUNT": "Account", "DEPT": "Department", "EXTERNAL_ROLLUP": "Rollup", "DEPT_GROUP": "Department group",
@@ -108,30 +110,40 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         parts.append(g)
     t = pd.concat(parts, ignore_index=True)
     t["Total"] = t[cols].sum(axis=1)
+    fav = None
     if compare is not None and not compare.empty:
         cg = compare.copy()
-        for lv in range(1, d + 1):
-            pass
-        tot = []
+        sg_df = df[fav_col].map(T.fav_sign) if fav_col else None
+        sg_cg = cg[fav_col].map(T.fav_sign) if fav_col else None
+        tot, eff = [], []
         for _, r in t.iterrows():
             m = pd.Series(True, index=cg.index)
-            for l in levels[:r["_lv"] + 1]: m &= cg[l] == r[l]
+            mf = pd.Series(True, index=df.index)
+            for l in levels[:r["_lv"] + 1]:
+                m &= cg[l] == r[l]; mf &= df[l] == r[l]
             tot.append(cg.loc[m, valcol].sum())
+            if fav_col: eff.append((df.loc[mf, valcol] * sg_df[mf]).sum() - (cg.loc[m, valcol] * sg_cg[m]).sum())
         t["Compare"] = tot
-        t["Variance"] = t["Total"] - t["Compare"]
+        if fav_col:
+            t["Variance"] = eff
+            t["Direction"] = [T.variance_direction(T.ACTUAL_ABOVE_PLAN, e, 0.0) for e in eff]
+            fav = True
+        else:
+            t["Variance"] = t["Total"] - t["Compare"]
     t = t.sort_values(levels[:d] if d > 1 else levels[:1], key=lambda s: s.astype(str)).reset_index(drop=True)
     t = t.sort_values(by=levels[:d], key=lambda s: s.replace("", " ").astype(str)).reset_index(drop=True)
     t["Line"] = [("    " * r["_lv"]) + ("▸ " if r["_lv"] < d - 1 else "") + str(r[levels[r["_lv"]]]) for _, r in t.iterrows()]
     if comment_keys is not None:
         t["💬"] = ["●" if any(k in comment_keys for k in [str(r[l]).split(" ")[0] for l in levels[:r["_lv"] + 1]]) else "" for _, r in t.iterrows()]
-    div = {"$K": 1e3, "$M": 1e6}.get(unit, 1)
-    show = t[["Line"] + (["💬"] if comment_keys is not None else []) + cols + ["Total"] + (["Compare", "Variance"] if "Compare" in t else [])].copy()
+    div = 1 if unit == "count" else 1e3          # $K only (count = head counts)
+    show = t[["Line"] + (["💬"] if comment_keys is not None else []) + cols + ["Total"] + (["Compare", "Variance"] + (["Direction"] if fav else []) if "Compare" in t else [])].copy()
     for c in cols + ["Total", "Compare", "Variance"]:
         if c in show: show[c] = show[c] / div
     for c in cols + ["Total", "Compare", "Variance"]:
         if c in show: show[c] = show[c].round(0 if div > 1 else 2)
     cfg = {c: st.column_config.NumberColumn(c, format="localized") for c in cols + ["Total", "Compare", "Variance"] if c in show}
-    cfg["Line"] = st.column_config.TextColumn("Line (%s)" % unit, width="large")
+    if fav: cfg["Variance"] = st.column_config.NumberColumn("Fav / (unfav)", format="localized")
+    cfg["Line"] = st.column_config.TextColumn("Line (%s)" % ("heads" if unit == "count" else "$K"), width="large")
     ev = st.dataframe(show, hide_index=True, use_container_width=True, column_config=cfg, on_select="rerun", selection_mode="single-row",
                       key=key + "_t", height=min(38 + 35 * len(show), 560))
     sel = ev.selection.rows if ev and hasattr(ev, "selection") else []
@@ -148,7 +160,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
 
 def tie_badge(detail_total: float, cell: float):
     ok = abs(detail_total - cell) < 0.01
-    (st.success if ok else st.error)(esc("Tie check %s: transactions %s vs report cell %s" % ("PASS" if ok else "FAIL", T.fmt_num(detail_total, "$", 2), T.fmt_num(cell, "$", 2))))
+    (st.success if ok else st.error)(esc("Tie check %s: transactions %s vs report cell %s" % ("PASS" if ok else "FAIL", T.fmt_num(detail_total, "$K", 3), T.fmt_num(cell, "$K", 3))))
 
 
 def comments_panel(user: str, version: str, period: Optional[str], account: Optional[str], dept: Optional[str], key: str):
@@ -168,8 +180,13 @@ def comments_panel(user: str, version: str, period: Optional[str], account: Opti
             (st.success if r.get("ok") else st.error)("Comment saved." if r.get("ok") else r.get("reason"))
 
 
-def fmt_df(df: pd.DataFrame, money: Sequence[str] = (), unit="$") -> dict:
-    return {c: st.column_config.NumberColumn(c, format="dollar") for c in money if c in df}
+_PENDING_K: set = set()
+
+
+def fmt_df(df: pd.DataFrame, money: Sequence[str] = (), unit="$K") -> dict:
+    """Column config for dollar columns shown in $K. The named columns are scaled by table() (call fmt_df in the same statement)."""
+    _PENDING_K.update(c for c in money if c in df)
+    return {c: st.column_config.NumberColumn("%s ($K)" % c, format="localized") for c in money if c in df}
 
 
 def esc(text: str) -> str:
@@ -180,7 +197,8 @@ def esc(text: str) -> str:
 def table(df, *a, **k):
     """st.dataframe with date columns shown as YYYY-MM-DD (no midnight timestamps)."""
     if isinstance(df, pd.DataFrame):
-        df = df.copy()
+        df = T.to_k(df, [c for c in df.columns if c in _PENDING_K])
+        _PENDING_K.clear()
         for c in df.columns:
             if pd.api.types.is_datetime64_any_dtype(df[c]):
                 df[c] = df[c].dt.strftime("%Y-%m-%d")

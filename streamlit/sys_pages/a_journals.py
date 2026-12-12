@@ -21,7 +21,7 @@ with t1:
         ln = T.run_query("SELECT * FROM FPA_LAB.ACCT.JE_LINES_PENDING WHERE je_id = ? ORDER BY line_no", [je])
         U.table(ln, hide_index=True, use_container_width=True, column_config=U.fmt_df(ln, ["DEBIT_USD", "CREDIT_USD"]))
         bal = abs(ln["DEBIT_USD"].sum() - ln["CREDIT_USD"].sum()) < 0.005 if not ln.empty else False
-        (st.success if bal else st.error)(U.esc("Balanced: debits %s = credits %s" % (T.fmt_num(ln["DEBIT_USD"].sum(), "$", 2), T.fmt_num(ln["CREDIT_USD"].sum(), "$", 2))))
+        (st.success if bal else st.error)(U.esc("Balanced: debits %s = credits %s" % (T.fmt_num(ln["DEBIT_USD"].sum(), "$K", 3), T.fmt_num(ln["CREDIT_USD"].sum(), "$K", 3))))
         c1, c2 = st.columns(2)
         if c1.button("Approve", type="primary", key="je_ok"):
             r = U.write("JE_APPROVE", {"user": user, "je_id": je}); (st.success if r.get("ok") else st.error)("Approved." if r.get("ok") else r.get("reason"))
@@ -33,7 +33,7 @@ with t2:
     jl = T.run_query("SELECT * FROM FPA_LAB.ACCT.V_JE_LINES WHERE je_id = ? ORDER BY line_id", [pick])
     U.table(h, hide_index=True, use_container_width=True, height=260)
     U.table(jl, hide_index=True, use_container_width=True, column_config=U.fmt_df(jl, ["DEBIT_USD", "CREDIT_USD"]))
-    if not jl.empty: st.caption(U.esc("Debits %s · credits %s" % (T.fmt_num(jl["DEBIT_USD"].sum(), "$", 2), T.fmt_num(jl["CREDIT_USD"].sum(), "$", 2))))
+    if not jl.empty: st.caption(U.esc("Debits %s · credits %s" % (T.fmt_num(jl["DEBIT_USD"].sum(), "$K", 3), T.fmt_num(jl["CREDIT_USD"].sum(), "$K", 3))))
 with t3:
     rv = h[h["REVERSAL_OF"].notna() | (h["AUTO_REVERSE"] == True)]
     U.table(rv, hide_index=True, use_container_width=True, height=400)

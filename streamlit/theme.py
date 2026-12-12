@@ -67,7 +67,7 @@ DEPARTMENTS = {
 }
 DEPT_NAMES = {v: k for k, v in DEPARTMENTS.items() if v}
 DEPT_NAMES["CORP"] = "Corporate"
-UNITS = {"$": 1.0, "$K": 1_000.0, "$M": 1_000_000.0}
+UNITS = {"$K": 1_000.0}          # $K is the only display unit app-wide (no $ / $M)
 BASES = {"GAAP": "GAAP", "Non-GAAP": "NON_GAAP", "Side by side": "BOTH"}
 GRAINS = ("Month", "Quarter", "Year")
 FISCAL_YEARS = (2024, 2025, 2026, 2027, 2028, 2029, 2030)
@@ -90,8 +90,8 @@ def period_label(d, grain: str = "Month") -> str:
     if grain == "Year":
         return "FY%d" % fy
     if grain == "Quarter":
-        return "Q%d FY%s" % (fiscal_quarter(d), str(fy)[2:])
-    return d.strftime("%b %Y")
+        return "FY%s Q%d" % (str(fy)[2:], fiscal_quarter(d))
+    return d.strftime("%Y-%m-%d")
 
 
 def add_period_columns(df: pd.DataFrame, date_col: str = "PERIOD") -> pd.DataFrame:
@@ -101,29 +101,54 @@ def add_period_columns(df: pd.DataFrame, date_col: str = "PERIOD") -> pd.DataFra
     out[date_col] = p
     out["FY"] = p.map(fiscal_year)
     out["FQ"] = p.map(fiscal_quarter)
-    out["LBL_MONTH"] = p.dt.strftime("%b %Y")
-    out["LBL_QUARTER"] = "Q" + out["FQ"].astype(str) + " FY" + out["FY"].astype(str).str[2:]
+    out["LBL_MONTH"] = p.dt.strftime("%Y-%m-%d")
+    out["LBL_QUARTER"] = "FY" + out["FY"].astype(str).str[2:] + " Q" + out["FQ"].astype(str)
     out["LBL_YEAR"] = "FY" + out["FY"].astype(str)
     return out
 
 
 # ---------------------------------------------------------------- number formatting
-def fmt_num(x, unit: str = "$", decimals: Optional[int] = None, prefix: bool = True) -> str:
-    """1234567 -> '$1,234,567' / '$1,235K' / '$1.2M'; negatives in parentheses; blanks for NaN."""
+def fmt_num(x, unit: str = "$K", decimals: Optional[int] = None, prefix: bool = True) -> str:
+    """Dollars -> '$1,235K' (always thousands; the unit argument is kept only so old call sites keep working);
+    negatives in parentheses; blanks for NaN."""
     if x is None or (isinstance(x, float) and pd.isna(x)):
         return ""
     try:
-        v = float(x) / UNITS.get(unit, 1.0)
+        v = float(x) / 1000.0
     except (TypeError, ValueError):
         return html.escape(str(x))
     if decimals is None:
-        decimals = 1 if unit == "$M" else 0
+        decimals = 0
     s = f"{abs(v):,.{decimals}f}"
     if s.strip("0.,") == "":
         return "–"
-    suffix = {"$K": "K", "$M": "M"}.get(unit, "")
-    s = ("$" if prefix else "") + s + suffix
+    s = ("$" if prefix else "") + s + "K"
     return f"({s})" if v < 0 else s
+
+
+ACTUAL_ABOVE_PLAN, ACTUAL_BELOW_PLAN = "ACTUAL_ABOVE_PLAN", "ACTUAL_BELOW_PLAN"
+
+
+def fav_sign(favorable_when) -> int:
+    """+1 when higher actuals help income (REVENUE, OTHER_INCOME ...), -1 when lower actuals help (expenses). The attribute comes from
+    ADM.ACCOUNT_TYPES via ADM.V_ACCOUNT_ATTR; this is the only place the app turns it into a sign."""
+    return 1 if favorable_when == ACTUAL_ABOVE_PLAN else -1
+
+
+def variance_direction(favorable_when, actual, plan) -> str:
+    """Python twin of FPA_LAB.PLAN.UDF_VARIANCE_DIRECTION (same rule, same labels)."""
+    if round(float(actual) - float(plan), 2) == 0:
+        return "ON PLAN"
+    return "FAVORABLE" if (favorable_when == ACTUAL_ABOVE_PLAN) == (float(actual) > float(plan)) else "UNFAVORABLE"
+
+
+def to_k(df: pd.DataFrame, cols: Sequence[str]) -> pd.DataFrame:
+    """Copy of df with the named dollar columns divided by 1,000 (the table shows $K; label the column with money_column)."""
+    out = df.copy()
+    for c in cols:
+        if c in out:
+            out[c] = pd.to_numeric(out[c], errors="coerce") / 1000.0
+    return out
 
 
 def fmt_count(x, decimals: int = 0) -> str:
@@ -332,10 +357,9 @@ def render_grid(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], **k
     st.markdown(grid_html(df, label_col, value_cols, **kw), unsafe_allow_html=True)
 
 
-def money_column(label: str, unit: str = "$"):
-    """st.column_config money column for st.dataframe (values in dollars). Uses Streamlit's built-in "dollar"
-    format; printf-style "%,.0f" is not valid in st.column_config. For $K / $M grids use render_grid instead."""
-    return st.column_config.NumberColumn(label, format="dollar")
+def money_column(label: str, unit: str = "$K"):
+    """st.column_config money column for st.dataframe. Values must already be in $K (use to_k); the header says so."""
+    return st.column_config.NumberColumn("%s ($K)" % label, format="localized")
 
 
 # ---------------------------------------------------------------- charts
@@ -363,7 +387,7 @@ def show_chart(chart, height: Optional[int] = None, legend_symbol: str = "square
 
 
 def axis_format(unit: str) -> str:
-    return {"$": "$,.0f", "$K": "$,.0f", "$M": "$,.1f"}[unit]
+    return "$,.0f"
 
 
 # ---------------------------------------------------------------- session and data access
@@ -411,7 +435,7 @@ class Filters:
         return "%s  ·  FY%d  ·  %s  ·  %s" % (self.version_label, self.fiscal_year, self.dept_label, self.basis_label)
 
 
-PERSIST_KEYS = ("g_version", "g_fy", "g_grain", "g_dept", "g_basis", "g_unit", "fb_dg", "fb_ro", "fb_vp", "fb_rg", "fb_en", "fb_cc", "fb_win", "fb_cp")
+PERSIST_KEYS = ("g_version", "g_fy", "g_grain", "g_dept", "g_basis", "fb_dg", "fb_ro", "fb_vp", "fb_rg", "fb_en", "fb_cc", "fb_win", "fb_cp")
 DIM_PAGES = ("statements", "line_items", "headcount_detail", "cloud", "assets", "journals", "subledgers")   # pages that also use the dimension filters
 BARE_PAGES = ("agent", "master_data", "versions", "security", "mentions")                                                  # no filter bar
 COMPARE = {"vs budget": "BUDGET_FY2027", "vs prior forecast": "FCST_Q3_FY2027", "vs prior year": "PRIOR_YEAR", "none": None}
@@ -444,7 +468,7 @@ def top_filters(extra_versions: Sequence[str] = (), page: str = "") -> Filters:
         f = st.session_state.get("sj_filters") or Filters()
         return f
     box = st.container(border=True)
-    c = box.columns([2.2, 1.2, 1.9, 2.0, 3.2, 2.0])
+    c = box.columns([2.2, 1.2, 1.9, 2.0, 3.2])
     ver = c[0].selectbox("Version", versions, key="g_version")
     fy_default = 2028 if ver in ("Working Forecast",) or ver not in VERSIONS else 2027
     years = [2027] if ver in FY2027_ONLY else [y for y in FISCAL_YEARS if (y >= 2028) == (ver != "Actual")]
@@ -454,7 +478,7 @@ def top_filters(extra_versions: Sequence[str] = (), page: str = "") -> Filters:
     grain = c[2].segmented_control("Time", GRAINS, key="g_grain", default="Month") or "Month"
     dept_label = c[3].selectbox("Department", list(DEPARTMENTS), key="g_dept")
     basis_label = c[4].segmented_control("Basis", list(BASES), key="g_basis", default="GAAP") or "GAAP"
-    unit = c[5].segmented_control("Currency", list(UNITS), key="g_unit", default="$K") or "$K"
+    unit = "$K"          # all amounts in the app are shown in thousands of US dollars
     f = Filters(ver, VERSIONS.get(ver, "SCENARIO"), int(fy), grain, dept_label, DEPARTMENTS[dept_label], basis_label, BASES[basis_label], unit)
     st.session_state["sj_filters"] = f
     if page in DIM_PAGES:

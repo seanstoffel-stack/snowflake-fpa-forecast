@@ -95,6 +95,8 @@ def q_gl():
     out = g.groupby(["VERSION", "PERIOD", "ACCOUNT_ID", "ACCOUNT_NAME", "SORT_ORDER", "DEPT_ID", "PNL_LINE"], dropna=False,
                     as_index=False).AMOUNT_USD.sum()
     out["ADJ_TYPE"] = out.ACCOUNT_ID.map(ADJ)
+    fw = pd.read_csv(os.path.join(D, "system", "accounts.csv"), dtype=str).set_index("ACCOUNT_ID")["FAVORABLE_WHEN"]
+    out["FAVORABLE_WHEN"] = out.ACCOUNT_ID.astype(str).map(fw)          # ADM.V_ACCOUNT_ATTR in the real stack
     return out
 
 

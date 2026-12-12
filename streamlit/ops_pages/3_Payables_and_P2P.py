@@ -5,9 +5,17 @@ import streamlit as st
 import theme as T
 
 
-def money(label, unit="$"):
-    """Dollar column with thousands separators (Streamlit's built-in 'dollar' format)."""
-    return st.column_config.NumberColumn(label, format="dollar")
+_MONEY = set()
+
+
+def money(label, unit="$K"):
+    """Money column shown in $K: the column is registered here and kdf() divides it by 1,000."""
+    _MONEY.add(label)
+    return T.money_column(label)
+
+
+def kdf(df, **kw):
+    return st.dataframe(T.to_k(df, [c for c in df.columns if c in _MONEY]), **kw)
 
 T.page_header("Payables & procure-to-pay", "Operations", "Invoices through January 31, 2027")
 m = T.run_query("SELECT invoice_id, vendor_name, vendor_invoice_no, po_id, invoice_date, amount_usd, invoice_qty, qty_received, "
@@ -31,32 +39,32 @@ T.kpi_tiles([
 c1, c2 = st.columns([2, 3])
 with c1:
     T.card_title("Three-way match results")
-    agg = m.groupby("MATCH_STATUS", as_index=False).agg(invoices=("INVOICE_ID", "count"), amount=("AMOUNT_USD", "sum"))
+    agg = m.groupby("MATCH_STATUS", as_index=False).agg(invoices=("INVOICE_ID", "count"), amount=("AMOUNT_USD", "sum")); agg["amount"] = agg["amount"] / 1000.0
     pie = alt.Chart(agg).mark_arc(innerRadius=55).encode(
         theta="invoices:Q", color=alt.Color("MATCH_STATUS:N", scale=alt.Scale(range=T.PALETTE), title=None),
-        tooltip=[alt.Tooltip("MATCH_STATUS:N", title="Status"), alt.Tooltip("invoices:Q", title="Invoices"), alt.Tooltip("amount:Q", title="Amount", format="$,.0f")])
+        tooltip=[alt.Tooltip("MATCH_STATUS:N", title="Status"), alt.Tooltip("invoices:Q", title="Invoices"), alt.Tooltip("amount:Q", title="Amount ($K)", format="$,.0f")])
     T.show_chart(pie, 250)
 with c2:
     T.card_title("Exceptions on hold")
-    st.dataframe(exc.rename(columns={"INVOICE_ID": "Invoice", "VENDOR_NAME": "Vendor", "VENDOR_INVOICE_NO": "Vendor inv #", "PO_ID": "PO",
+    kdf(exc.rename(columns={"INVOICE_ID": "Invoice", "VENDOR_NAME": "Vendor", "VENDOR_INVOICE_NO": "Vendor inv #", "PO_ID": "PO",
                                      "INVOICE_DATE": "Date", "AMOUNT_USD": "Amount", "INVOICE_QTY": "Inv qty", "QTY_RECEIVED": "Received",
                                      "INVOICE_PRICE": "Inv price", "PO_PRICE": "PO price", "MATCH_STATUS": "Exception", "AMOUNT_AT_RISK_USD": "At risk"}),
                  hide_index=True, use_container_width=True, height=250,
-                 column_config={"Amount": money("Amount", "$"), "At risk": money("At risk", "$")})
+                 column_config={"Amount": money("Amount"), "At risk": money("At risk")})
 
 T.card_title("Duplicate invoice detection")
-st.dataframe(dup.rename(columns={"ORIGINAL_INVOICE_ID": "Original", "SUSPECT_INVOICE_ID": "Suspect", "VENDOR_ID": "Vendor", "AMOUNT_USD": "Amount",
+kdf(dup.rename(columns={"ORIGINAL_INVOICE_ID": "Original", "SUSPECT_INVOICE_ID": "Suspect", "VENDOR_ID": "Vendor", "AMOUNT_USD": "Amount",
                                  "ORIGINAL_NO": "Original #", "SUSPECT_NO": "Suspect #", "ORIGINAL_DATE": "Original date", "SUSPECT_DATE": "Suspect date", "RULE": "Rule"}),
-             hide_index=True, use_container_width=True, column_config={"Amount": money("Amount", "$")})
+             hide_index=True, use_container_width=True, column_config={"Amount": money("Amount")})
 
 c3, c4 = st.columns(2)
 with c3:
     T.card_title("AI invoice capture (AI_EXTRACT) tied to the ERP")
     x = T.run_query("SELECT invoice_id, extracted_vendor, extracted_invoice_no, extracted_total_usd, erp_amount_usd, total_ties FROM FPA_LAB.OPS.V_AP_EXTRACT_TIEOUT ORDER BY invoice_id")
-    st.dataframe(x.rename(columns={"INVOICE_ID": "Invoice", "EXTRACTED_VENDOR": "Vendor (read)", "EXTRACTED_INVOICE_NO": "Inv # (read)",
+    kdf(x.rename(columns={"INVOICE_ID": "Invoice", "EXTRACTED_VENDOR": "Vendor (read)", "EXTRACTED_INVOICE_NO": "Inv # (read)",
                                    "EXTRACTED_TOTAL_USD": "Total (read)", "ERP_AMOUNT_USD": "ERP amount", "TOTAL_TIES": "Ties"}),
                  hide_index=True, use_container_width=True, height=280,
-                 column_config={"Total (read)": money("Total (read)", "$"), "ERP amount": money("ERP amount", "$")})
+                 column_config={"Total (read)": money("Total (read)"), "ERP amount": money("ERP amount")})
 with c4:
     T.card_title("Process mining: where invoices wait")
     b = T.run_query("SELECT step, cases, avg_wait_days, median_wait_days FROM FPA_LAB.OPS.V_P2P_BOTTLENECKS ORDER BY avg_wait_days DESC LIMIT 8")
@@ -70,9 +78,9 @@ T.card_title("Agent-drafted accruals awaiting the controller")
 if jep.empty:
     T.empty_state("No proposed entries yet.")
 else:
-    st.dataframe(jep.rename(columns={"PROPOSAL_ID": "Proposal", "JE_TYPE": "Type", "DEBIT_ACCOUNT_ID": "Dr", "CREDIT_ACCOUNT_ID": "Cr", "DEPT_ID": "Dept",
+    kdf(jep.rename(columns={"PROPOSAL_ID": "Proposal", "JE_TYPE": "Type", "DEBIT_ACCOUNT_ID": "Dr", "CREDIT_ACCOUNT_ID": "Cr", "DEPT_ID": "Dept",
                                      "AMOUNT_USD": "Amount", "MEMO": "Memo (AI)", "PREPARED_BY": "Prepared by", "STATUS": "Status",
                                      "DECIDED_BY": "Decided by", "DECISION_NOTE": "Note"}),
-                 hide_index=True, use_container_width=True, column_config={"Amount": money("Amount", "$")})
+                 hide_index=True, use_container_width=True, column_config={"Amount": money("Amount")})
     T.note("Amounts come from receipts x PO price; the model writes only the memo. Entries stay PROPOSED until a user with the controller "
            "role approves them, the preparer can never approve their own entry, and nothing posts to the ledger from this app.")

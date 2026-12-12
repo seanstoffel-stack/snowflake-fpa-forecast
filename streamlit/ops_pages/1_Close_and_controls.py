@@ -43,8 +43,8 @@ with c2:
     if not hist.empty:
         hist["PERIOD"] = pd.to_datetime(hist["PERIOD"])
         line = alt.Chart(hist).mark_line(point=True, color=T.BLUE).encode(
-            x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("DAYS_TO_CLOSE:Q", title="Business days", scale=alt.Scale(zero=False)),
-            tooltip=[alt.Tooltip("PERIOD:T", format="%b %Y", title="Close"), alt.Tooltip("DAYS_TO_CLOSE:Q", title="Days")])
+            x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("DAYS_TO_CLOSE:Q", title="Business days", scale=alt.Scale(zero=False)),
+            tooltip=[alt.Tooltip("PERIOD:T", format="%Y-%m-%d", title="Close"), alt.Tooltip("DAYS_TO_CLOSE:Q", title="Days")])
         T.show_chart(line, 260)
 
 T.card_title("Close checklist")

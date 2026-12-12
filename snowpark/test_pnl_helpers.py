@@ -14,9 +14,9 @@ except Exception:  # streamlit missing (or shadowed by the repo folder name)
 @unittest.skipIf(T is None, "streamlit not installed")
 class ThemeHelpers(unittest.TestCase):
     def test_money_format(self):
-        self.assertEqual(T.fmt_num(1234567, "$"), "$1,234,567")
+        self.assertEqual(T.fmt_num(1234567), "$1,235K")                    # $K is the only unit
         self.assertEqual(T.fmt_num(-1665889.56, "$K"), "($1,666K)")
-        self.assertEqual(T.fmt_num(48329344.52, "$M"), "$48.3M")
+        self.assertEqual(T.fmt_num(48329344.52, "$K", 1), "$48,329.3K")
         self.assertEqual(T.fmt_num(0, "$K"), "–")
         self.assertEqual(T.fmt_pct(-0.1329), "(13.3%)")
 
@@ -25,7 +25,7 @@ class ThemeHelpers(unittest.TestCase):
         self.assertEqual(T.fiscal_year("2027-01-01"), 2027)
         self.assertEqual(T.fiscal_quarter("2026-08-01"), 3)
         self.assertEqual(T.fiscal_quarter("2027-01-01"), 4)
-        self.assertEqual(T.period_label("2026-10-01", "Quarter"), "Q3 FY27")
+        self.assertEqual(T.period_label("2026-10-01", "Quarter"), "FY27 Q3")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,10 @@
 """Write path for the finance system (plan line items, comments, version actions, manual JE approval).
 The SAME source runs (a) inside Snowflake as the owner's-rights procedure FPA_LAB.ADM.SP_APP_WRITE (sql/30 inlines this file)
 and (b) locally against the DuckDB mock. It only writes to new tables: FIN.PLAN_LINE_ITEMS, ADM.COMMENTS, ADM.VERSIONS,
-ADM.AUDIT_LOG, ACCT.JE_HEADER. Every call, including rejected ones, writes ADM.AUDIT_LOG.
+ADM.AUDIT_LOG, ACCT.JE_HEADER, ADM.ACCOUNTS (master-data attributes: account type and the two non-GAAP tags). Every call, including rejected ones, writes ADM.AUDIT_LOG.
 Rules: edits need an OPEN version and a role with CAN_PLAN (budget owners only for their department);
-lock/unlock/create need CAN_LOCK_VERSION; JE approval needs CAN_APPROVE_JE and approver != preparer."""
+lock/unlock/create need CAN_LOCK_VERSION; JE approval needs CAN_APPROVE_JE and approver != preparer;
+account attribute edits need the FINANCE_ADMIN role."""
 import json, time, random
 
 P = "FPA_LAB."
@@ -97,5 +98,33 @@ def run(session, action, payload):
         new = "APPROVED" if action == "JE_APPROVE" else "REJECTED"
         _q(session, f"UPDATE {P}ACCT.JE_HEADER SET STATUS = ?, APPROVED_BY = ? WHERE JE_ID = ?", [new, user, je])
         _audit(session, user, action, "JE", je, f"Status -> {new}", "OK")
+        return json.dumps({"ok": True})
+    if action == "UPDATE_ACCOUNT_ATTRS":
+        acct = str(p.get("account_id", ""))
+        _rej = lambda why: (_audit(session, user, action, "ACCOUNT", acct, "Rejected: " + why, "REJECTED"), json.dumps({"ok": False, "reason": why}))[1]
+        if _q(session, f"SELECT COUNT(*) FROM {P}ADM.USER_ROLES u JOIN {P}ADM.APP_USERS a ON a.USER_ID = u.USER_ID WHERE u.USER_ID = ? AND a.STATUS = 'ACTIVE' AND u.APP_ROLE = 'FINANCE_ADMIN'", [user])[0][0] == 0:
+            return _rej("Only FINANCE_ADMIN can edit master data.")
+        cur = _q(session, f"SELECT ACCOUNT_TYPE, NON_GAAP_ADJUSTMENT, NON_GAAP_CATEGORY, NORMAL_BALANCE FROM {P}ADM.ACCOUNTS WHERE ACCOUNT_ID = ?", [acct])
+        if not cur:
+            return _rej(f"Unknown account {acct}.")
+        typ = p.get("account_type") or cur[0][0]
+        adj = p.get("non_gaap_adjustment") or cur[0][1]
+        cat = p.get("non_gaap_category") if "non_gaap_category" in p else cur[0][2]
+        t = _q(session, f"SELECT NORMAL_BALANCE, FAVORABLE_WHEN FROM {P}ADM.ACCOUNT_TYPES WHERE ACCOUNT_TYPE = ?", [typ])
+        if not t:
+            return _rej(f"{typ} is not an account type.")
+        if adj not in ("Y", "N"):
+            return _rej("non_gaap_adjustment must be Y or N.")
+        if adj == "Y":
+            if typ not in ("COGS", "OPEX", "OTHER_EXPENSE"):
+                return _rej("Only COGS, OPEX or OTHER_EXPENSE accounts can be non-GAAP adjustments.")
+            if not cat or _q(session, f"SELECT COUNT(*) FROM {P}ADM.NON_GAAP_CATEGORIES WHERE NON_GAAP_CATEGORY = ?", [cat])[0][0] == 0:
+                return _rej("A non-GAAP category is required (SBC, Amortization of acquired intangibles, Acquisition-related, Restructuring, Other).")
+        else:
+            cat = None
+        nb = cur[0][3] if typ == cur[0][0] else t[0][0]          # normal balance and favorable_when follow the type
+        _q(session, f"UPDATE {P}ADM.ACCOUNTS SET ACCOUNT_TYPE = ?, NORMAL_BALANCE = ?, FAVORABLE_WHEN = ?, NON_GAAP_ADJUSTMENT = ?, NON_GAAP_CATEGORY = ? WHERE ACCOUNT_ID = ?",
+           [typ, nb, t[0][1], adj, cat, acct])
+        _audit(session, user, action, "ACCOUNT", acct, f"type {cur[0][0]} -> {typ}; non-GAAP {cur[0][1]}/{cur[0][2]} -> {adj}/{cat}", "OK")
         return json.dumps({"ok": True})
     return json.dumps({"ok": False, "reason": "unknown action"})

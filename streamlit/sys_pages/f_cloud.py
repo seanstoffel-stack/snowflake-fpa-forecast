@@ -29,13 +29,13 @@ with c1:
     T.show_chart(alt.Chart(g).mark_bar().encode(x=alt.X("COL:N", title=None, sort=None), y=alt.Y("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")), color=alt.Color("VENDOR:N", title=None),
                                                 tooltip=["COL", "VENDOR", alt.Tooltip("VALUE:Q", format=",.0f", title="$K")]), 260)
 with c2:
-    T.card_title("Unit cost: compute $ per instance-hour (monthly, trailing history)")
+    T.card_title("Unit cost: compute, $K per 1,000 instance-hours (monthly, trailing history)")
     u = hist[hist["CATEGORY"] == "Compute instances"].groupby(["PERIOD", "VENDOR"]).agg(a=("AMOUNT_USD", "sum"), q=("USAGE_QTY", "sum")).reset_index()
     u["RATE"] = u["a"] / u["q"]
     lo, hi = float(u["RATE"].min()), float(u["RATE"].max())
-    T.show_chart(alt.Chart(u).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
-                                                              y=alt.Y("RATE:Q", title="$ per instance-hour", scale=alt.Scale(domain=[round(lo * .95, 2), round(hi * 1.03, 2)], zero=False), axis=alt.Axis(format="$.2f")),
-                                                              color=alt.Color("VENDOR:N", title=None), tooltip=["VENDOR", alt.Tooltip("PERIOD:T", format="%b %Y"), alt.Tooltip("RATE:Q", format="$.3f")]), 260)
+    T.show_chart(alt.Chart(u).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")),
+                                                              y=alt.Y("RATE:Q", title="$K per 1,000 instance-hours", scale=alt.Scale(domain=[round(lo * .95, 2), round(hi * 1.03, 2)], zero=False), axis=alt.Axis(format="$.2f")),
+                                                              color=alt.Color("VENDOR:N", title=None), tooltip=["VENDOR", alt.Tooltip("PERIOD:T", format="%Y-%m-%d"), alt.Tooltip("RATE:Q", format="$.3f")]), 260)
 T.card_title("Explorer: vendor > category > account (select a row to see the usage lines)")
 cs["ACCOUNT"] = cs["ACCOUNT_ID"].astype(str) + " " + cs["DEPT_ID"]
 node, col = U.explorer(cs.dropna(subset=["COL"]), ["VENDOR", "CATEGORY", "ACCOUNT"], "COL", "AMOUNT_USD", "cl")
@@ -54,10 +54,9 @@ if not cm.empty:
     for c in ("START_DATE", "END_DATE"): cm[c] = pd.to_datetime(cm[c])
     cm["TERM_ELAPSED"] = ((asof - cm["START_DATE"]).dt.days / (cm["END_DATE"] - cm["START_DATE"]).dt.days).clip(0, 1)
     tbl = pd.DataFrame({"Commitment": cm["COMMITMENT_ID"], "Vendor": cm["VENDOR"], "Start": cm["START_DATE"].dt.strftime("%Y-%m-%d"), "End": cm["END_DATE"].dt.strftime("%Y-%m-%d"),
-                        "Total ($K)": (cm["TOTAL_COMMIT_USD"] / 1e3).round(0), "Consumed to date ($K)": (cm["CONSUMED_USD"] / 1e3).round(0), "Remaining ($K)": (cm["REMAINING_USD"] / 1e3).round(0),
+                        "Total": cm["TOTAL_COMMIT_USD"].map(T.fmt_num), "Consumed to date": cm["CONSUMED_USD"].map(T.fmt_num), "Remaining": cm["REMAINING_USD"].map(T.fmt_num),
                         "% burned": cm["PCT_BURNED"], "% of term elapsed": cm["TERM_ELAPSED"]})
     st.dataframe(tbl, hide_index=True, use_container_width=True, column_config={
-        **{c: st.column_config.NumberColumn(c, format="localized") for c in ("Total ($K)", "Consumed to date ($K)", "Remaining ($K)")},
         "% burned": st.column_config.ProgressColumn("% burned", format="percent", min_value=0, max_value=1),
         "% of term elapsed": st.column_config.ProgressColumn("% of term elapsed", format="percent", min_value=0, max_value=1)})
     full = T.run_query("SELECT period, vendor, SUM(amount_usd) amt FROM FPA_LAB.FIN.CLOUD_SPEND GROUP BY 1, 2 ORDER BY 1")
@@ -70,7 +69,7 @@ if not cm.empty:
         for p in pd.date_range(r["START_DATE"], min(r["END_DATE"], asof + pd.DateOffset(years=1)), freq="MS"):
             rows.append((p, r["VENDOR"], "Straight-line pace", r["TOTAL_COMMIT_USD"] * (1 - (p - r["START_DATE"]).days / span) / 1e3))
     b = pd.DataFrame(rows, columns=["PERIOD", "VENDOR", "SERIES", "VALUE"])
-    T.show_chart(alt.Chart(b).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("VALUE:Q", title="$K remaining", axis=alt.Axis(format="$,.0f")),
+    T.show_chart(alt.Chart(b).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("VALUE:Q", title="$K remaining", axis=alt.Axis(format="$,.0f")),
                                                               color=alt.Color("VENDOR:N", title=None), strokeDash=alt.StrokeDash("SERIES:N", title=None, scale=alt.Scale(domain=["Remaining commitment", "Straight-line pace"], range=[[1, 0], [4, 3]])),
-                                                              tooltip=["VENDOR", "SERIES", alt.Tooltip("PERIOD:T", format="%b %Y"), alt.Tooltip("VALUE:Q", format=",.0f")]), 280)
+                                                              tooltip=["VENDOR", "SERIES", alt.Tooltip("PERIOD:T", format="%Y-%m-%d"), alt.Tooltip("VALUE:Q", format=",.0f")]), 280)
     T.note("Remaining below the straight-line pace means spend is running ahead of the commitment schedule; above it, a shortfall payment is possible at the end of the term.")
