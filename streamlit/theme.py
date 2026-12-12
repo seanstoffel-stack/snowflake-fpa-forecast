@@ -37,8 +37,14 @@ GREY = "#8A94A6"
 LIGHT = "#F4F6F9"
 BORDER = "#DDE3EA"
 TEXT = "#1D2733"
-PALETTE = [BLUE, SKY, TEAL, AMBER, "#6C5B7B", GREY, "#3D5A80", "#98C1D9"]
-VERSION_COLORS = {"Actual": NAVY, "Budget FY2027": GREY, "Working Forecast": BLUE, "Scenario": AMBER}
+# Snowflake brand-style categorical palette (Mid Blue, Snowflake Blue, Star Blue, Valencia Orange, Purple Moon, First Light, Windy City)
+PALETTE = ["#11567F", "#29B5E8", "#71D3DC", "#FF9F36", "#7D44CF", "#D45B90", "#8A999E"]
+FAV = "#2E9E5B"      # favorable (waterfall)
+UNFAV = "#D64545"    # unfavorable (waterfall)
+AXIS_TEXT = "#3B4757"
+GRID = "#E6EAF0"
+VERSION_COLORS = {"Actual": NAVY, "Budget FY2027": AMBER, "Working Forecast": SKY, "Scenario": "#7D44CF"}
+VERSION_DASH = {"Actual": [1, 0], "Budget FY2027": [7, 4], "Working Forecast": [2, 3], "Scenario": [1, 0]}
 
 # ---------------------------------------------------------------- versions, fiscal calendar, departments
 VERSIONS = {                       # label -> version code in PLAN.FCT_PNL / CORE.V_GL_PNL
@@ -146,6 +152,43 @@ _CSS = """
 <style>
 html, body, [class*="css"], .stApp { font-family: "Inter", "Segoe UI", -apple-system, Helvetica, Arial, sans-serif; color: %(TEXT)s; }
 .stApp { background: #FFFFFF; }
+/* ---- force one light theme even when the host (Snowsight) or browser is in dark mode ---- */
+:root, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stMainBlockContainer"] { color-scheme: light; }
+[data-testid="stAppViewContainer"], [data-testid="stMain"], [data-testid="stBottom"], [data-testid="stBottomBlockContainer"] { background: #FFFFFF !important; color: %(TEXT)s; }
+.stApp, .stApp p, .stApp li, .stApp label, [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p, [data-testid="stCaptionContainer"] { color: %(TEXT)s; }
+[data-testid="stWidgetLabel"] p, label p { font-size: .8rem; font-weight: 600; color: %(AXIS)s !important; }
+[data-testid="stSidebarContent"] { background: #F6F8FB !important; }
+section[data-testid="stSidebar"] * { color: %(TEXT)s; }
+/* sidebar navigation: readable labels, obvious active page */
+[data-testid="stSidebarNav"] a, [data-testid="stSidebarNavLink"] { color: %(TEXT)s !important; border-radius: 6px; margin: 1px 0; border-left: 3px solid transparent; }
+[data-testid="stSidebarNav"] a span, [data-testid="stSidebarNavLink"] span, [data-testid="stSidebarNavLink"] p { color: %(TEXT)s !important; font-weight: 500; opacity: 1 !important; }
+[data-testid="stSidebarNavLink"]:hover { background: #E8F1F8 !important; }
+[data-testid="stSidebarNavLink"][aria-current="page"], [data-testid="stSidebarNav"] a[aria-current="page"] { background: #DCEEFA !important; border-left: 3px solid %(SKY)s; }
+[data-testid="stSidebarNavLink"][aria-current="page"] span, [data-testid="stSidebarNav"] a[aria-current="page"] span { color: %(NAVY)s !important; font-weight: 700; }
+[data-testid="stSidebarNavLink"] svg, [data-testid="stSidebarNavLink"] [data-testid="stIconMaterial"] { color: %(BLUE)s !important; }
+/* inputs, selects, segmented controls and pills on a light surface */
+div[data-baseweb="select"] > div, div[data-baseweb="input"] > div, div[data-baseweb="base-input"], textarea, input { background: #FFFFFF !important; border-color: #C9D2DD !important; color: %(TEXT)s !important; }
+div[data-baseweb="select"] *, div[data-baseweb="input"] *, div[data-baseweb="select"] svg { color: %(TEXT)s !important; fill: %(TEXT)s !important; }
+div[data-baseweb="popover"], div[data-baseweb="popover"] ul, div[data-baseweb="menu"], ul[role="listbox"] { background: #FFFFFF !important; }
+div[data-baseweb="popover"] li, ul[role="listbox"] li, div[data-baseweb="popover"] li * { background: #FFFFFF; color: %(TEXT)s !important; }
+div[data-baseweb="popover"] li:hover, ul[role="listbox"] li[aria-selected="true"] { background: #E8F1F8 !important; }
+[data-testid="stBaseButton-segmented_control"], [data-testid="stBaseButton-pills"], button[kind="segmented_control"], button[kind="pills"],
+[data-testid="stBaseButton-secondary"] { background: #FFFFFF !important; color: %(TEXT)s !important; border: 1px solid #C9D2DD !important; }
+[data-testid="stBaseButton-segmented_controlActive"], [data-testid="stBaseButton-pillsActive"], button[kind="segmented_controlActive"], button[kind="pillsActive"] { background: #DCEEFA !important; color: %(NAVY)s !important; border: 1px solid %(SKY)s !important; font-weight: 700; }
+[data-testid="stBaseButton-segmented_control"] p, [data-testid="stBaseButton-pills"] p, [data-testid="stBaseButton-secondary"] p { color: %(TEXT)s !important; }
+[data-testid="stBaseButton-segmented_controlActive"] p, [data-testid="stBaseButton-pillsActive"] p { color: %(NAVY)s !important; }
+[data-testid="stBaseButton-primary"] p { color: #FFFFFF !important; }
+[data-testid="stSlider"] [data-testid="stTickBarMin"], [data-testid="stSlider"] [data-testid="stTickBarMax"] { color: %(AXIS)s !important; }
+[data-testid="stToggle"] p, [data-testid="stCheckbox"] p { color: %(TEXT)s !important; font-weight: 500; font-size: .85rem; }
+[data-testid="stChatMessage"] { background: #F6F8FB !important; color: %(TEXT)s; border: 1px solid %(BORDER)s; border-radius: 8px; }
+[data-testid="stChatInput"], [data-testid="stChatInput"] > div, [data-testid="stChatInput"] div[data-baseweb], [data-testid="stChatInput"] textarea { background: #FFFFFF !important; color: %(TEXT)s !important; border-color: #C9D2DD !important; }
+[data-testid="stChatInput"] > div { border: 1px solid #C9D2DD !important; border-radius: 22px; }
+[data-testid="stChatInput"] textarea::placeholder, textarea::placeholder, input::placeholder { color: #6B7788 !important; opacity: 1 !important; }
+[data-testid="stChatInput"] button { background: transparent !important; } [data-testid="stChatInput"] button svg { fill: %(BLUE)s !important; color: %(BLUE)s !important; }
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary * { color: %(TEXT)s !important; }
+[data-testid="stExpander"] details { background: #FFFFFF; }
+code, pre { background: #F1F4F8 !important; color: %(TEXT)s !important; }
+[data-testid="stDataFrame"] { border: 1px solid %(BORDER)s; border-radius: 6px; }
 [data-testid="stHeader"] { background: %(NAVY)s; height: 3rem; }
 [data-testid="stToolbar"] { right: 1rem; }
 [data-testid="stToolbar"] * { color: #FFFFFF !important; }
@@ -171,17 +214,17 @@ h3 { font-size: 1.05rem; margin-top: .6rem; }
 .sj-appbar .sj-tag { margin-left: .8rem; font-size: .72rem; background: rgba(255,255,255,.14); padding: 2px 8px; border-radius: 10px; }
 .sj-title { display: flex; align-items: baseline; gap: .8rem; border-bottom: 1px solid %(BORDER)s; padding-bottom: .4rem; margin-bottom: .8rem; }
 .sj-title h1 { font-size: 1.45rem; margin: 0; padding: 0; color: %(NAVY)s; }
-.sj-title .sj-crumb { color: %(GREY)s; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
-.sj-title .sj-ctx { margin-left: auto; color: %(GREY)s; font-size: .8rem; }
-.sj-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .7rem; margin: .2rem 0 1rem 0; }
-.sj-tile { background: #FFFFFF; border: 1px solid %(BORDER)s; border-top: 3px solid %(BLUE)s; border-radius: 6px; padding: .65rem .8rem; }
-.sj-tile .l { font-size: .72rem; color: %(GREY)s; text-transform: uppercase; letter-spacing: .04em; }
+.sj-title .sj-crumb { color: %(AXIS)s; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
+.sj-title .sj-ctx { margin-left: auto; color: %(AXIS)s; font-size: .8rem; }
+.sj-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: .7rem; margin: .2rem 0 1rem 0; }
+.sj-tile { background: #FFFFFF; border: 1px solid %(BORDER)s; border-top: 3px solid %(SKY)s; border-radius: 6px; padding: .65rem .8rem; box-shadow: 0 1px 2px rgba(11,37,69,.06); }
+.sj-tile .l { font-size: .72rem; color: %(AXIS)s; text-transform: uppercase; letter-spacing: .04em; }
 .sj-tile .v { font-size: 1.35rem; font-weight: 650; color: %(NAVY)s; margin-top: .15rem; font-variant-numeric: tabular-nums; }
 .sj-tile .d { font-size: .75rem; margin-top: .1rem; color: %(GREY)s; }
 .sj-tile .d.up { color: %(GREEN)s; } .sj-tile .d.down { color: %(RED)s; }
 .sj-card { background: #FFFFFF; border: 1px solid %(BORDER)s; border-radius: 6px; padding: .6rem .8rem .3rem .8rem; margin-bottom: .8rem; }
-.sj-card-title { font-weight: 650; color: %(NAVY)s; font-size: .92rem; margin-bottom: .2rem; }
-.sj-note { color: %(GREY)s; font-size: .78rem; }
+.sj-card-title { font-weight: 650; color: %(NAVY)s; font-size: .95rem; margin: .4rem 0 .2rem 0; }
+.sj-note { color: %(AXIS)s; font-size: .78rem; }
 .sj-empty { border: 1px dashed %(BORDER)s; border-radius: 6px; padding: 1.2rem; color: %(GREY)s; text-align: center; background: %(LIGHT)s; }
 .sj-grid-wrap { overflow-x: auto; border: 1px solid %(BORDER)s; border-radius: 6px; margin-bottom: .8rem; }
 table.sj-grid { border-collapse: collapse; width: 100%%; font-size: .82rem; font-variant-numeric: tabular-nums; }
@@ -194,7 +237,7 @@ table.sj-grid tr:nth-child(even) td { background: #FAFBFC; }
 table.sj-grid tr.sub td { font-weight: 700; background: #EEF3F9 !important; border-top: 1px solid #C9D6E5; }
 table.sj-grid tr.tot td { font-weight: 700; background: #DCE8F5 !important; border-top: 2px solid %(NAVY)s; }
 table.sj-grid tr.hdr td { font-weight: 700; color: %(NAVY)s; background: #FFFFFF !important; padding-top: .55rem; }
-table.sj-grid tr.pct td { color: %(GREY)s; font-style: italic; }
+table.sj-grid tr.pct td { color: %(AXIS)s; font-style: italic; }
 table.sj-grid td.neg { color: %(RED)s; }
 table.sj-grid td.col-tot, table.sj-grid th.col-tot { border-left: 2px solid %(BORDER)s; font-weight: 650; }
 .stTabs [data-baseweb="tab-list"] { gap: 0; border-bottom: 1px solid %(BORDER)s; }
@@ -204,7 +247,7 @@ div[data-testid="stMetric"] { background: #FFFFFF; border: 1px solid %(BORDER)s;
 .stButton button, .stDownloadButton button { border-radius: 4px; }
 div[data-testid="stExpander"] details { border-color: %(BORDER)s; }
 </style>
-""" % dict(NAVY=NAVY, BLUE=BLUE, SKY=SKY, LIGHT=LIGHT, BORDER=BORDER, TEXT=TEXT, GREY=GREY, GREEN=GREEN, RED=RED)
+""" % dict(NAVY=NAVY, BLUE=BLUE, SKY=SKY, LIGHT=LIGHT, BORDER=BORDER, TEXT=TEXT, GREY=GREY, GREEN=GREEN, RED=RED, AXIS=AXIS_TEXT)
 
 
 def inject_css() -> None:
@@ -296,14 +339,27 @@ def money_column(label: str, unit: str = "$"):
 
 
 # ---------------------------------------------------------------- charts
-def style_chart(chart, height: int = 280):
-    """Consistent Altair styling: no chart junk, light gridlines, app fonts."""
-    return (chart.properties(height=height)
-            .configure_view(strokeWidth=0)
-            .configure_axis(labelColor=TEXT, titleColor=GREY, labelFontSize=11, titleFontSize=11,
-                            gridColor="#EEF1F5", domainColor=BORDER, tickColor=BORDER, titleFontWeight="normal")
-            .configure_legend(orient="top", title=None, labelFontSize=11, symbolType="square")
-            .configure_title(fontSize=13, color=NAVY, anchor="start", fontWeight=600))
+def style_chart(chart, height: int = 280, legend_symbol: str = "square"):
+    """One light Altair template for every chart: white background, dark readable labels, light gridlines, brand palette.
+    The Streamlit theme is bypassed (see show_chart) so a dark Snowsight / browser theme cannot turn charts black."""
+    return (chart.properties(height=height, padding={"left": 6, "right": 12, "top": 6, "bottom": 10})
+            .configure(background="#FFFFFF", font="Inter, Segoe UI, Helvetica, Arial, sans-serif")
+            .configure_view(fill="#FFFFFF", strokeWidth=0)
+            .configure_axis(labelColor=AXIS_TEXT, titleColor=AXIS_TEXT, labelFontSize=11, titleFontSize=11, titleFontWeight="normal",
+                            gridColor=GRID, domainColor="#B8C2CE", tickColor="#B8C2CE", labelPadding=5, titlePadding=8)
+            .configure_axisTemporal(labelOverlap="greedy", tickCount=8)
+            .configure_axisX(labelOverlap="greedy", labelSeparation=12)
+            .configure_axisQuantitative(tickCount=6)
+            .configure_legend(orient="top", title=None, labelFontSize=11, labelColor=TEXT, symbolType=legend_symbol, symbolStrokeWidth=3,
+                              columns=3, labelLimit=190, padding=2, rowPadding=4, columnPadding=14)
+            .configure_title(fontSize=13, color=NAVY, anchor="start", fontWeight=600)
+            .configure_range(category=PALETTE)
+            .configure_mark(color=PALETTE[0]))
+
+
+def show_chart(chart, height: Optional[int] = None, legend_symbol: str = "square") -> None:
+    """Render an Altair chart with the light template. theme=None stops Streamlit from applying its own (possibly dark) theme."""
+    st.altair_chart(style_chart(chart, height, legend_symbol) if height else chart, use_container_width=True, theme=None)
 
 
 def axis_format(unit: str) -> str:

@@ -37,7 +37,7 @@ with c1:
             y=alt.Y("count():Q", title="Tasks"),
             color=alt.Color("STATUS_LABEL:N", scale=colors, title=None),
             tooltip=[alt.Tooltip("TASK_NAME:N", title="Task"), alt.Tooltip("OWNER_ROLE:N", title="Owner"), alt.Tooltip("STATUS_LABEL:N", title="Status")])
-        st.altair_chart(T.style_chart(chart, 260), use_container_width=True)
+        T.show_chart(chart, 260)
 with c2:
     T.card_title("Days to close, last 12 closes")
     if not hist.empty:
@@ -45,7 +45,7 @@ with c2:
         line = alt.Chart(hist).mark_line(point=True, color=T.BLUE).encode(
             x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("DAYS_TO_CLOSE:Q", title="Business days", scale=alt.Scale(zero=False)),
             tooltip=[alt.Tooltip("PERIOD:T", format="%b %Y", title="Close"), alt.Tooltip("DAYS_TO_CLOSE:Q", title="Days")])
-        st.altair_chart(T.style_chart(line, 260), use_container_width=True)
+        T.show_chart(line, 260)
 
 T.card_title("Close checklist")
 ws = st.multiselect("Workstream", sorted(tasks["WORKSTREAM"].unique()) if not tasks.empty else [], key="ops_close_ws")

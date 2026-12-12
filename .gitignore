@@ -8,6 +8,7 @@
 rsa_key*
 connections.toml
 config.toml
+!streamlit/.streamlit/config.toml
 .snowflake/
 snowflake.yml.local
 *credentials*

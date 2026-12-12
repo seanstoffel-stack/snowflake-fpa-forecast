@@ -37,7 +37,7 @@ with c1:
         x=alt.X("AGING_BUCKET:N", sort=order, title="Days past due"), y=alt.Y("OPEN_USD:Q", title="Open", axis=alt.Axis(format="$~s")),
         color=alt.Color("AGING_BUCKET:N", sort=order, scale=alt.Scale(domain=order, range=[T.GREEN, T.SKY, T.BLUE, T.AMBER, T.RED]), legend=None),
         tooltip=[alt.Tooltip("AGING_BUCKET:N", title="Bucket"), alt.Tooltip("OPEN_USD:Q", title="Open", format="$,.0f")])
-    st.altair_chart(T.style_chart(ch, 260), use_container_width=True)
+    T.show_chart(ch, 260)
 with c2:
     T.card_title("Collections worklist (priority score 0-100)")
     st.dataframe(p.rename(columns={"AR_INVOICE_ID": "Invoice", "CUSTOMER_ID": "Customer", "SIZE_TIER": "Tier", "AGING_BUCKET": "Bucket",

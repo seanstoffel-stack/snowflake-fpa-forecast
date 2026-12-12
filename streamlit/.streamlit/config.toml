@@ -1,0 +1,12 @@
+# Theme only (no secrets). Streamlit in Snowflake supports [theme] on the warehouse runtime, so this pins one light theme
+# even when Snowsight or the browser is in dark mode. Colors mirror streamlit/theme.py.
+[theme]
+base = "light"
+primaryColor = "#11567F"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F6F9"
+textColor = "#1D2733"
+linkColor = "#11567F"
+borderColor = "#D5DCE5"
+font = "sans serif"
+chartCategoricalColors = ["#11567F", "#29B5E8", "#71D3DC", "#FF9F36", "#7D44CF", "#D45B90", "#8A999E"]

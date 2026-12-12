@@ -35,7 +35,7 @@ with c1:
     pie = alt.Chart(agg).mark_arc(innerRadius=55).encode(
         theta="invoices:Q", color=alt.Color("MATCH_STATUS:N", scale=alt.Scale(range=T.PALETTE), title=None),
         tooltip=[alt.Tooltip("MATCH_STATUS:N", title="Status"), alt.Tooltip("invoices:Q", title="Invoices"), alt.Tooltip("amount:Q", title="Amount", format="$,.0f")])
-    st.altair_chart(T.style_chart(pie, 250), use_container_width=True)
+    T.show_chart(pie, 250)
 with c2:
     T.card_title("Exceptions on hold")
     st.dataframe(exc.rename(columns={"INVOICE_ID": "Invoice", "VENDOR_NAME": "Vendor", "VENDOR_INVOICE_NO": "Vendor inv #", "PO_ID": "PO",
@@ -64,7 +64,7 @@ with c4:
         ch = alt.Chart(b).mark_bar(color=T.AMBER).encode(
             y=alt.Y("STEP:N", sort="-x", title=None), x=alt.X("AVG_WAIT_DAYS:Q", title="Average wait (days)"),
             tooltip=[alt.Tooltip("STEP:N", title="Step"), alt.Tooltip("CASES:Q", title="Cases"), alt.Tooltip("MEDIAN_WAIT_DAYS:Q", title="Median days")])
-        st.altair_chart(T.style_chart(ch, 280), use_container_width=True)
+        T.show_chart(ch, 280)
 
 T.card_title("Agent-drafted accruals awaiting the controller")
 if jep.empty:

@@ -165,28 +165,36 @@ def need(df: pd.DataFrame, msg: str = "No data for the selected filters.") -> bo
 
 # =============================================================== charts
 def waterfall(steps: list, unit: str, title: str = "") -> alt.Chart:
-    """steps: [(label, value, kind)] kind in start/delta/end."""
+    """steps: [(label, value, kind)] kind in start/delta/end. Classic layout: navy totals, green favorable, red unfavorable;
+    dark value labels sit outside (above) the bars."""
     rows, run = [], 0.0
     for i, (lbl, val, kind) in enumerate(steps):
         val = float(val) / T.UNITS[unit]
         if kind == "delta":
             y0, y1, run = run, run + val, run + val
-            color = "Increase" if val >= 0 else "Decrease"
+            color = "Favorable" if val >= 0 else "Unfavorable"
         else:
             y0, y1, run = 0.0, val, val
             color = "Total"
-        rows.append(dict(i=i, step=lbl, y0=y0, y1=y1, color=color, amount=T.fmt_num(val * T.UNITS[unit], unit)))
+        rows.append(dict(i=i, step=lbl, y0=y0, y1=y1, ytop=max(y0, y1), color=color, amount=T.fmt_num(val * T.UNITS[unit], unit)))
     d = pd.DataFrame(rows)
     order = list(d["step"])
-    enc_x = alt.X("step:N", sort=order, title=None, axis=alt.Axis(labelAngle=0, labelLimit=140,
-                  labelExpr="split(datum.label, ' ')"))
-    bars = alt.Chart(d).mark_bar(size=46).encode(
-        x=enc_x, y=alt.Y("y0:Q", title=unit, axis=alt.Axis(format=T.axis_format(unit))), y2="y1:Q",
-        color=alt.Color("color:N", scale=alt.Scale(domain=["Total", "Increase", "Decrease"], range=[T.NAVY, T.TEAL, T.RED]), legend=None),
+    n = max(len(order), 1)
+    wrap = 14 if n > 6 else 22
+    lo, hi = min(0.0, float(d[["y0", "y1"]].min().min())), max(0.0, float(d[["y0", "y1"]].max().max()))
+    span = (hi - lo) or 1.0
+    ydom = [lo - (0.06 * span if lo < 0 else 0.0), hi + 0.14 * span]   # headroom so outside labels are never clipped
+    enc_x = alt.X("step:N", sort=order, title=None, scale=alt.Scale(paddingInner=0.3, paddingOuter=0.25),
+                  axis=alt.Axis(labelAngle=0, labelLimit=150, labelPadding=8, labelOverlap=False,
+                                labelExpr="split(datum.label, ' ')" if n <= 7 else "datum.label"))
+    bars = alt.Chart(d).mark_bar().encode(
+        x=enc_x, y=alt.Y("y0:Q", title=unit, scale=alt.Scale(domain=ydom, nice=False), axis=alt.Axis(format=T.axis_format(unit), tickCount=6)), y2="y1:Q",
+        color=alt.Color("color:N", scale=alt.Scale(domain=["Total", "Favorable", "Unfavorable"], range=[T.NAVY, T.FAV, T.UNFAV]),
+                        legend=alt.Legend(orient="top", title=None, symbolType="square")),
         tooltip=["step", "amount"])
-    text = alt.Chart(d).mark_text(dy=-8, fontSize=10, color=T.TEXT).encode(x=enc_x, y=alt.Y("y1:Q"), text="amount:N")
-    rule = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=T.BORDER).encode(y="y:Q")
-    return T.style_chart((rule + bars + text).properties(title=title), 320)
+    text = alt.Chart(d).mark_text(dy=-9, fontSize=11, fontWeight="bold", color=T.TEXT).encode(x=enc_x, y=alt.Y("ytop:Q", scale=alt.Scale(domain=ydom, nice=False)), text="amount:N")
+    rule = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#8A999E").encode(y="y:Q")
+    return (rule + bars + text).properties(title=title)
 
 
 # =============================================================== pages
@@ -243,13 +251,13 @@ def page_dashboard():
                 parts.append(r.assign(Version=name))
         rv = pd.concat(parts)
         rv["Value"] = rv["AMOUNT"] / T.UNITS[f.unit]
-        ch = alt.Chart(rv).mark_line(strokeWidth=2.2).encode(
+        ch = alt.Chart(rv).mark_line(strokeWidth=2.8).encode(
             x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
             y=alt.Y("Value:Q", title=f.unit, axis=alt.Axis(format=T.axis_format(f.unit))),
             color=alt.Color("Version:N", scale=alt.Scale(domain=list(T.VERSION_COLORS)[:3], range=list(T.VERSION_COLORS.values())[:3])),
-            strokeDash=alt.condition(alt.datum.Version == "Budget FY2027", alt.value([5, 3]), alt.value([1, 0])),
+            strokeDash=alt.StrokeDash("Version:N", scale=alt.Scale(domain=list(T.VERSION_DASH)[:3], range=list(T.VERSION_DASH.values())[:3])),
             tooltip=[alt.Tooltip("PERIOD:T", format="%b %Y"), "Version:N", alt.Tooltip("Value:Q", format=",.1f")])
-        st.altair_chart(T.style_chart(ch, 300), use_container_width=True)
+        T.show_chart(ch, 300, "stroke")
     with c2:
         T.card_title("FY2027 operating income: budget to actual (%s)" % f.basis_label.replace("Side by side", "GAAP"))
         b = "NON_GAAP" if f.basis == "NON_GAAP" else "GAAP"
@@ -262,7 +270,7 @@ def page_dashboard():
                                      ("G&A", ["General and administrative"], -1)):
                 steps.append((lbl, sign * (ta["lines"][names].sum() - tb["lines"][names].sum()), "delta"))
             steps.append(("Actual", ta["oi"], "end"))
-            st.altair_chart(waterfall(steps, f.unit), use_container_width=True)
+            T.show_chart(waterfall(steps, f.unit), 340)
     c3, c4 = st.columns(2)
     with c3:
         T.card_title("Operating expenses by department, FY%d" % min(fy, 2027))
@@ -277,7 +285,7 @@ def page_dashboard():
             ch = alt.Chart(o).mark_bar(color=T.BLUE, size=22).encode(
                 y=alt.Y("Department:N", sort="-x", title=None, axis=alt.Axis(labelLimit=200)), x=alt.X("Value:Q", title=f.unit, axis=alt.Axis(format=T.axis_format(f.unit))),
                 tooltip=["Department", alt.Tooltip("Value:Q", format=",.1f")])
-            st.altair_chart(T.style_chart(ch, 260), use_container_width=True)
+            T.show_chart(ch, 260)
     with c4:
         T.card_title("Headcount: actual and working forecast")
         if need(hc, "Headcount data is not loaded yet (sql/09c_headcount.sql)."):
@@ -287,7 +295,7 @@ def page_dashboard():
                 x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("ENDING_HEADCOUNT:Q", title="Employees", stack=True),
                 color=alt.Color("Department:N", scale=alt.Scale(range=T.PALETTE)), tooltip=["Department", "ENDING_HEADCOUNT", alt.Tooltip("PERIOD:T", format="%b %Y")])
             rule = alt.Chart(pd.DataFrame({"x": [pd.Timestamp("2027-02-01")]})).mark_rule(strokeDash=[4, 3], color=T.GREY).encode(x="x:T")
-            st.altair_chart(T.style_chart(ch + rule, 260), use_container_width=True)
+            T.show_chart(ch + rule, 260)
     T.note(T.as_of())
 
 
@@ -386,7 +394,7 @@ def page_gaap():
                 color=alt.Color("Basis:N", scale=alt.Scale(domain=["GAAP", "Non-GAAP"], range=[T.NAVY, T.SKY])),
                 tooltip=["Q", "Basis", alt.Tooltip("m:Q", format=".1%")])
             zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=T.GREY).encode(y="y:Q")
-            st.altair_chart(T.style_chart(zero + ch, 330), use_container_width=True)
+            T.show_chart(zero + ch, 330, "stroke")
 
 
 def page_bridge():
@@ -418,7 +426,7 @@ def page_bridge():
     T.kpi_tiles([{"label": "GAAP " + measure.lower(), "value": T.fmt_num(g[key], f.unit), "delta": T.fmt_pct(g[key] / rev) + " of revenue" if rev else ""},
                  {"label": "Adjustments", "value": T.fmt_num(adj.sum(), f.unit)},
                  {"label": "Non-GAAP " + measure.lower(), "value": T.fmt_num(end, f.unit), "delta": T.fmt_pct(end / rev) + " of revenue" if rev else ""}])
-    st.altair_chart(waterfall(steps, f.unit), use_container_width=True)
+    T.show_chart(waterfall(steps, f.unit), 340)
     tbl = pd.DataFrame([dict(Line=s[0], _lvl=0 if s[2] != "delta" else 1, _style="tot" if s[2] != "delta" else "", _fmt="money",
                              Amount=s[1], **{"% of revenue": s[1] / rev if rev else None}) for s in steps])
     T.render_grid(tbl, "Line", ["Amount"], unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
@@ -460,7 +468,7 @@ def page_cash():
     T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
     ch = alt.Chart(fc.assign(Value=fc["ENDING_CASH"] / T.UNITS[f.unit])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
         x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")), y=alt.Y("Value:Q", title="Ending cash " + f.unit, axis=alt.Axis(format=T.axis_format(f.unit))))
-    st.altair_chart(T.style_chart(ch, 220), use_container_width=True)
+    T.show_chart(ch, 220)
 
 
 def page_revenue():
@@ -524,7 +532,7 @@ def page_revenue():
     tier["Value"] = tier["PRODUCT_REV_USD"] / T.UNITS[f.unit]
     ch = alt.Chart(tier).mark_bar().encode(x=alt.X("yearmonth(PERIOD):T", title=None), y=alt.Y("Value:Q", title=f.unit, stack=True),
                                            color=alt.Color("SIZE_TIER:N", title=None, scale=alt.Scale(range=T.PALETTE)))
-    st.altair_chart(T.style_chart(ch, 240), use_container_width=True)
+    T.show_chart(ch, 240)
 
 
 def page_opex():
@@ -667,13 +675,13 @@ def page_headcount():
                 T.card_title("FY2028 headcount: plan vs what-if")
                 ch = alt.Chart(ch_d).mark_line(point=True).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
                     y=alt.Y("Headcount:Q", scale=alt.Scale(zero=False)), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
-                st.altair_chart(T.style_chart(ch, 240), use_container_width=True)
+                T.show_chart(ch, 240, "stroke")
             with c2:
                 T.card_title("New-hire people cost by month")
                 ch_d["Value"] = ch_d["cost"] / T.UNITS[f.unit]
                 ch = alt.Chart(ch_d).mark_bar(opacity=0.85).encode(x=alt.X("yearmonth(PERIOD):T", title=None), xOffset="Plan:N",
                     y=alt.Y("Value:Q", title=f.unit), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
-                st.altair_chart(T.style_chart(ch, 240), use_container_width=True)
+                T.show_chart(ch, 240)
     with t2:
         if need(ros, "Roster is not available."):
             r = ros[ros["DEPT_ID"].isin(depts)].copy()
@@ -710,7 +718,7 @@ def page_headcount():
                 m["k"] = m["k"].map({"ACTUAL_HIRES": "Actual", "PLANNED_HIRES": "Plan"})
                 ch = alt.Chart(m).mark_bar().encode(y=alt.Y("Department:N", title=None), x="Hires:Q", yOffset="k:N",
                                                     color=alt.Color("k:N", scale=alt.Scale(domain=["Actual", "Plan"], range=[T.NAVY, T.GREY])))
-                st.altair_chart(T.style_chart(ch, 260), use_container_width=True)
+                T.show_chart(ch, 260)
         with c2:
             T.card_title("Planned attrition, FY2028 (backfilled)")
             if need(at):
@@ -786,7 +794,7 @@ def page_scenarios():
     d["Value"] = d["PRODUCT_REV"] / T.UNITS[f.unit]
     ch = alt.Chart(d).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%b %y")),
         y=alt.Y("Value:Q", title="Product revenue " + f.unit), color=alt.Color("Version:N", scale=alt.Scale(domain=["Working Forecast", "Scenario"], range=[T.BLUE, T.AMBER])))
-    st.altair_chart(T.style_chart(ch, 260), use_container_width=True)
+    T.show_chart(ch, 260, "stroke")
     T.note("The scenario runs the Snowpark forecast procedure with your inputs; nothing is saved. Pick Version → Scenario in the sidebar to see it in every report.")
 
 
@@ -806,7 +814,7 @@ def page_ml():
             lines = alt.Chart(m.melt(id_vars="PERIOD", value_vars=["PLAN_PRODUCT_REV", "ML_FORECAST"], var_name="s", value_name="v").replace(
                 {"PLAN_PRODUCT_REV": "Driver plan", "ML_FORECAST": "ML forecast"})).mark_line(strokeWidth=2).encode(
                 x="PERIOD:T", y="v:Q", color=alt.Color("s:N", title=None, scale=alt.Scale(range=[T.NAVY, T.SKY])))
-            st.altair_chart(T.style_chart(band + lines, 300), use_container_width=True)
+            T.show_chart(band + lines, 300, "stroke")
             inside = (ml["CHECK_FLAG"] == "WITHIN BAND").mean()
             T.note("%s of plan months fall inside the ML 90%% band." % T.fmt_pct(inside, 0))
     with c2:
@@ -817,7 +825,7 @@ def page_ml():
                                                                color=alt.Color("CLOUD:N", title=None, scale=alt.Scale(range=[T.BLUE, T.TEAL, T.AMBER])))
             pts = alt.Chart(a[a["IS_ANOMALY"] & (a["AMOUNT_USD"] > a["UPPER_BOUND"])]).mark_point(color=T.RED, size=90, filled=True).encode(
                 x="SPEND_DATE:T", y="AMOUNT_USD:Q", tooltip=["CLOUD", alt.Tooltip("SPEND_DATE:T"), alt.Tooltip("AMOUNT_USD:Q", format="$,.0f")])
-            st.altair_chart(T.style_chart(base + pts, 300), use_container_width=True)
+            T.show_chart(base + pts, 300)
             top = a[a["IS_ANOMALY"] & (a["AMOUNT_USD"] > a["UPPER_BOUND"])].sort_values("DISTANCE", ascending=False).head(5)
             st.dataframe(top[["CLOUD", "SPEND_DATE", "AMOUNT_USD", "UPPER_BOUND"]], hide_index=True, width="stretch",
                          column_config={"CLOUD": "Cloud", "SPEND_DATE": st.column_config.DateColumn("Date"),
@@ -919,7 +927,7 @@ def page_plan_compare():
                 steps.append((ADJ_LABELS[t].replace("Stock-based compensation-related charges", "SBC-related charges"), eff, "delta"))
     steps.append(("Forecast at Q3 close", q3, "end"))
     T.card_title("FY2027 %s operating income: forecast-to-forecast change by driver" % blabel)
-    st.altair_chart(waterfall(steps, f.unit), use_container_width=True)
+    T.show_chart(waterfall(steps, f.unit), 340)
     T.render_grid(pd.DataFrame([dict(Line=s[0], _lvl=0 if s[2] != "delta" else 1, _style="tot" if s[2] != "delta" else "", _fmt="money",
                                      Amount=s[1]) for s in steps]), "Line", ["Amount"], unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
     T.note("Forecast at Q2 close = actuals Feb–Jul 2026 + Base budget for Aug–Jan, with product revenue and commissions at 99% of budget "

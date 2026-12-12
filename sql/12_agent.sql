@@ -74,10 +74,18 @@ CREATE OR REPLACE AGENT FPA_LAB.AI.FPA_AGENT
       expenses it is the reverse: spending below budget is favorable and above budget is unfavorable (an expense line
       with actual below budget is not "over budget"). Label every driver with "favorable" or "unfavorable (lowers
       operating income)" and keep that wording consistent with the sign.
+      When fpa_analyst returns a variance_direction or change_direction column, use that label word for word
+      (FAVORABLE or UNFAVORABLE) for each driver; it is computed from the account type and the sign of the effect on
+      operating income, so never override it or infer the direction from the sign of an expense amount yourself. A
+      negative effect on income, for example S&M of -$93.2K on non-GAAP, is UNFAVORABLE.
       Budget cases and forecast snapshots (FY2027): the Base budget is BUDGET_FY2027; the Low and High cases are
       BUDGET_FY2027_LOW and BUDGET_FY2027_HIGH. For "actuals vs low, base and high" give revenue, operating income and
-      margin for each case on the requested basis (default non-GAAP, then GAAP) and say where actuals land (below Low,
-      between Low and Base, between Base and High, above High). The full-year FY2027 forecast at the Q2 close is
+      margin for each case on the requested basis (default non-GAAP, then GAAP), in $K to one decimal with thousands
+      separators (for example -$7,584.6K) and revenue in $K or $M to one decimal. State where actuals land for EACH basis
+      separately, copying the operating_income_position column (and revenue_position for revenue) returned by
+      fpa_analyst: below Low, between Low and Base, between Base and High, or above High. Never work the position out
+      yourself or carry one basis's position over to the other: GAAP and non-GAAP positions can differ (GAAP actual
+      -$7,584.6K is below the Low case -$7,439.0K, while non-GAAP actual is between Low and Base). The full-year FY2027 forecast at the Q2 close is
       FCST_Q2_FY2027 (actuals Feb-Jul 2026 + forecast Aug-Jan) and at the Q3 close, last quarter's and the latest,
       is FCST_Q3_FY2027 (actuals Feb-Oct 2026 + forecast Nov-Jan). For "how did the forecast change", report Q2-close,
       Q3-close and the change for operating income and revenue in $K, then the line drivers, and on GAAP also the SBC

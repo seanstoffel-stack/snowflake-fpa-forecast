@@ -36,7 +36,7 @@ with c1:
         bar = alt.Chart(ex).mark_bar(color=T.BLUE).encode(
             y=alt.Y("AI_CATEGORY:N", title=None, sort="-x"), x=alt.X("count():Q", title="Items"),
             tooltip=[alt.Tooltip("AI_CATEGORY:N", title="Root cause"), alt.Tooltip("count():Q", title="Items")])
-        st.altair_chart(T.style_chart(bar, 220), use_container_width=True)
+        T.show_chart(bar, 220)
 with c2:
     st.dataframe(ex.rename(columns={"REFERENCE": "Reference", "MATCH_STATUS": "Status", "DESCRIPTION": "Description",
                                                   "BANK_AMOUNT_USD": "Bank", "GL_AMOUNT_USD": "GL", "DIFFERENCE_USD": "Difference",
