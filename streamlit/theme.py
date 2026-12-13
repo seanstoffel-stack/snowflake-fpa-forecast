@@ -20,6 +20,7 @@ import math
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -248,6 +249,7 @@ label[data-baseweb="checkbox"] div[role="checkbox"] { }
 section[data-testid="stSidebar"] .stMarkdown p { font-size: 0.82rem; }
 [data-testid="stSidebarNav"] a span, [data-testid="stSidebarNavLink"] span { font-size: 0.9rem; }
 [data-testid="stSidebarNavSeparator"] { margin: 0.3rem 0; }
+[data-testid="stSidebarNavLink"] span, [data-testid="stSidebarNavLink"] p { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.25; }
 [data-testid="stNavSectionHeader"] { color: %(NAVY)s; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; font-size: 0.72rem; }
 h1, h2, h3 { color: %(NAVY)s; font-weight: 650; letter-spacing: -0.01em; }
 h3 { font-size: 1.05rem; margin-top: .6rem; }
@@ -276,6 +278,19 @@ h3 { font-size: 1.05rem; margin-top: .6rem; }
 .sj-note { color: %(AXIS)s; font-size: .78rem; }
 .sj-empty { border: 1px dashed %(BORDER)s; border-radius: 6px; padding: 1.2rem; color: %(GREY)s; text-align: center; background: %(LIGHT)s; }
 .sj-grid-wrap { overflow: auto; border: 1px solid %(BORDER)s; border-radius: 6px; margin-bottom: .8rem; }
+table.sj-grid { border-collapse: collapse; width: 100%%; font-size: .82rem; font-variant-numeric: tabular-nums; }
+table.sj-grid th { position: sticky; top: 0; background: %(NAVY)s; color: #FFFFFF; font-weight: 600; text-align: right;
+  padding: .45rem .6rem; white-space: nowrap; border-right: 1px solid rgba(255,255,255,.12); }
+table.sj-grid th:first-child { text-align: left; min-width: 260px; }
+table.sj-grid td { padding: .32rem .6rem; text-align: right; white-space: nowrap; border-bottom: 1px solid #EEF1F5; }
+table.sj-grid td:first-child { text-align: left; }
+table.sj-grid td.lvl-0 { padding-left: 0.6rem; }
+table.sj-grid td.lvl-1 { padding-left: 1.7rem; }
+table.sj-grid td.lvl-2 { padding-left: 2.8rem; }
+table.sj-grid td.lvl-3 { padding-left: 3.9rem; }
+table.sj-grid td.lvl-4 { padding-left: 5rem; }
+table.sj-grid td.lvl-5 { padding-left: 6.1rem; }
+table.sj-grid td.lvl-6 { padding-left: 7.2rem; }
 table.sj-grid td:first-child, table.sj-grid th:first-child { position: sticky; left: 0; z-index: 1; }
 table.sj-grid td:first-child { background: #FFFFFF; }
 table.sj-grid th:first-child { z-index: 3; }
@@ -285,12 +300,6 @@ table.sj-grid.scroll td.num, table.sj-grid.scroll th.num { text-align: right; }
 table.sj-grid.scroll td.long, table.sj-grid.scroll th.long { white-space: normal; min-width: 220px; max-width: 380px; }
 table.sj-grid.scroll td:first-child { position: static; }
 table.sj-grid.scroll th:first-child { left: auto; min-width: 0; z-index: 2; }
-table.sj-grid { border-collapse: collapse; width: 100%%; font-size: .82rem; font-variant-numeric: tabular-nums; }
-table.sj-grid th { position: sticky; top: 0; background: %(NAVY)s; color: #FFFFFF; font-weight: 600; text-align: right;
-  padding: .45rem .6rem; white-space: nowrap; border-right: 1px solid rgba(255,255,255,.12); }
-table.sj-grid th:first-child { text-align: left; min-width: 260px; }
-table.sj-grid td { padding: .32rem .6rem; text-align: right; white-space: nowrap; border-bottom: 1px solid #EEF1F5; }
-table.sj-grid td:first-child { text-align: left; }
 table.sj-grid tr:nth-child(even) td { background: #FAFBFC; }
 table.sj-grid tr.sub td { font-weight: 700; background: #EEF3F9 !important; border-top: 1px solid #C9D6E5; }
 table.sj-grid tr.tot td { font-weight: 700; background: #DCE8F5 !important; border-top: 2px solid %(NAVY)s; }
@@ -322,17 +331,57 @@ div[data-testid="stExpander"] details { border-color: %(BORDER)s; }
   .sj-tile { padding: .5rem .6rem; }
   .sj-tile .v { font-size: 1.1rem; }
   table.sj-grid { font-size: .75rem; }
-  table.sj-grid th:first-child { min-width: 150px; }
   table.sj-grid td, table.sj-grid th { padding-left: .4rem; padding-right: .4rem; }
   table.sj-grid td:first-child, table.sj-grid th:first-child { position: sticky; left: 0; background: #FFFFFF; z-index: 1; }
   table.sj-grid th:first-child { background: %(NAVY)s; z-index: 2; }
-  /* Phone: the pinned Line / account column is capped at about 45%% of the screen and long names wrap, so the value columns are visible
-     without scrolling. Without the cap the column grows to the longest account name and fills the whole phone width. */
-  table.sj-grid:not(.scroll) td:first-child, table.sj-grid:not(.scroll) th:first-child { width: 44vw; min-width: 44vw; max-width: 44vw; white-space: normal; overflow-wrap: break-word; word-break: normal; line-height: 1.25; }
-  /* ...and narrow enough that the compact phone view (full-year total, budget, variance) fits without sideways scrolling down to 375px. */
-  table.sj-grid:not(.scroll) td:first-child, table.sj-grid:not(.scroll) th:first-child { width: 34vw; min-width: 34vw; max-width: 34vw; }
+  /* Tighter steps than desktop, still three clear levels, so a long account name can wrap inside the line column. */
+  table.sj-grid td.lvl-0 { padding-left: 0.4rem; }
+  table.sj-grid td.lvl-1 { padding-left: 1.15rem; }
+  table.sj-grid td.lvl-2 { padding-left: 1.9rem; }
+  table.sj-grid td.lvl-3 { padding-left: 2.65rem; }
+  table.sj-grid td.lvl-4 { padding-left: 3.4rem; }
+  table.sj-grid td.lvl-5 { padding-left: 4.15rem; }
+  table.sj-grid td.lvl-6 { padding-left: 4.9rem; }
   table.sj-grid:not(.scroll) td:first-child { font-size: .78rem; }
-  table.sj-grid:not(.scroll) td { padding-top: .42rem; padding-bottom: .42rem; }
+  table.sj-grid:not(.scroll) td { padding-top: .42rem; padding-bottom: .42rem; vertical-align: middle; }
+  /* Line names wrap on spaces. Hyphens and slashes are also break points (a <wbr> in the label). Words are never
+     clipped, ellipsized, or split in the middle. overflow-wrap stays normal so a long word cannot break mid-word. */
+  table.sj-grid:not(.scroll):not(.wrap) td.sj-label,
+  table.sj-grid:not(.scroll):not(.wrap) th:first-child {
+    white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none; line-height: 1.25;
+  }
+  table.sj-grid:not(.scroll):not(.wrap) td.sj-label span {
+    display: block; white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none;
+  }
+  /* Many period columns: a fixed line width. max-width on a cell is ignored under automatic table layout
+     (notably Safari), which lets the longest account name consume the phone. Fixed layout honors the column width. */
+  table.sj-grid.sj-wide:not(.scroll):not(.wrap) {
+    --sj-label: 128px;
+    table-layout: fixed;
+    width: calc(var(--sj-label) + var(--sj-sum, 0) * 1px);
+  }
+  table.sj-grid.sj-wide:not(.scroll):not(.wrap) col.sj-col-label { width: var(--sj-label); }
+  table.sj-grid.sj-wide:not(.scroll):not(.wrap) col.sj-col-val { width: calc(var(--w, 76) * 1px); }
+  table.sj-grid.sj-wide:not(.scroll):not(.wrap) th:first-child,
+  table.sj-grid.sj-wide:not(.scroll):not(.wrap) td.sj-label {
+    width: var(--sj-label); min-width: 0; max-width: var(--sj-label);
+  }
+  table.sj-grid.sj-wide:not(.scroll):not(.wrap) th:not(:first-child) { white-space: nowrap; }
+  /* A handful of amount columns: fill the screen, keep the line column from crowding the amounts out, and let headers wrap. */
+  table.sj-grid:not(.sj-wide):not(.scroll):not(.wrap) { table-layout: fixed; width: 100%%; }
+  table.sj-grid:not(.sj-wide):not(.scroll):not(.wrap) col.sj-col-label { width: 128px; }
+  table.sj-grid:not(.sj-wide):not(.scroll):not(.wrap) th:first-child,
+  table.sj-grid:not(.sj-wide):not(.scroll):not(.wrap) td.sj-label {
+    width: 128px; min-width: 0; max-width: 128px;
+  }
+  table.sj-grid:not(.sj-wide):not(.scroll):not(.wrap) th:not(:first-child) {
+    white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none; line-height: 1.15;
+  }
+  /* Side-by-side columns shrink to a sliver on a phone and clip chart labels. Stack them so each chart uses the full width. */
+  div[data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: .6rem !important; }
+  div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+    flex: 1 1 100%% !important; width: 100%% !important; min-width: 100%% !important;
+  }
   .stTabs [data-baseweb="tab"] { padding: .35rem .6rem; font-size: .8rem; }
   div[data-testid="stMetric"] { padding: .4rem .5rem; }
 }
@@ -436,6 +485,27 @@ def kpi_tiles(tiles: Sequence[dict]) -> None:
 
 
 # ---------------------------------------------------------------- report grid (accounts as rows, periods as columns)
+def _phone_val_px(name: str) -> int:
+    """Phone width for one amount column: YYYY-MM-DD and ($00,000K) fit; a longer header gets more, up to a cap."""
+    return max(76, min(14 + len(str(name)) * 6, 136))
+
+
+def _label_html(text: str) -> str:
+    """Escape a line label. Break opportunities after a hyphen or slash, so those compounds wrap at the boundary."""
+    out, chunk = [], []
+    for ch in str(text):
+        if ch in "-/":
+            if chunk:
+                out.append(html.escape("".join(chunk)))
+                chunk = []
+            out.append(html.escape(ch) + "<wbr>")
+        else:
+            chunk.append(ch)
+    if chunk:
+        out.append(html.escape("".join(chunk)))
+    return "<span>%s</span>" % "".join(out)
+
+
 def grid_html(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], unit: str = "$",
               level_col: Optional[str] = None, style_col: Optional[str] = None,
               fmt_col: Optional[str] = None, total_cols: Iterable[str] = (), max_height: int = 620) -> str:
@@ -444,17 +514,25 @@ def grid_html(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], unit:
     level_col: indent level (0, 1, 2) for the account hierarchy.
     style_col: row style: '' (detail), 'hdr' (section header), 'sub' (bold subtotal), 'tot' (grand total), 'pct' (ratio row).
     fmt_col:   per-row format: 'money' (default), 'pct', 'count'.
-    total_cols: columns to separate with a left border (e.g. 'Total').
+    total_cols: columns to separate with a left border (e.g. the full-year total).
     """
+    value_cols = list(value_cols)
     total_cols = set(total_cols)
+    widths = [_phone_val_px(c) for c in value_cols]
+    # Four or more amount columns (a month or quarter per column) scroll sideways. Fewer fill the screen.
+    wide = len(value_cols) >= 4
+    colgroup = "<colgroup><col class='sj-col-label'>" + "".join(
+        "<col class='sj-col-val%s' style='--w:%d'>" % (" sj-col-tot" if c in total_cols else "", w)
+        for c, w in zip(value_cols, widths)) + "</colgroup>"
     head = "".join('<th class="%s">%s</th>' % ("col-tot" if c in total_cols else "", html.escape(str(c)))
-                   for c in [label_col] + list(value_cols))
+                   for c in [label_col] + value_cols)
     body = []
     for _, r in df.iterrows():
         style = str(r[style_col]) if style_col and pd.notna(r.get(style_col)) else ""
         fmt = str(r[fmt_col]) if fmt_col and pd.notna(r.get(fmt_col)) else "money"
         lvl = int(r[level_col]) if level_col and pd.notna(r.get(level_col)) else 0
-        cells = ['<td style="padding-left:%.1frem">%s</td>' % (0.6 + 1.1 * lvl, html.escape(str(r[label_col])))]
+        lvl = max(0, min(lvl, 6))
+        cells = ['<td class="sj-label lvl-%d">%s</td>' % (lvl, _label_html(r[label_col]))]
         for c in value_cols:
             v = r[c]
             if style == "hdr":
@@ -469,8 +547,10 @@ def grid_html(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], unit:
             cls = " ".join(x for x in ("neg" if neg else "", "col-tot" if c in total_cols else "") if x)
             cells.append('<td class="%s">%s</td>' % (cls, html.escape(txt)))
         body.append('<tr class="%s">%s</tr>' % (html.escape(style), "".join(cells)))
-    return ('<div class="sj-grid-wrap" style="max-height:%dpx"><table class="sj-grid"><thead><tr>%s</tr></thead>'
-            '<tbody>%s</tbody></table></div>' % (max_height, head, "".join(body)))
+    klass = "sj-grid sj-wide" if wide else "sj-grid"
+    style_attr = "--sj-n:%d;--sj-sum:%d" % (len(widths), sum(widths))
+    return ('<div class="sj-grid-wrap" style="max-height:min(%dpx, 74vh)"><table class="%s" style="%s">%s<thead><tr>%s</tr></thead>'
+            '<tbody>%s</tbody></table></div>' % (max_height, klass, style_attr, colgroup, head, "".join(body)))
 
 
 def render_grid(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], **kw) -> None:
@@ -489,16 +569,16 @@ def money_column(label: str, unit: str = "$K"):
 def style_chart(chart, height: int = 280, legend_symbol: str = "square"):
     """One light Altair template for every chart: white background, dark readable labels, light gridlines, brand palette.
     The Streamlit theme is bypassed (see show_chart) so a dark Snowsight / browser theme cannot turn charts black."""
-    return (chart.properties(height=height, padding={"left": 6, "right": 12, "top": 6, "bottom": 10})
+    return (chart.properties(height=height, padding={"left": 4, "right": 8, "top": 4, "bottom": 4})
             .configure(background="#FFFFFF", font="Inter, Segoe UI, Helvetica, Arial, sans-serif")
             .configure_view(fill="#FFFFFF", strokeWidth=0)
             .configure_axis(labelColor=AXIS_TEXT, titleColor=AXIS_TEXT, labelFontSize=11, titleFontSize=11, titleFontWeight="normal",
-                            gridColor=GRID, domainColor="#B8C2CE", tickColor="#B8C2CE", labelPadding=5, titlePadding=8)
-            .configure_axisTemporal(labelOverlap="greedy", tickCount=8)
-            .configure_axisX(labelOverlap="greedy", labelSeparation=12)
+                            gridColor=GRID, domainColor="#B8C2CE", tickColor="#B8C2CE", labelPadding=4, titlePadding=8, labelLimit=0)
+            .configure_axisTemporal(labelOverlap="greedy", tickCount=6, labelAngle=-35, labelAlign="right", labelBaseline="middle")
+            .configure_axisX(labelOverlap="greedy", labelSeparation=6)
             .configure_axisQuantitative(tickCount=6)
             .configure_legend(orient="top", title=None, labelFontSize=11, labelColor=TEXT, symbolType=legend_symbol, symbolStrokeWidth=3,
-                              columns=3, labelLimit=190, padding=2, rowPadding=4, columnPadding=14)
+                              columns=1, labelLimit=0, padding=2, rowPadding=2, columnPadding=10, direction="vertical")
             .configure_title(fontSize=13, color=NAVY, anchor="start", fontWeight=600)
             .configure_range(category=PALETTE)
             .configure_mark(color=PALETTE[0]))
@@ -511,6 +591,12 @@ def show_chart(chart, height: Optional[int] = None, legend_symbol: str = "square
 
 def axis_format(unit: str) -> str:
     return "$,.0f"
+
+
+def month_axis():
+    """Month labels that stay whole on a phone: 'Feb 2027', tilted, extras dropped instead of clipped."""
+    return alt.Axis(format="%b %Y", labelAngle=-35, labelAlign="right", labelBaseline="middle",
+                    labelOverlap="greedy", labelSeparation=4, labelPadding=2, title=None, labelFontSize=11, labelLimit=0)
 
 
 # ---------------------------------------------------------------- session and data access
@@ -559,8 +645,8 @@ class Filters:
 
 
 PERSIST_KEYS = ("g_version", "g_fy", "g_grain", "g_dept", "g_basis", "fb_dg", "fb_ro", "fb_vp", "fb_rg", "fb_en", "fb_cc", "fb_win", "fb_cp")
-DIM_PAGES = ("statements", "line_items", "headcount_detail", "cloud", "assets", "journals", "subledgers")   # pages that also use the dimension filters
-BARE_PAGES = ("agent", "master_data", "versions", "security", "mentions")                                                  # no filter bar
+DIM_PAGES = ("statements", "line_items", "headcount_detail", "cloud", "assets", "assumptions", "journals", "subledgers")   # pages that also use the dimension filters
+BARE_PAGES = ("about", "agent", "master_data", "versions", "security", "mentions")                                                  # no filter bar
 COMPARE = {"vs budget": "BUDGET_FY2027", "vs prior forecast": "FCST_Q3_FY2027", "vs prior year": "PRIOR_YEAR", "none": None}
 
 
@@ -599,7 +685,7 @@ def top_filters(extra_versions: Sequence[str] = (), page: str = "") -> Filters:
         f = st.session_state.get("sj_filters") or Filters()
         return f
     box = st.expander("Filters: version, year, time, department, basis", expanded=False) if is_phone() else st.container(border=True)
-    c = box.columns([2.2, 1.2, 1.9, 2.0, 3.2])
+    c = box.columns([1.9, 1.35, 2.55, 2.0, 3.1])
     ver = c[0].selectbox("Version", versions, key="g_version")
     fy_default = 2028 if ver in ("Working Forecast",) or ver not in VERSIONS else 2027
     years = [2027] if ver in FY2027_ONLY else [y for y in FISCAL_YEARS if (y >= 2028) == (ver != "Actual")]

@@ -147,7 +147,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
     if T.is_phone():
         # Phone: the dataframe gave the wide "Line" column the whole screen, hiding every number. Show a wrapping HTML table instead and pick the drill row below.
         T.scroll_table(show, height=520)
-        st.caption("Rows are rollup subtotals of the rows beneath them. Scroll sideways inside the table to see every column.")
+        st.caption("Rows are rollup subtotals of the rows beneath them. Scroll sideways inside the table to see every column. Pick a row below to see its transactions and any stored comments.")
         pick = st.selectbox("Drill into a row (transactions)", ["(none)"] + list(dict.fromkeys(show["Line"].astype(str).str.strip())), key=key + "_pick")
         if pick == "(none)":
             return None, None
@@ -161,7 +161,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
                       key=key + "_t", height=min(38 + 35 * len(show), 560))
     sel = ev.selection.rows if ev and hasattr(ev, "selection") else []
     if not sel:
-        st.caption("Select a row to drill to transactions. Rows are rollup subtotals of the rows beneath them.")
+        st.caption("Select a row to see its transactions and any stored comments. Rows are rollup subtotals of the rows beneath them. A dot means an open comment is already stored.")
         return None, None
     r = t.iloc[sel[0]]
     node = {l: r[l] for l in levels[:r["_lv"] + 1]}
@@ -177,15 +177,20 @@ def tie_badge(detail_total: float, cell: float):
 
 
 def comments_panel(user: str, version: str, period: Optional[str], account: Optional[str], dept: Optional[str], key: str):
-    users = dims()["users"]
     q = "SELECT created_at, author, note_text, mentions, status, period FROM FPA_LAB.ADM.COMMENTS WHERE 1=1"
     p = []
     for col, v in (("version_id", version), ("account_id", account), ("dept_id", dept)):
         if v: q += f" AND {col} = ?"; p.append(v)
     cm = T.run_query(q + " ORDER BY created_at DESC", p)
-    with st.expander("Comments (%d)" % len(cm), expanded=False):
-        if not cm.empty:
-            st.dataframe(cm[["CREATED_AT", "AUTHOR", "NOTE_TEXT", "MENTIONS", "STATUS", "PERIOD"]], hide_index=True, use_container_width=True)
+    with st.expander("Comments (%d stored)" % len(cm), expanded=not cm.empty):
+        st.caption("Stored comments for this account and department are listed here. A dot on a statement row means an open comment is already on file. "
+                   "Posting writes the note to the comments table, so it is still there after a reload.")
+        if cm.empty:
+            st.caption("No comments are stored for this selection.")
+        else:
+            show = cm.rename(columns={"CREATED_AT": "When", "AUTHOR": "Author", "NOTE_TEXT": "Comment", "MENTIONS": "Tagged people", "STATUS": "Status", "PERIOD": "Period"})
+            st.dataframe(show[["When", "Author", "Comment", "Tagged people", "Status", "Period"]], hide_index=True, use_container_width=True)
+        users = dims()["users"]
         txt = st.text_input("Add a comment", key=key + "_txt")
         tags = st.multiselect("Tag people (@)", users["USER_ID"].tolist() if not users.empty else [], key=key + "_tags")
         if st.button("Post comment", key=key + "_btn", disabled=not txt):

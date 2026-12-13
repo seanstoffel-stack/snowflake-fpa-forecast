@@ -11,7 +11,7 @@ vers = U.dims()["ver"]
 plan_vers = vers[vers["VERSION_TYPE"].isin(["BUDGET", "FORECAST"])]["VERSION_ID"].tolist() if not vers.empty else []
 c = st.columns(4)
 v = c[0].selectbox("Plan version", plan_vers, index=plan_vers.index("FCST_Q4_FY2027_WIP") if "FCST_Q4_FY2027_WIP" in plan_vers else 0, key="pl_v")
-status = vers.set_index("VERSION_ID").loc[v, "STATUS"] if v in set(vers["VERSION_ID"]) else "?"
+status = vers.set_index("VERSION_ID").loc[v, "STATUS"] if not vers.empty and v in set(vers["VERSION_ID"]) else "?"
 roll = T.run_query("SELECT r.account_id, r.dept_id, SUM(r.amount_usd) amount_usd, SUM(r.line_items) line_items FROM FPA_LAB.FIN.V_PLAN_ROLLUP r WHERE r.version_id = ? AND r.period BETWEEN ? AND ? GROUP BY 1, 2", [v, f["start"], f["end"]])
 ids = U.dept_ids(f)
 roll = roll[roll["DEPT_ID"].isin(ids)] if not roll.empty else roll

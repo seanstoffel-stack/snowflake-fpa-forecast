@@ -292,10 +292,12 @@ def page_dashboard():
             h = hc.groupby(["PERIOD", "DEPT_ID"])["ENDING_HEADCOUNT"].sum().reset_index()
             h["Department"] = h["DEPT_ID"].map(T.DEPT_NAMES)
             ch = alt.Chart(h[h["PERIOD"] >= "2024-02-01"]).mark_area(opacity=0.9).encode(
-                x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("ENDING_HEADCOUNT:Q", title="Employees", stack=True),
-                color=alt.Color("Department:N", scale=alt.Scale(range=T.PALETTE)), tooltip=["Department", "ENDING_HEADCOUNT", alt.Tooltip("PERIOD:T", format="%Y-%m-%d")])
+                x=alt.X("PERIOD:T", title=None, axis=T.month_axis()), y=alt.Y("ENDING_HEADCOUNT:Q", title="Employees", stack=True),
+                color=alt.Color("Department:N", scale=alt.Scale(range=T.PALETTE), legend=alt.Legend(title="Department")),
+                tooltip=["Department", "ENDING_HEADCOUNT", alt.Tooltip("PERIOD:T", format="%b %Y")])
             rule = alt.Chart(pd.DataFrame({"x": [pd.Timestamp("2027-02-01")]})).mark_rule(strokeDash=[4, 3], color=T.GREY).encode(x="x:T")
             T.show_chart(ch + rule, 260)
+            T.note("Each band is ending headcount by department. The dashed line is February 2027: actuals are to the left, and the working forecast is to the right.")
     T.note(T.as_of())
 
 
@@ -325,13 +327,15 @@ def page_pnl():
     df = apply_basis(df, f.basis).assign(_c=lambda d: col_label(d, f.grain))
     cols = ordered_cols(df, f.grain)
     stmt = statement(df, cols, show_accts)
+    fycol = None
     if f.grain != "Year":
-        stmt["FY%d" % f.fiscal_year] = stmt[cols].sum(axis=1)
+        fycol = "FY%d" % f.fiscal_year
+        stmt[fycol] = stmt[cols].sum(axis=1)
         tot = stmt[stmt["_fmt"] != "pct"]
-        rev = stmt.loc[stmt["Line"] == "Total revenue", "FY%d" % f.fiscal_year].iloc[0]
+        rev = stmt.loc[stmt["Line"] == "Total revenue", fycol].iloc[0]
         for lbl, num in (("Gross margin %", "Gross profit"), ("Operating margin %", "Operating income (loss)")):
-            stmt.loc[stmt["Line"] == lbl, "FY%d" % f.fiscal_year] = stmt.loc[stmt["Line"] == num, "FY%d" % f.fiscal_year].iloc[0] / rev if rev else None
-        cols = cols + ["FY%d" % f.fiscal_year]
+            stmt.loc[stmt["Line"] == lbl, fycol] = stmt.loc[stmt["Line"] == num, fycol].iloc[0] / rev if rev else None
+        cols = [fycol] + cols
     phone_compact = T.is_phone() and f.grain != "Year" and len(cols) > 4
     if phone_compact and not st.toggle("Show the columns by %s" % f.grain.lower(), value=False, key="pnl_phone_cols",
                                        help="Off: a compact view with the full-year total, the budget and the variance. On: every %s." % f.grain.lower()):
@@ -366,9 +370,10 @@ def page_pnl():
                % (" with the FY2027 budget and the variance to it" if len(show) > 1 else "", f.version_label.lower(), f.grain.lower()))
     else:
         if len(cols) > 8 and not phone_compact:
-            T.note("The statement is wider than the screen: scroll sideways inside the table to see every month. The Line column stays pinned.")
-        T.render_grid(stmt, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", total_cols=cols[-1:], max_height=1400)
-    csv = stmt.drop(columns=["_lvl", "_style", "_fmt"]).to_csv(index=False).encode()
+            T.note("The statement is wider than the screen: scroll sideways inside the table to see every month. The line name stays pinned, and the full-year total is the first amount column.")
+        T.render_grid(stmt, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
+                      total_cols=[fycol] if fycol else cols[-1:], max_height=1400)
+    csv = stmt[["Line"] + list(cols)].to_csv(index=False).encode()
     st.download_button("Export to CSV", csv, file_name="income_statement.csv", mime="text/csv")
 
 
@@ -602,8 +607,9 @@ def page_opex():
     out = pd.DataFrame(rows)
     show = list(cols)
     if f.grain != "Year":
-        out["Total FY%d" % fy] = out[cols].sum(axis=1)
-        show.append("Total FY%d" % fy)
+        fy_name = "Total FY%d" % fy
+        out[fy_name] = out[cols].sum(axis=1)
+        show = [fy_name] + show
         if ver == "ACTUAL" and fy == 2027:
             b = g[(g["VERSION"] == "BUDGET_FY2027") & (g["DEPT_ID"] != "CORP")]
             if f.dept:
@@ -682,9 +688,11 @@ def page_headcount():
         {"label": "Open reqs (FY2028)", "value": T.fmt_count(len(rq))},
         {"label": "FY2028 ending HC · plan → what-if", "value": "%s → %s" % (T.fmt_count(cur + (base_p["reqs"].iloc[-1] if not base_p.empty else 0)),
                                                                               T.fmt_count(cur + (what_p["reqs"].iloc[-1] if not what_p.empty else 0)))},
-        {"label": "FY2028 people-cost saving", "value": T.fmt_num(save, f.unit), "good": save > 0 if save else None},
+        {"label": "FY2028 people-cost saving", "value": T.fmt_num(save, f.unit) if save else "$0K", "good": save > 0 if save else None,
+         "delta": None if save else "No change yet: delay reqs or set a freeze above"},
         {"label": "FY2028 non-GAAP op margin", "value": "%s → %s" % (T.fmt_pct(m_base), T.fmt_pct(m_new)) if m_base is not None else "–"},
-        {"label": "Roster vs GL people cost FY2027", "value": T.fmt_pct(tie_pct, 2) if tie_pct is not None else "–", "delta": "GL accounts 6000/5100/5200"},
+        {"label": "Calculated personnel cost vs. GL actuals, FY2027", "value": T.fmt_pct(tie_pct, 2) if tie_pct is not None else "–",
+         "delta": "GL actuals minus calculated cost · accounts 6000, 5100, 5200"},
     ])
     t1, t2, t3, t4, t5 = st.tabs(["Workforce plan", "Roster", "Open requisitions", "Hires vs plan & attrition", "GL tie-out"])
     with t1:
@@ -706,19 +714,24 @@ def page_headcount():
         rows.append(dict(Line="Total people cost", _lvl=0, _style="tot", _fmt="money", **cst.sum().to_dict()))
         T.card_title("FY%d %s" % (sel_fy, "working forecast (roster + open reqs)" if sel_fy == 2028 else "actual"))
         T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+        T.note("Each column is that period's cash people cost in $K: base salary times (1 + bonus target) times (1 + benefits load), divided by 12, with a 3.5% merit step each January. "
+               "Stock-based pay is not included (it posts to account 6050). The FY2028 view adds open requisitions to the roster.")
         if not base_p.empty:
             ch_d = pd.concat([base_p.assign(Plan="Working forecast"), what_p.assign(Plan="What-if")])
             ch_d["Headcount"] = cur + ch_d["reqs"]
             c1, c2 = st.columns(2)
             with c1:
                 T.card_title("FY2028 headcount: plan vs what-if")
-                ch = alt.Chart(ch_d).mark_line(point=True).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")),
-                    y=alt.Y("Headcount:Q", scale=alt.Scale(zero=False)), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
+                ch = alt.Chart(ch_d).mark_line(point=True).encode(
+                    x=alt.X("PERIOD:T", title=None, axis=T.month_axis()),
+                    y=alt.Y("Headcount:Q", title="Headcount", scale=alt.Scale(zero=False)),
+                    color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
                 T.show_chart(ch, 240, "stroke")
             with c2:
                 T.card_title("New-hire people cost by month")
                 ch_d["Value"] = ch_d["cost"] / T.UNITS[f.unit]
-                ch = alt.Chart(ch_d).mark_bar(opacity=0.85).encode(x=alt.X("yearmonth(PERIOD):T", title=None), xOffset="Plan:N",
+                ch = alt.Chart(ch_d).mark_bar(opacity=0.85).encode(
+                    x=alt.X("yearmonth(PERIOD):T", title=None, axis=T.month_axis()), xOffset="Plan:N",
                     y=alt.Y("Value:Q", title=f.unit), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
                 T.show_chart(ch, 240)
     with t2:
@@ -776,8 +789,8 @@ def page_headcount():
                 h["Department"] = h["DEPT_ID"].map(T.DEPT_NAMES)
                 m = h.melt(id_vars="Department", value_vars=["ACTUAL_HIRES", "PLANNED_HIRES"], var_name="k", value_name="Hires")
                 m["k"] = m["k"].map({"ACTUAL_HIRES": "Actual", "PLANNED_HIRES": "Plan"})
-                ch = alt.Chart(m).mark_bar().encode(y=alt.Y("Department:N", title=None), x="Hires:Q", yOffset="k:N",
-                                                    color=alt.Color("k:N", scale=alt.Scale(domain=["Actual", "Plan"], range=[T.NAVY, T.GREY])))
+                ch = alt.Chart(m).mark_bar().encode(y=alt.Y("Department:N", title=None, axis=alt.Axis(labelLimit=0)), x=alt.X("Hires:Q", title="Hires"), yOffset="k:N",
+                                                    color=alt.Color("k:N", title="Actual or plan", scale=alt.Scale(domain=["Actual", "Plan"], range=[T.NAVY, T.GREY])))
                 T.show_chart(ch, 260)
         with c2:
             T.card_title("Planned attrition, FY2028 (backfilled)")
@@ -794,10 +807,11 @@ def page_headcount():
             r = rec[rec["DEPT_ID"].isin(depts)].groupby("FISCAL_YEAR")[["ROSTER_PEOPLE_COST_USD", "GL_PEOPLE_COST_USD", "DIFFERENCE_USD"]].sum().reset_index()
             r["Line"] = "FY" + r["FISCAL_YEAR"].astype(str)
             r["Difference %"] = r["DIFFERENCE_USD"] / r["ROSTER_PEOPLE_COST_USD"]
-            out = r.rename(columns={"ROSTER_PEOPLE_COST_USD": "Roster people cost", "GL_PEOPLE_COST_USD": "GL people cost", "DIFFERENCE_USD": "Difference"})
-            T.render_grid(out.assign(_fmt="money"), "Line", ["Roster people cost", "GL people cost", "Difference"], unit=f.unit, fmt_col="_fmt")
-            T.note("GL people cost = accounts 6000 (S&M, R&D, G&A), 5100 (Support) and 5200 (Professional services). "
-                   "Differences are monthly accrual true-ups in the synthetic GL (within ±0.6% by department).")
+            T.card_title("Calculated personnel cost vs. GL actuals")
+            out = r.rename(columns={"ROSTER_PEOPLE_COST_USD": "Calculated personnel cost", "GL_PEOPLE_COST_USD": "GL actuals", "DIFFERENCE_USD": "Difference"})
+            T.render_grid(out.assign(_fmt="money"), "Line", ["Calculated personnel cost", "GL actuals", "Difference"], unit=f.unit, fmt_col="_fmt")
+            T.note("Calculated personnel cost is the monthly cash cost of everyone employed at month end, summed for the year. GL actuals are accounts 6000 (sales, marketing, R&D, G&A), 5100 (support) and 5200 (professional services). "
+                   "Difference = GL actuals minus calculated cost, a synthetic accrual true-up, within about ±0.6% of the calculated cost by department for the year.")
 
 
 def page_scenarios():
@@ -1150,7 +1164,8 @@ nav = {
                 _sp("f_headcount.py", "Headcount detail", ":material/badge:", "headcount_detail"),
                 st.Page(page_opex, title="Opex", icon=":material/receipt_long:", url_path="opex"),
                 _sp("f_cloud.py", "Cloud spend", ":material/cloud:", "cloud"),
-                _sp("f_assets.py", "Fixed assets & assumptions", ":material/inventory_2:", "assets"),
+                _sp("f_assets.py", "Fixed assets", ":material/inventory_2:", "assets"),
+                _sp("f_assumptions.py", "Assumptions", ":material/rule:", "assumptions"),
                 st.Page(page_ml, title="ML forecast & anomalies", icon=":material/insights:", url_path="ml")],
     "Accounting": [_sp("a_journals.py", "Journal entries", ":material/menu_book:", "journals"),
                    _sp("a_subledgers.py", "Rev rec, leases, tax, treasury", ":material/account_balance_wallet:", "subledgers")],
@@ -1163,7 +1178,10 @@ nav = {
 _here = os.path.dirname(os.path.abspath(__file__))
 ops = sorted(glob.glob(os.path.join(_here, "ops_pages", "*.py")))
 if ops:
-    nav["Accounting"] = [st.Page(os.path.relpath(p, _here)) for p in ops if not os.path.basename(p).startswith("_")] + nav["Accounting"]
+    _ops_icons = {"1_Close_and_controls.py": ":material/task_alt:", "2_Reconciliations.py": ":material/balance:",
+                  "3_Payables_and_P2P.py": ":material/request_quote:", "4_Collections_and_revenue.py": ":material/payments:"}
+    nav["Accounting"] = [st.Page(os.path.relpath(p, _here), icon=_ops_icons.get(os.path.basename(p), ":material/description:"))
+                         for p in ops if not os.path.basename(p).startswith("_")] + nav["Accounting"]
 _pg = st.navigation(nav, expanded=True)
 T.page_nav(nav)
 T.top_filters(extra_versions=["Scenario"], page=getattr(_pg, "url_path", None) or st.session_state.get("_page", ""))

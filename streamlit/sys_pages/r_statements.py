@@ -41,6 +41,7 @@ if tgt and not df.empty:
 cm = T.run_query("SELECT account_id, dept_id FROM FPA_LAB.ADM.COMMENTS WHERE status = 'OPEN'")
 ck = set(cm["ACCOUNT_ID"].dropna().astype(str)) | set(cm["DEPT_ID"].dropna().astype(str)) if not cm.empty else set()
 st.caption("Sign convention: amounts as booked (revenue and costs positive). Fav / (unfav) = effect on income, signed by each account's type (revenue above plan is favorable, expense above plan is unfavorable; ADM.ACCOUNT_TYPES). Comparison: %s. Budget and forecasts are planned at account x department and allocated to region, entity and cost center by the FY2027 actuals mix (FIN.V_PLAN_ALLOC_MIX), so those filters apply to them too; the allocated cells always add back to the plan total." % f["compare"])
+st.caption("Comments: expand to Account or Department, select a row, then open Comments. A dot means an open comment is already stored. Post a new comment there; it is saved to the comments table.")
 node, col = U.explorer(df.dropna(subset=["COL"]) if not df.empty else df, ["STATEMENT_LINE", "ACCOUNT", "DEPT"], "COL", "AMOUNT_USD", "rs", compare=cmp_df, depth_default=1, comment_keys=ck, fav_col="FAVORABLE_WHEN")
 if node:
     T.card_title("Transactions behind the selected cell")
