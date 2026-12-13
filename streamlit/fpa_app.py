@@ -513,7 +513,7 @@ def page_cash():
 
 def page_revenue():
     f = T.get_filters()
-    T.page_header("Revenue drivers", "Sheets", ctx(f))
+    T.page_header("Revenue", "Sheets", ctx(f))
     if f.version in T.GL_VERSIONS:
         c = Q.consumption()
         if not need(c):
@@ -541,7 +541,7 @@ def page_revenue():
         df = df[df["_fmt"] != "money2"]
         T.render_grid(df, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
         T.note("Average realized product revenue per credit: %s" % ", ".join(
-            "%s %s" % (k, T.fmt_num(money2.iloc[0][k], "$", 2)) for k in cols[-3:]))
+            "%s $%.2f" % (k, money2.iloc[0][k]) for k in cols[-3:] if pd.notna(money2.iloc[0][k])))
         tier = c.groupby(["PERIOD", "SIZE_TIER"])["PRODUCT_REV_USD"].sum().reset_index()
     else:
         fc = forecast_frame(scenario_params() if f.version == "SCENARIO" else None)
@@ -573,6 +573,66 @@ def page_revenue():
     ch = alt.Chart(tier).mark_bar().encode(x=alt.X("yearmonth(PERIOD):T", title=None), y=alt.Y("Value:Q", title=f.unit, stack=True),
                                            color=alt.Color("SIZE_TIER:N", title=None, scale=alt.Scale(range=T.PALETTE)))
     T.show_chart(ch, 240)
+    retention_section(f)
+
+
+Q_RETENTION = ("SELECT f.customer_id, CASE WHEN MONTH(f.month) >= 2 THEN YEAR(f.month) + 1 ELSE YEAR(f.month) END AS fiscal_year, "
+               "SUM(f.product_rev_usd) AS product_rev_usd, MAX(CASE WHEN MONTH(f.month) = 2 THEN 1 ELSE 0 END) AS active_first_month, "
+               "MAX(CASE WHEN MONTH(f.month) IN (11, 12, 1) THEN 1 ELSE 0 END) AS active_q4, "
+               "SUM(CASE WHEN MONTH(f.month) IN (11, 12, 1) THEN f.product_rev_usd ELSE 0 END) AS q4_product_rev_usd, "
+               "MAX(c.billing_model) AS billing_model "
+               "FROM FPA_LAB.CORE.FCT_CONSUMPTION f JOIN FPA_LAB.CORE.DIM_CUSTOMER c ON c.customer_id = f.customer_id GROUP BY 1, 2")
+
+
+def retention_section(f):
+    """Customer and retention metrics by fiscal year, from customer-level consumption. NRR uses the same cohort as PLAN.KPI_ANNUAL
+    (capacity customers active in the first month of the prior fiscal year; churned customers count as zero), so the two tie."""
+    d = T.run_query(Q_RETENTION)
+    if d.empty:
+        return
+    kpi = Q.kpi_annual()
+    years = [y for y in sorted(d["FISCAL_YEAR"].unique()) if y - 1 in set(d["FISCAL_YEAR"])][-3:]
+    cap = d[d["BILLING_MODEL"] == "CAPACITY"]
+    rev = cap.pivot_table(index="CUSTOMER_ID", columns="FISCAL_YEAR", values="PRODUCT_REV_USD", aggfunc="sum").fillna(0.0)
+    first = cap.pivot_table(index="CUSTOMER_ID", columns="FISCAL_YEAR", values="ACTIVE_FIRST_MONTH", aggfunc="max").fillna(0)
+    tot = d.groupby("FISCAL_YEAR")["PRODUCT_REV_USD"].sum()
+    q4 = d.groupby("FISCAL_YEAR")["Q4_PRODUCT_REV_USD"].sum()
+    active = d[d["ACTIVE_Q4"] == 1].groupby("FISCAL_YEAR")["CUSTOMER_ID"].nunique()
+    cols = ["FY%d" % y for y in years]
+    r = {k: {} for k in ("rev", "yoy", "rr", "nrr", "grr", "cohort", "lost", "cust", "c1m", "g2k")}
+    for y, c in zip(years, cols):
+        m = first[y - 1] == 1 if y - 1 in first else pd.Series(False, index=first.index)
+        a, b = rev.loc[m, y - 1], rev.loc[m, y] if y in rev else 0.0
+        r["rev"][c] = tot.get(y, 0.0)
+        r["yoy"][c] = tot.get(y, 0.0) / tot.get(y - 1) - 1 if tot.get(y - 1) else None
+        r["rr"][c] = q4.get(y, 0.0) * 4
+        r["nrr"][c] = b.sum() / a.sum() if a.sum() else None
+        r["grr"][c] = b.clip(upper=a).sum() / a.sum() if a.sum() else None
+        r["cohort"][c] = int(m.sum()); r["lost"][c] = int((b == 0).sum())
+        r["cust"][c] = int(active.get(y, 0))
+        k = kpi[(kpi["VERSION"] == "ACTUAL") & (kpi["FISCAL_YEAR"] == y)] if not kpi.empty else kpi
+        r["c1m"][c] = float(k["CUSTOMERS_1M"].iloc[0]) if not k.empty else None
+        r["g2k"][c] = float(k["G2000_CUSTOMERS"].iloc[0]) if not k.empty else None
+    rows = [dict(Line="Revenue", _style="hdr", _lvl=0, _fmt="money"),
+            dict(Line="Product revenue", _lvl=1, _style="", _fmt="money", **r["rev"]),
+            dict(Line="Year-over-year growth", _lvl=1, _style="pct", _fmt="pct", **r["yoy"]),
+            dict(Line="Annualized run-rate (Q4 product revenue x 4)", _lvl=1, _style="", _fmt="money", **r["rr"]),
+            dict(Line="Retention (capacity customers)", _style="hdr", _lvl=0, _fmt="pct"),
+            dict(Line="Net revenue retention (NRR)", _lvl=1, _style="pct", _fmt="pct", **r["nrr"]),
+            dict(Line="Gross revenue retention (GRR)", _lvl=1, _style="pct", _fmt="pct", **r["grr"]),
+            dict(Line="Customers in the cohort", _lvl=1, _style="", _fmt="count", **r["cohort"]),
+            dict(Line="Customers lost (no revenue this year)", _lvl=1, _style="", _fmt="count", **r["lost"]),
+            dict(Line="Customers", _style="hdr", _lvl=0, _fmt="count"),
+            dict(Line="Active customers (any revenue in Q4)", _lvl=1, _style="", _fmt="count", **r["cust"]),
+            dict(Line="Customers over $1M trailing 12-month revenue", _lvl=1, _style="", _fmt="count", **r["c1m"]),
+            dict(Line="Forbes Global 2000 customers (fictional flag)", _lvl=1, _style="", _fmt="count", **r["g2k"])]
+    T.card_title("Retention and customer metrics, by fiscal year (actuals)")
+    T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+    T.note("Snowflake sells consumption, not subscriptions, so its earnings releases report product revenue, remaining performance obligations (RPO), "
+           "net revenue retention and customers over $1M or in the Forbes Global 2000, not ARR. "
+           "NRR here uses Snowflake's method: this year's product revenue from capacity customers who were active at the start of last year, over their revenue last year "
+           "(customers who left count as zero). Gross revenue retention caps each customer at last year's revenue, so it shows losses and contraction without expansion; "
+           "it and the run-rate are internal metrics, not ones Snowflake publishes. RPO and current RPO are on Accounting > Revenue recognition.")
 
 
 def page_opex():
@@ -1155,7 +1215,7 @@ nav = {
                   st.Page(page_gaap, title="GAAP vs non-GAAP", icon=":material/compare_arrows:", url_path="gaap"),
                   st.Page(page_bridge, title="Non-GAAP bridge", icon=":material/waterfall_chart:", url_path="bridge"),
                   st.Page(page_cash, title="Cash & balance sheet", icon=":material/account_balance:", url_path="cash"),
-                  st.Page(page_revenue, title="Revenue & KPIs", icon=":material/trending_up:", url_path="revenue"),
+                  st.Page(page_revenue, title="Revenue", icon=":material/trending_up:", url_path="revenue"),
                   st.Page(page_board_pack, title="Board pack", icon=":material/slideshow:", url_path="board_pack")],
     "Finance": [st.Page(page_plan_compare, title="Budget cases & forecasts", icon=":material/stacked_line_chart:", url_path="plan_compare"),
                 _sp("f_planning.py", "Line-item planning", ":material/edit_note:", "line_items"),
@@ -1168,7 +1228,11 @@ nav = {
                 _sp("f_assumptions.py", "Assumptions", ":material/rule:", "assumptions"),
                 st.Page(page_ml, title="ML forecast & anomalies", icon=":material/insights:", url_path="ml")],
     "Accounting": [_sp("a_journals.py", "Journal entries", ":material/menu_book:", "journals"),
-                   _sp("a_subledgers.py", "Rev rec, leases, tax, treasury", ":material/account_balance_wallet:", "subledgers")],
+                   _sp("a_revrec.py", "Revenue recognition", ":material/receipt:", "revrec"),
+                   _sp("a_leases.py", "Leases & prepaids", ":material/apartment:", "leases"),
+                   _sp("a_tax.py", "Tax", ":material/percent:", "tax"),
+                   _sp("a_treasury.py", "Treasury", ":material/savings:", "treasury"),
+                   _sp("a_consolidation.py", "Consolidation", ":material/account_tree:", "consolidation")],
     "Admin": [_sp("m_master.py", "Master data", ":material/schema:", "master_data"),
               _sp("m_versions.py", "Versions", ":material/lock:", "versions"),
               _sp("m_security.py", "Users, roles & SOX", ":material/admin_panel_settings:", "security"),

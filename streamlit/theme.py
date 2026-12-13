@@ -235,6 +235,8 @@ div[data-baseweb="popover"] li:hover, ul[role="listbox"] li[aria-selected="true"
 code, pre { background: #F1F4F8 !important; color: %(TEXT)s !important; }
 [data-testid="stDataFrame"] { border: 1px solid %(BORDER)s; border-radius: 6px; }
 [data-testid="stHeader"] { background: %(NAVY)s; height: 3rem; }
+/* The sidebar starts below the 3rem app bar; paint that strip navy too, so the top-left corner is not a blank white box with the menu open. */
+[data-testid="stApp"], [data-testid="stAppViewContainer"] { background-image: linear-gradient(%(NAVY)s, %(NAVY)s) !important; background-size: 100%% 3rem !important; background-repeat: no-repeat !important; }
 [data-testid="stToolbar"] { right: 1rem; }
 [data-testid="stToolbar"] * { color: #FFFFFF !important; }
 .block-container { padding-top: 3.6rem !important; padding-bottom: 2rem; max-width: 1500px; }
@@ -257,9 +259,9 @@ h3 { font-size: 1.05rem; margin-top: .6rem; }
   padding: 0 1.2rem 0 3.4rem; background: transparent; color: #FFFFFF; font-size: 0.95rem; pointer-events: none; white-space: nowrap; overflow: hidden; }
 .sj-appbar b { font-weight: 700; letter-spacing: .02em; }
 .sj-appbar .sj-name-short { display: none; }
-/* Desktop with the page menu open: start the app bar after the sidebar, so the longer product name is not drawn over it. */
+/* Desktop with the page menu open: the menu starts below the app bar, so the product name can start at the left edge. */
 @media (min-width: 641px) {
-  body:has([data-testid="stSidebar"][aria-expanded="true"]) .sj-appbar { padding-left: 17rem; }
+  body:has([data-testid="stSidebar"][aria-expanded="true"]) .sj-appbar { padding-left: 1.9rem; }
 }
 .sj-appbar .sj-dot { color: %(SKY)s; margin: 0 .55rem; }
 .sj-appbar .sj-tag { margin-left: .8rem; font-size: .72rem; background: rgba(255,255,255,.14); padding: 2px 8px; border-radius: 10px; }
@@ -645,7 +647,7 @@ class Filters:
 
 
 PERSIST_KEYS = ("g_version", "g_fy", "g_grain", "g_dept", "g_basis", "fb_dg", "fb_ro", "fb_vp", "fb_rg", "fb_en", "fb_cc", "fb_win", "fb_cp")
-DIM_PAGES = ("statements", "line_items", "headcount_detail", "cloud", "assets", "assumptions", "journals", "subledgers")   # pages that also use the dimension filters
+DIM_PAGES = ("statements", "line_items", "headcount_detail", "cloud", "assets", "assumptions", "journals", "revrec", "leases", "tax", "treasury", "consolidation")   # pages that also use the dimension filters
 BARE_PAGES = ("about", "agent", "master_data", "versions", "security", "mentions")                                                  # no filter bar
 COMPARE = {"vs budget": "BUDGET_FY2027", "vs prior forecast": "FCST_Q3_FY2027", "vs prior year": "PRIOR_YEAR", "none": None}
 
