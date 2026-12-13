@@ -195,7 +195,7 @@ $$;
 CALL CTRL.REFRESH_ACCESS_REVIEW();
 
 CREATE OR REPLACE VIEW CTRL.V_ACCESS_REVIEW_LATEST AS
-SELECT * FROM CTRL.ACCESS_REVIEW_SNAPSHOT
+SELECT snapshot_id, captured_at, role_name, privilege, granted_on, object_name, granted_by FROM CTRL.ACCESS_REVIEW_SNAPSHOT
 QUALIFY captured_at = MAX(captured_at) OVER ();   -- one timestamp per snapshot
 
 -- Change management: deployed Git commit (the app and data load straight from this branch)
@@ -275,7 +275,7 @@ CREATE OR REPLACE VIEW CTRL.V_CONTROL_STATUS AS
 SELECT c.control_id, c.process, c.control_name, c.risk, c.control_type, c.nature, c.frequency, c.owner_role, c.key_control, c.framework,
        r.exceptions, r.result, r.tested_at
 FROM CTRL.CONTROLS c
-LEFT JOIN (SELECT * FROM CTRL.CONTROL_TEST_RESULTS QUALIFY ROW_NUMBER() OVER (PARTITION BY control_id ORDER BY tested_at DESC) = 1) r
+LEFT JOIN (SELECT control_id, exceptions, result, tested_at FROM CTRL.CONTROL_TEST_RESULTS QUALIFY ROW_NUMBER() OVER (PARTITION BY control_id ORDER BY tested_at DESC) = 1) r
   USING (control_id);
 
 -- ================================================================ demo: the workflow end to end

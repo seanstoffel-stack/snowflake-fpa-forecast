@@ -20,8 +20,8 @@ SET llm_model = 'claude-sonnet-4-5';
 SELECT AI_COMPLETE($llm_model, 'Reply with the single word: ready') AS smoke_test;
 
 -- Documents into AI (search corpus) -------------------------------------
-CREATE OR REPLACE TABLE AI.FPA_DOCUMENTS CHANGE_TRACKING = TRUE AS SELECT * FROM FPA_LAB.RAW.FPA_DOCUMENTS;
-CREATE OR REPLACE TABLE AI.CONTRACTS AS SELECT * FROM FPA_LAB.RAW.CONTRACTS;
+CREATE OR REPLACE TABLE AI.FPA_DOCUMENTS CHANGE_TRACKING = TRUE AS SELECT doc_id, doc_type, published_date, title, body FROM FPA_LAB.RAW.FPA_DOCUMENTS;
+CREATE OR REPLACE TABLE AI.CONTRACTS AS SELECT contract_id, counterparty, contract_text FROM FPA_LAB.RAW.CONTRACTS;
 
 -- 1) Variance table (deterministic) ------------------------------------
 -- Make sure the dynamic table includes the January 2027 close before the variance is materialized.
@@ -41,7 +41,7 @@ SELECT * FROM AI.VARIANCE_FY2027 ORDER BY ABS(variance_usd) DESC;
 -- 2) AI_COMPLETE: commentary for material lines (>2.5% and >100K, per FPA-001) -> 4 lines
 CREATE OR REPLACE TABLE AI.VARIANCE_COMMENTARY AS
 WITH material AS (
-  SELECT * FROM AI.VARIANCE_FY2027 WHERE ABS(variance_pct) > 0.025 AND ABS(variance_usd) > 100000
+  SELECT pnl_line, account_type, actual_usd, budget_usd, variance_usd, variance_pct FROM AI.VARIANCE_FY2027 WHERE ABS(variance_pct) > 0.025 AND ABS(variance_usd) > 100000
 ),
 notices AS (
   SELECT LISTAGG(doc_id || ': ' || title || ' - ' || body, ' | ') AS doc_context

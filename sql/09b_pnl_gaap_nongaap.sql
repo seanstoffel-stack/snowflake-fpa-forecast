@@ -151,7 +151,7 @@ FROM PLAN.FORECAST_BASE;
 
 -- Materialized copy with a surrogate key for the semantic view
 CREATE OR REPLACE TABLE PLAN.PNL_RECON AS
-SELECT ROW_NUMBER() OVER (ORDER BY version, period, measure, step_order) AS row_id, r.* FROM PLAN.V_RECON r;
+SELECT ROW_NUMBER() OVER (ORDER BY version, period, measure, step_order) AS row_id, r.version, r.period, r.fiscal_year, r.fiscal_quarter, r.measure, r.step_order, r.step_label, r.step_kind, r.adj_type, r.amount_usd FROM PLAN.V_RECON r;
 
 -- Annual margins on both bases, straight from the fact
 CREATE OR REPLACE VIEW PLAN.V_PNL_MARGINS AS

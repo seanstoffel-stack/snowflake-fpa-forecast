@@ -12,7 +12,7 @@ USE ROLE FPA_ADMIN;
 USE WAREHOUSE FPA_WH;
 USE SCHEMA FPA_LAB.CORE;
 
-CREATE OR REPLACE TABLE CORE.EMPLOYEES AS SELECT * FROM RAW.EMPLOYEES;   -- not granted to anyone
+CREATE OR REPLACE TABLE CORE.EMPLOYEES AS SELECT employee_id, job_title, dept_id, region, hire_date, base_salary_usd, bonus_target_pct FROM RAW.EMPLOYEES;   -- not granted to anyone
 
 CREATE OR REPLACE TABLE CORE.REGION_ACCESS (role_name VARCHAR, region VARCHAR)
   COMMENT = 'Row access mapping: which role may see which region';

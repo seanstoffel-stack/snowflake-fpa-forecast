@@ -56,12 +56,12 @@ INSERT INTO CORE.FCT_GL_ACTUALS SELECT period, account_id, dept_id, amount_usd, 
 CREATE OR REPLACE TABLE CORE.FCT_BUDGET AS SELECT period, account_id, dept_id, amount_usd FROM RAW.BUDGET_FY2027;
 -- Budget cases (BUDGET_FY2027_LOW / _HIGH) and forecast snapshots (FCST_Q2_FY2027 / FCST_Q3_FY2027), GL-account grain
 CREATE OR REPLACE TABLE CORE.FCT_PLAN_VERSIONS AS SELECT version, period, account_id, dept_id, amount_usd FROM RAW.PLAN_VERSIONS_FY2027;
-CREATE OR REPLACE TABLE CORE.DIM_CUSTOMER AS SELECT * FROM RAW.CUSTOMERS;
-CREATE OR REPLACE TABLE CORE.FCT_CONSUMPTION AS SELECT * FROM RAW.CONSUMPTION_MONTHLY;
-CREATE OR REPLACE TABLE CORE.FCT_CAPACITY_CONTRACTS AS SELECT * FROM RAW.CAPACITY_CONTRACTS;
-CREATE OR REPLACE TABLE CORE.FCT_CAPACITY_BALANCES AS SELECT * FROM RAW.CAPACITY_BALANCES;
-CREATE OR REPLACE TABLE CORE.DIM_PRICE_LIST AS SELECT * FROM RAW.PRICE_LIST;
-CREATE OR REPLACE TABLE CORE.FCT_DAILY_HOSTING_SPEND AS SELECT * FROM RAW.DAILY_HOSTING_SPEND;
+CREATE OR REPLACE TABLE CORE.DIM_CUSTOMER AS SELECT customer_id, size_tier, edition, cloud, region, g2000_fictional, billing_model, first_month, churn_month FROM RAW.CUSTOMERS;
+CREATE OR REPLACE TABLE CORE.FCT_CONSUMPTION AS SELECT month, customer_id, compute_credits, storage_tb, compute_rev_usd, ai_rev_usd, storage_rev_usd, transfer_rev_usd, product_rev_usd FROM RAW.CONSUMPTION_MONTHLY;
+CREATE OR REPLACE TABLE CORE.FCT_CAPACITY_CONTRACTS AS SELECT contract_id, customer_id, start_month, end_month, term_years, annual_commit_usd, total_commit_usd, rollover_in_usd, edition, credit_discount_pct, billing_terms, rollover_allowed FROM RAW.CAPACITY_CONTRACTS;
+CREATE OR REPLACE TABLE CORE.FCT_CAPACITY_BALANCES AS SELECT customer_id, contract_id, as_of_date, prepaid_balance_usd, remaining_commit_usd, annual_commit_usd, months_to_next_invoice, months_to_renewal FROM RAW.CAPACITY_BALANCES;
+CREATE OR REPLACE TABLE CORE.DIM_PRICE_LIST AS SELECT edition, region, list_price_per_credit_usd FROM RAW.PRICE_LIST;
+CREATE OR REPLACE TABLE CORE.FCT_DAILY_HOSTING_SPEND AS SELECT spend_date, cloud, amount_usd FROM RAW.DAILY_HOSTING_SPEND;
 
 -- GAAP P&L line for every GL / budget row. Mirrors pnl_line() in scripts/verify_local.py.
 -- Fiscal year ends Jan 31 (FY2027 = Feb 2026 - Jan 2027): fiscal_year = YEAR(period + 11 months).

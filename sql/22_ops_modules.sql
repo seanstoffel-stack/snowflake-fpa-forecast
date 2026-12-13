@@ -21,7 +21,7 @@ SET llm_model = 'claude-sonnet-4-5';
 
 -- ================================================================ 1) close management
 CREATE OR REPLACE VIEW OPS.V_CLOSE_STATUS AS
-SELECT t.*,
+SELECT t.task_id, t.period, t.business_day, t.workstream, t.task_name, t.owner_role, t.due_date, t.status, t.completed_date, t.key_control,
        CASE WHEN status = 'COMPLETE' THEN 'Complete'
             WHEN status = 'LATE' OR (status <> 'COMPLETE' AND due_date < '2027-02-05'::DATE) THEN 'Late'
             WHEN status = 'IN_PROGRESS' THEN 'In progress' ELSE 'Not started' END AS status_label
@@ -45,8 +45,8 @@ FROM OPS.V_CLOSE_STATUS;
 -- Exceptions: R2 same reference, different amount -> AMOUNT_MISMATCH; R3 date outside window;
 -- one-sided items -> IN_BANK_NOT_GL / IN_GL_NOT_BANK. Duplicate references pair one-to-one in date order.
 CREATE OR REPLACE TABLE OPS.BANK_GL_MATCH AS
-WITH b AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY reference ORDER BY value_date, bank_line_id) AS rn FROM OPS.BANK_STATEMENT_LINES),
-     g AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY reference ORDER BY posting_date, gl_line_id) AS rn FROM OPS.GL_CASH_LINES)
+WITH b AS (SELECT bank_line_id, value_date, amount_usd, description, reference, ROW_NUMBER() OVER (PARTITION BY reference ORDER BY value_date, bank_line_id) AS rn FROM OPS.BANK_STATEMENT_LINES),
+     g AS (SELECT gl_line_id, posting_date, amount_usd, description, reference, ROW_NUMBER() OVER (PARTITION BY reference ORDER BY posting_date, gl_line_id) AS rn FROM OPS.GL_CASH_LINES)
 SELECT COALESCE(b.reference, g.reference) AS reference, b.bank_line_id, g.gl_line_id,
        b.value_date, g.posting_date, b.amount_usd AS bank_amount_usd, g.amount_usd AS gl_amount_usd,
        COALESCE(b.description, g.description) AS description,
@@ -72,7 +72,7 @@ FROM OPS.BANK_GL_MATCH;
 
 -- Exceptions queue with AI triage (6 rows -> 6 classify + 6 complete calls)
 CREATE OR REPLACE TABLE OPS.RECON_EXCEPTIONS AS
-SELECT m.*,
+SELECT m.reference, m.bank_line_id, m.gl_line_id, m.value_date, m.posting_date, m.bank_amount_usd, m.gl_amount_usd, m.description, m.match_status, m.match_rule, m.difference_usd,
        AI_CLASSIFY(
          'Status: ' || match_status || '. Description: ' || description || '. Reference: ' || reference
            || '. Bank amount: ' || COALESCE(TO_VARCHAR(bank_amount_usd), 'none') || '. GL amount: ' || COALESCE(TO_VARCHAR(gl_amount_usd), 'none'),
@@ -100,7 +100,7 @@ FROM OPS.RECON_EXCEPTIONS;
 
 -- Intercompany: both sides must agree within 1,000 USD
 CREATE OR REPLACE VIEW OPS.V_INTERCOMPANY_RECON AS
-SELECT *, from_booked_usd - to_booked_usd AS difference_usd,
+SELECT ic_id, period, from_entity, to_entity, description, from_booked_usd, to_booked_usd, from_booked_usd - to_booked_usd AS difference_usd,
        CASE WHEN to_booked_usd = 0 THEN 'COUNTERPARTY_NOT_BOOKED'
             WHEN ABS(from_booked_usd - to_booked_usd) <= 1000 THEN 'MATCHED' ELSE 'OUT_OF_TOLERANCE' END AS ic_status
 FROM OPS.INTERCOMPANY;
@@ -108,7 +108,7 @@ FROM OPS.INTERCOMPANY;
 -- ================================================================ 3) journal entries
 CREATE OR REPLACE VIEW OPS.V_JE_FLAGS AS
 WITH j AS (
-  SELECT e.*,
+  SELECT e.je_id, e.period, e.posted_ts, e.source, e.account_id, e.dept_id, e.amount_usd, e.prepared_by, e.approved_by, e.description,
          DAYOFWEEKISO(posted_ts) >= 6 AS f_weekend,
          HOUR(posted_ts) >= 20 OR HOUR(posted_ts) < 7 AS f_after_hours,
          amount_usd >= 10000 AND MOD(amount_usd, 1000) = 0 AS f_round_amount,
@@ -118,7 +118,7 @@ WITH j AS (
                  WHERE d.je_id <> e.je_id AND d.account_id = e.account_id AND d.amount_usd = e.amount_usd
                    AND d.prepared_by = e.prepared_by AND ABS(DATEDIFF('hour', d.posted_ts, e.posted_ts)) <= 24) AS f_possible_duplicate
   FROM OPS.GL_JOURNAL_ENTRIES e)
-SELECT *, f_weekend::INT + f_after_hours::INT + f_round_amount::INT + f_manual_revenue::INT + f_self_approved::INT + f_possible_duplicate::INT AS risk_score,
+SELECT je_id, period, posted_ts, source, account_id, dept_id, amount_usd, prepared_by, approved_by, description, f_weekend, f_after_hours, f_round_amount, f_manual_revenue, f_self_approved, f_possible_duplicate, f_weekend::INT + f_after_hours::INT + f_round_amount::INT + f_manual_revenue::INT + f_self_approved::INT + f_possible_duplicate::INT AS risk_score,
        ARRAY_TO_STRING(ARRAY_CONSTRUCT_COMPACT(
          IFF(f_weekend, 'weekend posting', NULL), IFF(f_after_hours, 'after hours', NULL), IFF(f_round_amount, 'round amount', NULL),
          IFF(f_manual_revenue, 'manual entry to revenue', NULL), IFF(f_self_approved, 'preparer approved own entry', NULL),
@@ -148,7 +148,7 @@ WITH m AS (
          SUM(IFF(g.period = '2026-12-01', g.amount_usd, 0)) AS dec_2026_usd
   FROM CORE.FCT_GL_ACTUALS g JOIN CORE.DIM_ACCOUNT a USING (account_id)
   WHERE g.period IN ('2026-12-01', '2027-01-01') GROUP BY 1, 2)
-SELECT *, jan_2027_usd - dec_2026_usd AS change_usd,
+SELECT pnl_line, account_type, jan_2027_usd, dec_2026_usd, jan_2027_usd - dec_2026_usd AS change_usd,
        ROUND((jan_2027_usd - dec_2026_usd) / NULLIF(ABS(dec_2026_usd), 0), 4) AS change_pct,
        ABS(jan_2027_usd - dec_2026_usd) > 50000 AND ABS((jan_2027_usd - dec_2026_usd) / NULLIF(ABS(dec_2026_usd), 0)) > 0.10 AS needs_explanation
 FROM m;
@@ -218,7 +218,7 @@ SELECT 'AP_EXTRACTOR', 'AI_EXTRACT_INVOICE', invoice_id, CURRENT_USER(), CURRENT
 -- ================================================================ 5) collections
 CREATE OR REPLACE VIEW OPS.V_AR_AGING AS
 WITH paid AS (SELECT ar_invoice_id, SUM(amount_usd) AS paid_usd FROM OPS.AR_PAYMENTS GROUP BY 1)
-SELECT i.*, COALESCE(p.paid_usd, 0) AS paid_usd, i.amount_usd - COALESCE(p.paid_usd, 0) AS open_usd,
+SELECT i.ar_invoice_id, i.customer_id, i.invoice_date, i.due_date, i.amount_usd, i.billing_type, COALESCE(p.paid_usd, 0) AS paid_usd, i.amount_usd - COALESCE(p.paid_usd, 0) AS open_usd,
        GREATEST(DATEDIFF('day', i.due_date, '2027-01-31'::DATE), 0) AS days_past_due,
        CASE WHEN i.due_date >= '2027-01-31' THEN 'Current'
             WHEN DATEDIFF('day', i.due_date, '2027-01-31') <= 30 THEN '1-30'

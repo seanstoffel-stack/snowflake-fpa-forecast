@@ -34,7 +34,7 @@ COPY INTO RAW.HC_HIRING_PLAN           FROM @FPA_LAB.RAW.LANDING/headcount/ FILE
 COPY INTO RAW.HC_ATTRITION_ASSUMPTIONS FROM @FPA_LAB.RAW.LANDING/headcount/ FILES = ('hc_attrition_assumptions.csv') ON_ERROR = ABORT_STATEMENT;
 
 -- ---------- governed roster ----------
-CREATE OR REPLACE TABLE CORE.HC_ROSTER AS SELECT * FROM RAW.HC_ROSTER;            -- not granted directly
+CREATE OR REPLACE TABLE CORE.HC_ROSTER AS SELECT employee_id, employee_name, dept_id, job_title, job_level, location, region, start_date, base_salary_usd, bonus_target_pct, benefits_load_pct, sbc_grant_usd, sbc_vest_years, status FROM RAW.HC_ROSTER;            -- not granted directly
 ALTER TABLE CORE.HC_ROSTER MODIFY COLUMN base_salary_usd SET MASKING POLICY CORE.MP_COMPENSATION;
 ALTER TABLE CORE.HC_ROSTER MODIFY COLUMN sbc_grant_usd   SET MASKING POLICY CORE.MP_COMPENSATION;
 ALTER TABLE CORE.HC_ROSTER MODIFY COLUMN bonus_target_pct SET MASKING POLICY CORE.MP_PCT;
@@ -47,9 +47,9 @@ AS SELECT employee_id, employee_name, dept_id, job_title, job_level, location, r
    FROM CORE.HC_ROSTER;
 
 -- ---------- plan inputs (planned comp bands are not personal data) ----------
-CREATE OR REPLACE TABLE PLAN.HC_OPEN_REQS AS SELECT * FROM RAW.HC_OPEN_REQS;
-CREATE OR REPLACE TABLE PLAN.HC_HIRING_PLAN AS SELECT * FROM RAW.HC_HIRING_PLAN;
-CREATE OR REPLACE TABLE PLAN.HC_ATTRITION_ASSUMPTIONS AS SELECT * FROM RAW.HC_ATTRITION_ASSUMPTIONS;
+CREATE OR REPLACE TABLE PLAN.HC_OPEN_REQS AS SELECT req_id, dept_id, job_title, job_level, location, region, req_type, status, planned_start_month, base_salary_usd, bonus_target_pct, benefits_load_pct, sbc_grant_usd, hiring_manager FROM RAW.HC_OPEN_REQS;
+CREATE OR REPLACE TABLE PLAN.HC_HIRING_PLAN AS SELECT period, dept_id, planned_hires FROM RAW.HC_HIRING_PLAN;
+CREATE OR REPLACE TABLE PLAN.HC_ATTRITION_ASSUMPTIONS AS SELECT dept_id, annual_attrition_pct FROM RAW.HC_ATTRITION_ASSUMPTIONS;
 
 -- ---------- monthly headcount and people cost (aggregated by FPA_ADMIN, so pay is unmasked in totals only) ----------
 CREATE OR REPLACE TABLE PLAN.HC_MONTHLY
