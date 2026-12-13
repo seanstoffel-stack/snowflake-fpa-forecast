@@ -27,7 +27,16 @@ def scope(df, dept="DEPT_ID", reg="REGION", cc="COST_CENTER"):
 e, reqs, lv = scope(e), scope(reqs, cc="NONE"), scope(lv)
 fy0, fy1 = pd.Timestamp(f["start"]), pd.Timestamp(f["end"]) + pd.offsets.MonthEnd(0)
 e["HIRE_DATE"] = pd.to_datetime(e["HIRE_DATE"]); lv["TERM_DATE"] = pd.to_datetime(lv["TERM_DATE"]); lv["HIRE_DATE"] = pd.to_datetime(lv["HIRE_DATE"])
-e["LEVEL"] = e["JOB_LEVEL"].map(lambda l: "Manager" if str(l).startswith("M") else "Director+" if str(l)[:1] in ("D", "V", "E") else "Individual contributor")
+def _level(l):
+    return "Manager" if str(l).startswith("M") else "Director+" if str(l)[:1] in ("D", "V", "E") else "Individual contributor"
+e["LEVEL"] = e["JOB_LEVEL"].map(_level)
+if not reqs.empty: reqs["LEVEL"] = reqs["JOB_LEVEL"].map(_level)
+lvl_opts = ["All levels"] + [x for x in ("Individual contributor", "Manager", "Director+") if x in set(e["LEVEL"])]
+lc = st.columns([1, 3])
+lvl = lc[0].selectbox("Level", lvl_opts, key="hc_level", help="Filters this page's headcount, hires, open reqs and roster. Leaver records have no level, so the leavers tab is not filtered.")
+if lvl != "All levels":
+    e = e[e["LEVEL"] == lvl]
+    if not reqs.empty: reqs = reqs[reqs["LEVEL"] == lvl]
 pc = pc[pc["DEPT_ID"].isin(ids)] if not pc.empty else pc
 annual_cost = float(pc["PEOPLE_COST_USD"].sum() * 12) if not pc.empty else 0.0
 avg_loaded = annual_cost / float(pc["ENDING_HEADCOUNT"].sum()) if not pc.empty and pc["ENDING_HEADCOUNT"].sum() else 0.0
@@ -50,8 +59,9 @@ t = st.tabs(["Headcount", "Hires vs plan", "Open reqs", "Leavers & attrition", "
 with t[0]:
     c1, c2 = st.columns(2)
     with c1:
-        T.card_title("Explorer: department > level > location")
-        U.explorer(e.assign(COL="Heads"), ["DEPT_ID", "LEVEL", "LOCATION"], "COL", "ONE", "hc", unit="count", depth_default=1)
+        T.card_title("Headcount by department and location" + ("" if lvl == "All levels" else " (%s)" % lvl.lower()))
+        ex = e.assign(COL="Heads", DEPT=e["DEPT_ID"].map(lambda d: T.DEPT_NAMES.get(d, d)))
+        node, _ = U.explorer(ex, ["DEPT", "LOCATION"], "COL", "ONE", "hc", unit="count", depth_default=0)
     with c2:
         T.card_title("Annualized fully loaded people cost by department ($K)")
         if pc.empty: T.empty_state("People-cost aggregates are not available.")
@@ -61,12 +71,22 @@ with t[0]:
                 y=alt.Y("Department:N", title=None, sort="-x", axis=alt.Axis(labelLimit=0, labelOverlap=False)),
                 x=alt.X("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")),
                 tooltip=["Department", alt.Tooltip("VALUE:Q", format=",.0f", title="$K")]), 300)
+    if node:
+        m = pd.Series(True, index=ex.index)
+        for k_, v_ in node.items():
+            if not k_.startswith("_"): m &= ex[k_] == v_
+        who = ex[m].sort_values(["DEPT", "LOCATION", "EMPLOYEE_NAME"])
+        T.card_title("Employees in %s (%d)" % (" > ".join(str(v_) for k_, v_ in node.items() if not k_.startswith("_")), len(who)))
+        U.table(who[["EMPLOYEE_ID", "EMPLOYEE_NAME", "JOB_TITLE", "JOB_LEVEL", "LEVEL", "DEPT", "LOCATION", "COST_CENTER", "MANAGER_ID", "HIRE_DATE"]].rename(columns={
+            "EMPLOYEE_ID": "Employee", "EMPLOYEE_NAME": "Name", "JOB_TITLE": "Title", "JOB_LEVEL": "Grade", "LEVEL": "Level", "DEPT": "Department", "LOCATION": "Location",
+            "COST_CENTER": "Cost center", "MANAGER_ID": "Manager", "HIRE_DATE": "Hired"}), hide_index=True, use_container_width=True, height=min(60 + 35 * len(who), 420))
 with t[1]:
     ah = e[(e["HIRE_DATE"] >= fy0) & (e["HIRE_DATE"] <= fy1)].assign(PERIOD=lambda d: d["HIRE_DATE"].dt.to_period("M").dt.to_timestamp()).groupby(["PERIOD", "DEPT_ID"]).size().rename("ACTUAL").reset_index()
     if not plan.empty:
         plan["PERIOD"] = pd.to_datetime(plan["PERIOD"]); pl = plan[(plan["PERIOD"] >= fy0) & (plan["PERIOD"] <= fy1) & plan["DEPT_ID"].isin(ids)].rename(columns={"PLANNED_HIRES": "PLAN"})
         hv = pd.merge(ah, pl, on=["PERIOD", "DEPT_ID"], how="outer").fillna(0)
     else: hv = ah.assign(PLAN=0)
+    if lvl != "All levels": T.note("The hiring plan is set by department, not by level, so the plan column below is for all levels while actual hires are %s only." % lvl.lower())
     if hv.empty: T.empty_state("No hires or hiring plan in this range. Open reqs start in FY2028.")
     else:
         d = hv.groupby("DEPT_ID")[["ACTUAL", "PLAN"]].sum().reset_index(); d["VARIANCE"] = d["ACTUAL"] - d["PLAN"]
