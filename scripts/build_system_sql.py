@@ -186,7 +186,7 @@ FROM x;
 
 TAIL_BLOCK = """
 CREATE OR REPLACE VIEW FPA_LAB.PLAN.PNL_RECON AS
-SELECT ROW_NUMBER() OVER (ORDER BY version, period, measure, step_order) AS row_id, r.* FROM FPA_LAB.PLAN.V_RECON r;
+SELECT ROW_NUMBER() OVER (ORDER BY version, period, measure, step_order) AS row_id, r.version, r.period, r.fiscal_year, r.fiscal_quarter, r.measure, r.step_order, r.step_label, r.step_kind, r.adj_type, r.amount_usd FROM FPA_LAB.PLAN.V_RECON r;
 
 -- Account-level plan vs actual with the direction from the shared UDF (FY2027: ACTUAL vs BUDGET_FY2027)
 CREATE OR REPLACE VIEW FPA_LAB.PLAN.V_ACCOUNT_VARIANCE AS
