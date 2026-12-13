@@ -39,8 +39,8 @@ end_hc = int((e["HIRE_DATE"] <= fy1).sum())
 avg_hc = (start_hc + end_hc) / 2 or 1
 vol = int(lv_fy["VOLUNTARY"].astype(bool).sum())
 reqs["LOADED_ANNUAL_USD"] = reqs["BASE_SALARY_USD"] * (1 + reqs["BONUS_TARGET_PCT"]) * (1 + reqs["BENEFITS_LOAD_PCT"]) if not reqs.empty else 0
-T.kpi_tiles([{"label": "Headcount (end of range)", "value": T.fmt_count(end_hc)}, {"label": "Hires in range", "value": T.fmt_count(hires)},
-             {"label": "Leavers in range", "value": T.fmt_count(len(lv_fy)), "delta": "%d voluntary" % vol},
+T.kpi_tiles([{"label": "Headcount (end of selected period)", "value": T.fmt_count(end_hc)}, {"label": "Hires (selected period)", "value": T.fmt_count(hires)},
+             {"label": "Leavers (selected period)", "value": T.fmt_count(len(lv_fy)), "delta": "%d voluntary" % vol},
              {"label": "Attrition (annualized)", "value": T.fmt_pct(len(lv_fy) / avg_hc), "delta": "leavers / average headcount"},
              {"label": "Open reqs", "value": T.fmt_count(len(reqs)), "delta": "%s annual loaded cost" % T.fmt_num(reqs["LOADED_ANNUAL_USD"].sum() if not reqs.empty else 0, "$K")},
              {"label": "Avg fully loaded cost (annualized)", "value": T.fmt_num(avg_loaded, "$K") if avg_loaded else "–"},
@@ -56,9 +56,11 @@ with t[0]:
         T.card_title("Annualized fully loaded people cost by department ($K)")
         if pc.empty: T.empty_state("People-cost aggregates are not available.")
         else:
-            g = pc.assign(VALUE=pc["PEOPLE_COST_USD"] * 12 / 1e3)
-            T.show_chart(alt.Chart(g).mark_bar(color=T.BLUE).encode(y=alt.Y("DEPT_ID:N", title=None, sort="-x"), x=alt.X("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")),
-                                                                      tooltip=["DEPT_ID", alt.Tooltip("VALUE:Q", format=",.0f", title="$K")]), 300)
+            g = pc.assign(VALUE=pc["PEOPLE_COST_USD"] * 12 / 1e3, Department=pc["DEPT_ID"].map(T.DEPT_NAMES))
+            T.show_chart(alt.Chart(g).mark_bar(color=T.BLUE).encode(
+                y=alt.Y("Department:N", title=None, sort="-x", axis=alt.Axis(labelLimit=0, labelOverlap=False)),
+                x=alt.X("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")),
+                tooltip=["Department", alt.Tooltip("VALUE:Q", format=",.0f", title="$K")]), 300)
 with t[1]:
     ah = e[(e["HIRE_DATE"] >= fy0) & (e["HIRE_DATE"] <= fy1)].assign(PERIOD=lambda d: d["HIRE_DATE"].dt.to_period("M").dt.to_timestamp()).groupby(["PERIOD", "DEPT_ID"]).size().rename("ACTUAL").reset_index()
     if not plan.empty:
@@ -70,14 +72,14 @@ with t[1]:
         d = hv.groupby("DEPT_ID")[["ACTUAL", "PLAN"]].sum().reset_index(); d["VARIANCE"] = d["ACTUAL"] - d["PLAN"]
         U.table(d, hide_index=True, use_container_width=True)
         m = hv.groupby("PERIOD")[["ACTUAL", "PLAN"]].sum().reset_index().melt("PERIOD")
-        T.show_chart(alt.Chart(m).mark_bar().encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("value:Q", title="Hires"), color=alt.Color("variable:N", title=None), xOffset="variable:N"), 240)
+        T.show_chart(alt.Chart(m).mark_bar().encode(x=alt.X("PERIOD:T", title=None, axis=T.month_axis()), y=alt.Y("value:Q", title="Hires"), color=alt.Color("variable:N", title="Actual or plan"), xOffset="variable:N"), 240)
 with t[2]:
     if reqs.empty: T.empty_state("No open requisitions for these filters.")
     else:
         d = reqs.groupby("DEPT_ID").agg(Open_reqs=("REQ_ID", "count"), Annual_loaded_cost=("LOADED_ANNUAL_USD", "sum")).reset_index()
         c1, c2 = st.columns([2, 3])
         with c1: U.table(d, hide_index=True, use_container_width=True, column_config=U.fmt_df(d, ["Annual_loaded_cost"]))
-        with c2: T.show_chart(alt.Chart(reqs.groupby("STATUS").size().rename("N").reset_index()).mark_bar().encode(y=alt.Y("STATUS:N", title=None), x=alt.X("N:Q", title="Reqs")), 200)
+        with c2: T.show_chart(alt.Chart(reqs.groupby("STATUS").size().rename("N").reset_index()).mark_bar().encode(y=alt.Y("STATUS:N", title=None, axis=alt.Axis(labelLimit=0)), x=alt.X("N:Q", title="Reqs")), 200)
         U.table(reqs, hide_index=True, use_container_width=True, height=300, column_config=U.fmt_df(reqs, ["BASE_SALARY_USD", "LOADED_ANNUAL_USD"]))
         T.note("Open reqs come from PLAN.HC_OPEN_REQS (planned starts in FY2028); their cost is in the working forecast, not in FY2027 actuals.")
 with t[3]:
@@ -89,7 +91,7 @@ with t[3]:
         d["Actual attrition"] = d["Leavers"] / d["Headcount"]; d = d.rename(columns={"ANNUAL_ATTRITION_PCT": "Assumed attrition"})
         U.table(d, hide_index=True, use_container_width=True, column_config={"Actual attrition": st.column_config.NumberColumn(format="percent"), "Assumed attrition": st.column_config.NumberColumn(format="percent")})
         r = lv_fy.groupby("REASON").size().rename("N").reset_index()
-        T.show_chart(alt.Chart(r).mark_bar().encode(y=alt.Y("REASON:N", sort="-x", title=None), x=alt.X("N:Q", title="Leavers")), 220)
+        T.show_chart(alt.Chart(r).mark_bar().encode(y=alt.Y("REASON:N", sort="-x", title=None, axis=alt.Axis(labelLimit=0, labelOverlap=False)), x=alt.X("N:Q", title="Leavers")), 220)
         U.table(lv_fy, hide_index=True, use_container_width=True, height=260)
         T.note("Leavers are former employees outside the active roster. Their pay is already inside the GL payroll totals, so the roster-to-GL tie-out is unchanged.")
 with t[4]:
@@ -143,10 +145,10 @@ with t[4]:
                     qq += qc[qc["PLANNED_START_MONTH"] <= me]["LOADED"].sum() / 12 * fac
             model = hm[(hm["PERIOD"].isin(months)) & (hm["VERSION"] == ("WORKING_FORECAST" if fut else "ACTUAL"))]["PEOPLE_COST_USD"].sum()
             glv = gl[gl["PERIOD"].isin(months)]["GL_USD"].sum() if (not fut and not gl.empty) else None
-            rows_.append({"Period": label, "Roster cost": rr, "Requisition cost": qq, "Roster + reqs": rr + qq, "People-cost model": model,
-                          "Gap vs model": rr + qq - model, "GL people cost": glv, "Gap vs GL": (glv - (rr + qq)) if glv is not None else None})
+            rows_.append({"Period": label, "Calculated from roster": rr, "Open requisitions": qq, "Roster + requisitions": rr + qq, "Workforce plan": model,
+                          "Gap vs workforce plan": rr + qq - model, "GL actuals": glv, "GL actuals minus calculated": (glv - (rr + qq)) if glv is not None else None})
         tie = pd.DataFrame(rows_)
-        T.card_title("Tie-out: roster + requisition cost vs people cost and GL ($K)")
+        T.card_title("Calculated personnel cost vs. GL actuals ($K)")
         show_ = tie.copy()
         for c_ in show_.columns[1:]:
             show_[c_] = show_[c_].map(lambda v: "–" if v is None or pd.isna(v) else ("$0.0K" if round(float(v) / 1000.0, 1) == 0 else T.fmt_num(v, "$K", 1)))
@@ -154,5 +156,5 @@ with t[4]:
             T.wrapped_table(show_)
         else:
             T.scroll_table(show_, height=220)
-        T.note("Roster and requisition cost = annual loaded cost / 12 per month, times the model's salary-year factor 1.035^(2026 - calendar year), summed over the people employed at each month end. "
-               "Requisitions count from Feb 2027 (FY2028 forecast) only. GL people cost = accounts 6000, 5100 and 5200; it exists for actuals only, and differs from the roster by monthly accrual true-ups.")
+        T.note("Calculated from roster and open-req cost = annual loaded cost / 12 per month, times the salary-year factor 1.035^(calendar year − 2026), summed over the people employed at each month end. "
+               "Open reqs count from Feb 2027 (FY2028 forecast) only. GL actuals = accounts 6000, 5100 and 5200; they exist for actuals only, and differ from the calculated cost by monthly accrual true-ups.")

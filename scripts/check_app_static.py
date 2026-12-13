@@ -107,7 +107,7 @@ check(funcs == reg and funcs, "fpa_app.py: every page_* function is registered i
 sysf = sorted(os.path.basename(p) for p in glob.glob(os.path.join(ROOT, "streamlit", "sys_pages", "*.py")) if not os.path.basename(p).startswith("_"))
 sysreg = set(re.findall(r'_sp\("([\w.]+\.py)"', app))
 check(set(sysf) == sysreg, "fpa_app.py: every sys_pages file is registered in nav (%d of %d)" % (len(sysreg & set(sysf)), len(sysf)))
-check('glob.glob(os.path.join(_here, "ops_pages", "*.py"))' in app and 'nav["Accounting"] = [st.Page(os.path.relpath(p, _here)) for p in ops' in app,
+check('glob.glob(os.path.join(_here, "ops_pages", "*.py"))' in app and re.search(r'nav\["Accounting"\] = \[st\.Page\(os\.path\.relpath\(p, _here\)[^\n]*\n?[^\n]*for p in ops', app) is not None,
       "fpa_app.py: every ops_pages file is registered in nav through the glob")
 pagefiles = [p for p in app_files if os.sep + "sys_pages" + os.sep in p or os.sep + "ops_pages" + os.sep in p]
 offenders = [os.path.relpath(p, ROOT) for p in pagefiles if re.search(r"st\.(set_page_config|navigation)\(", open(p, encoding="utf-8").read())]

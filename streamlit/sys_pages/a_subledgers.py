@@ -26,13 +26,13 @@ with t[1]:
     snap = T.run_query("SELECT SUM(prepaid_balance_usd) AS d, SUM(remaining_commit_usd) AS r FROM FPA_LAB.CORE.FCT_CAPACITY_BALANCES")
     if not r.empty:
         last = r.iloc[-1]
-        T.kpi_tiles([{"label": "Closing RPO", "value": T.fmt_num(last["CLOSING_RPO_USD"], "$K")}, {"label": "Current RPO (cRPO)", "value": T.fmt_num(last["CRPO_USD"], "$K"), "delta": "%s of RPO" % T.fmt_pct(last["CRPO_USD"] / last["CLOSING_RPO_USD"], 0)},
-                     {"label": "New bookings (range)", "value": T.fmt_num(r["NEW_BOOKINGS_USD"].sum(), "$K")}, {"label": "Consumed (range)", "value": T.fmt_num(r["CONSUMED_USD"].sum(), "$K")},
-                     {"label": "RPO vs billing snapshot", "value": T.fmt_num(last["CLOSING_RPO_USD"] - snap["R"].iloc[0], "$K", 3) if str(last["PERIOD"])[:7] == "2027-01" else "n/a (range ends before Jan 2027)"}])
+        T.kpi_tiles([{"label": "Closing RPO", "value": T.fmt_num(last["CLOSING_RPO_USD"], "$K")}, {"label": "Current RPO", "value": T.fmt_num(last["CRPO_USD"], "$K"), "delta": "%s of RPO" % T.fmt_pct(last["CRPO_USD"] / last["CLOSING_RPO_USD"], 0)},
+                     {"label": "New bookings (selected period)", "value": T.fmt_num(r["NEW_BOOKINGS_USD"].sum(), "$K")}, {"label": "Consumed (selected period)", "value": T.fmt_num(r["CONSUMED_USD"].sum(), "$K")},
+                     {"label": "RPO vs billing snapshot", "value": T.fmt_num(last["CLOSING_RPO_USD"] - snap["R"].iloc[0], "$K", 3) if str(last["PERIOD"])[:7] == "2027-01" else "Not available (selected period ends before Jan 2027)"}])
         m = r.melt("PERIOD", ["CLOSING_RPO_USD", "CRPO_USD"]); m["VALUE"] = m["value"] / 1e3
         T.show_chart(alt.Chart(m).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")), color=alt.Color("variable:N", title=None)), 240)
         U.table(r, hide_index=True, use_container_width=True, height=280, column_config=U.fmt_df(r, [c for c in r.columns if c.endswith("_USD")]))
-        T.note("Opening + new bookings - consumption + adjustments (expansions, amendments, rollover, expiries) = closing. January 2027 closes at the billing-system snapshot (CORE.V_RPO_SNAPSHOT); deferred revenue on the previous tab closes at the snapshot prepaid balance. cRPO uses the snapshot ratio in every month.")
+        T.note("Opening + new bookings - consumption + adjustments (expansions, amendments, rollover, expiries) = closing. January 2027 closes at the billing-system snapshot (CORE.V_RPO_SNAPSHOT); deferred revenue on the previous tab closes at the snapshot prepaid balance. Current RPO uses the snapshot ratio in every month.")
 with t[2]:
     ls = T.run_query("SELECT l.lease_id, l.entity_id, l.location, l.commencement_date, l.term_months, l.monthly_payment_usd, l.discount_rate, l.classification, s.period, s.payment_usd, s.interest_usd, s.principal_usd, s.liability_end_usd, s.rou_end_usd, s.lease_cost_usd FROM FPA_LAB.ACCT.LEASES l JOIN FPA_LAB.ACCT.LEASE_SCHEDULE s ON s.lease_id = l.lease_id WHERE s.period = ?", [f["end"]])
     U.table(ls, hide_index=True, use_container_width=True)

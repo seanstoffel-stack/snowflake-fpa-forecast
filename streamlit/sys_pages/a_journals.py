@@ -8,7 +8,7 @@ user = U.acting_user()
 h = T.run_query("SELECT je_id, period, je_type, source, offset_account_id, status, prepared_by, approved_by, reversal_of, auto_reverse, description FROM FPA_LAB.ACCT.JE_HEADER WHERE period BETWEEN ? AND ? OR status <> 'POSTED' ORDER BY period DESC, je_id", [f["start"], f["end"]])
 if h.empty: T.empty_state(); st.stop()
 pend = h[h["STATUS"] == "PENDING_APPROVAL"]
-T.kpi_tiles([{"label": "JEs in range", "value": T.fmt_count(len(h))}, {"label": "Manual JEs", "value": T.fmt_count((h["JE_TYPE"] == "MANUAL").sum())},
+T.kpi_tiles([{"label": "JEs (selected period)", "value": T.fmt_count(len(h))}, {"label": "Manual JEs", "value": T.fmt_count((h["JE_TYPE"] == "MANUAL").sum())},
              {"label": "Pending approval", "value": T.fmt_count(len(pend)), "good": len(pend) == 0},
              {"label": "Auto-reversals", "value": T.fmt_count(h["REVERSAL_OF"].notna().sum())}])
 t1, t2, t3 = st.tabs(["Approval queue", "JE register & lines", "Accrual reversals"])
