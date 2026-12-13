@@ -656,19 +656,31 @@ def page_opex():
     cols = ordered_cols(d, f.grain)
     if not need(d):
         return
-    by = st.radio("Rows", ["Account", "Department"], horizontal=True, key="opex_rows",
-                  help="Account lists every expense account for the department picked in the Department filter at the top (all departments by default). Department lists one row per department.")
-    key = "ACCOUNT_NAME" if by == "Account" else "DEPT_ID"
-    piv = d.pivot_table(index=key, columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
-    if by == "Account":
-        order = d.groupby("ACCOUNT_NAME")["SORT_ORDER"].min().sort_values().index if "SORT_ORDER" in d else piv.index
-        keys = [k for k in order if k in piv.index]
-        label = {k: k for k in keys}
+    by = st.radio("Rows", ["Account tree", "Department"], horizontal=True, key="opex_rows",
+                  help="Account tree groups accounts under categories such as Payroll; open a category to see its accounts. "
+                       "It covers the department picked in the Department filter at the top (all departments by default). Department lists one row per department.")
+    d = split_payroll(d)
+    if by == "Account tree":
+        d["_cat"] = d["ACCOUNT_ID"].astype(str).map(lambda a: OPEX_CATEGORY.get(a[:4], "Other"))
+        cats = [c for c in OPEX_CATEGORY_ORDER if c in set(d["_cat"])] + sorted(set(d["_cat"]) - set(OPEX_CATEGORY_ORDER))
+        oc = st.columns([1, 3])
+        expand_all = oc[0].toggle("Expand all", value=False, key="opex_expand_all")
+        opened = cats if expand_all else oc[1].multiselect("Open categories", cats, default=[], key="opex_open", placeholder="Pick categories to open")
+        catpiv = d.pivot_table(index="_cat", columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
+        accpiv = d.pivot_table(index=["_cat", "ACCOUNT_NAME"], columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
+        order = d.groupby("ACCOUNT_NAME")["_sort"].min()
+        rows = []
+        for c in cats:
+            rows.append(dict(Line=("▾ " if c in opened else "▸ ") + c, _key=("cat", c), _lvl=0, _style="sub", **catpiv.loc[c].to_dict()))
+            if c in opened:
+                for acc in sorted(accpiv.loc[c].index, key=lambda x: order.get(x, 0)):
+                    rows.append(dict(Line=acc, _key=("acc", acc), _lvl=1, _style="", **accpiv.loc[(c, acc)].to_dict()))
+        piv_total = catpiv.sum()
     else:
-        keys = [k for k in T.DEPT_NAMES if k in piv.index]
-        label = {k: T.DEPT_NAMES[k] for k in keys}
-    rows = [dict(Line=label[k], _key=k, _lvl=0, _style="", **piv.loc[k].to_dict()) for k in keys]
-    rows.append(dict(Line="Total" if not f.dept else "Total, " + T.DEPT_NAMES.get(f.dept, f.dept), _key=None, _lvl=0, _style="tot", **piv.sum().to_dict()))
+        piv = d.pivot_table(index="DEPT_ID", columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
+        rows = [dict(Line=T.DEPT_NAMES[k], _key=("dept", k), _lvl=0, _style="", **piv.loc[k].to_dict()) for k in T.DEPT_NAMES if k in piv.index]
+        piv_total = piv.sum()
+    rows.append(dict(Line="Total" if not f.dept else "Total, " + T.DEPT_NAMES.get(f.dept, f.dept), _key=None, _lvl=0, _style="tot", **piv_total.to_dict()))
     out = pd.DataFrame(rows)
     show = list(cols)
     if f.grain != "Year":
@@ -681,22 +693,63 @@ def page_opex():
                 b = b[b["DEPT_ID"] == f.dept]
             if f.basis == "NON_GAAP":
                 b = b[b["ADJ_TYPE"].isna()]
+            b = split_payroll(b)
             # fav/(unfav) is the effect on income, signed by each account's favorable_when (ADM.ACCOUNT_TYPES)
-            d, b = (fr.assign(_S=fr["AMOUNT_USD"] * fr["FAVORABLE_WHEN"].map(T.fav_sign)) for fr in (d, b))
-            sa, bsa, ba = d.groupby(key)["_S"].sum(), b.groupby(key)["_S"].sum(), b.groupby(key)["AMOUNT_USD"].sum()
+            d, b = (fr.assign(_S=fr["AMOUNT_USD"] * fr["FAVORABLE_WHEN"].map(T.fav_sign),
+                              _cat=fr["ACCOUNT_ID"].astype(str).map(lambda a: OPEX_CATEGORY.get(a[:4], "Other"))) for fr in (d, b))
+            keycol = {"cat": "_cat", "acc": "ACCOUNT_NAME", "dept": "DEPT_ID"}
             bud, var = [], []
             for r in rows:
                 if r["_style"] == "tot":
-                    bud.append(ba.sum()); var.append(T.foot_var(sa.sum(), bsa.sum()))
+                    bud.append(b["AMOUNT_USD"].sum()); var.append(T.foot_var(d["_S"].sum(), b["_S"].sum()))
                 else:
-                    bud.append(ba.get(r["_key"], 0.0)); var.append(T.foot_var(sa.get(r["_key"], 0.0), bsa.get(r["_key"], 0.0)))
+                    kind, k = r["_key"]
+                    md, mb = d[keycol[kind]] == k, b[keycol[kind]] == k
+                    bud.append(b.loc[mb, "AMOUNT_USD"].sum()); var.append(T.foot_var(d.loc[md, "_S"].sum(), b.loc[mb, "_S"].sum()))
             out["Budget FY2027"] = bud
             out["Var (fav/(unfav))"] = var
             show += ["Budget FY2027", "Var (fav/(unfav))"]
     T.render_grid(out.drop(columns="_key").assign(_fmt="money"), "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
-                  total_cols=[c for c in show if c.startswith("Total") or c.startswith("Budget")])
-    T.note("Showing %s. Pick a department in the Department filter at the top to see its accounts, or switch Rows to Department to compare departments." % (
-        T.DEPT_NAMES.get(f.dept, f.dept) if f.dept else "all departments"))
+                  total_cols=[c for c in show if c.startswith("Total") or c.startswith("Budget")], max_height=1600)
+    split_note = ("Salaries, bonus and benefits split GL account 6000 by each department's roster pay mix (base salary, bonus target, benefits load); "
+                  "the three lines add back to the account. ") if (d["ACCOUNT_NAME"] == "Salaries").any() else ""
+    T.note("Showing %s. %sPick a department in the Department filter at the top, or switch Rows to Department to compare departments." % (
+        T.DEPT_NAMES.get(f.dept, f.dept) if f.dept else "all departments", split_note))
+
+
+# Expense categories for the Opex account tree (by GL account number)
+OPEX_CATEGORY = {"6000": "Payroll and benefits", "6600": "Payroll and benefits", "6050": "Payroll and benefits",
+                 "5100": "Payroll and benefits", "5200": "Payroll and benefits",
+                 "6100": "Technology and cloud", "6700": "Technology and cloud", "5000": "Technology and cloud", "5010": "Technology and cloud",
+                 "5020": "Technology and cloud", "5030": "Technology and cloud",
+                 "6200": "Marketing", "6300": "Travel and entertainment", "6400": "Facilities", "6500": "Professional fees",
+                 "6800": "Non-cash and one-time", "5300": "Non-cash and one-time", "7100": "Non-cash and one-time", "7200": "Non-cash and one-time",
+                 "7300": "Non-cash and one-time"}
+OPEX_CATEGORY_ORDER = ["Payroll and benefits", "Technology and cloud", "Marketing", "Travel and entertainment", "Facilities", "Professional fees",
+                       "Non-cash and one-time"]
+
+
+def split_payroll(d: pd.DataFrame) -> pd.DataFrame:
+    """Split GL account 6000 (salaries and benefits) into salaries, bonus and benefits by each department's roster pay mix.
+    Leaves the rows as they are when pay is masked for the role. Adds _sort for ordering accounts."""
+    d = d.copy()
+    d["_sort"] = d["SORT_ORDER"] if "SORT_ORDER" in d else 0
+    is_pay = d["ACCOUNT_ID"].astype(str) == "6000"
+    ro = Q.roster()
+    if not is_pay.any() or ro.empty or ro["BASE_SALARY_USD"].isna().all():
+        return d
+    ro = ro.dropna(subset=["BASE_SALARY_USD"])
+    base = ro["BASE_SALARY_USD"].astype(float); bon = base * ro["BONUS_TARGET_PCT"].astype(float)
+    ben = (base + bon) * ro["BENEFITS_LOAD_PCT"].astype(float)
+    mix = pd.DataFrame({"DEPT_ID": ro["DEPT_ID"], "s": base, "b": bon, "n": ben}).groupby("DEPT_ID").sum()
+    allmix = mix.sum()
+    mix = mix.div(mix.sum(axis=1), axis=0); allmix = allmix / allmix.sum()
+    pay = d[is_pay]
+    parts = []
+    for col, name, off in (("s", "Salaries", 0.0), ("b", "Bonus", 0.1), ("n", "Benefits and payroll taxes", 0.2)):
+        w = pay["DEPT_ID"].map(mix[col]).fillna(allmix[col])
+        parts.append(pay.assign(ACCOUNT_NAME=name, AMOUNT_USD=pay["AMOUNT_USD"] * w, _sort=pay["_sort"] + off))
+    return pd.concat([d[~is_pay]] + parts, ignore_index=True)
 
 
 def page_headcount():

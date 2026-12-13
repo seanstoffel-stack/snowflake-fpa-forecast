@@ -22,21 +22,25 @@ T.kpi_tiles([{"label": "Cloud spend (range)", "value": T.fmt_num(tot, "$K")},
              {"label": "Gross-margin impact", "value": "%.1f pts" % (100 * cogs_cloud / r_tot if r_tot else 0), "delta": "cloud cost / product revenue"},
              {"label": "AWS share", "value": T.fmt_pct(cs.loc[cs["VENDOR"] == "AWS", "AMOUNT_USD"].sum() / tot if tot else 0)}])
 vendors = sorted(cs["VENDOR"].dropna().unique())
-vc = st.columns([1, 1, 2])
+vc = st.columns([1, 2])
 vend = vc[0].selectbox("Vendor", ["All vendors (consolidated)"] + vendors, key="cl_vendor")
-split = vc[1].toggle("Split charts by vendor", value=False, key="cl_split")
+view = vc[1].radio("View by", ["Total", "Vendor", "Cost category"], horizontal=True, key="cl_view",
+                   help="Total is one consolidated bar per period. Vendor and Cost category break the same spend down.")
 if vend != "All vendors (consolidated)":
     cs = cs[cs["VENDOR"] == vend]
+split = view == "Vendor"
+bycol = {"Total": None, "Vendor": "VENDOR", "Cost category": "CATEGORY"}[view]
 c1, c2 = st.columns([3, 2])
 with c1:
-    T.card_title("Cloud spend%s" % (" by vendor" if split else (", " + vend if vend != "All vendors (consolidated)" else ", all vendors")))
-    keys = ["COL", "VENDOR"] if split else ["COL"]
+    T.card_title("Cloud spend%s%s" % ("" if vend == "All vendors (consolidated)" else ", " + vend, "" if not bycol else " by " + view.lower()))
+    keys = ["COL"] + ([bycol] if bycol else [])
     g = cs.dropna(subset=["COL"]).groupby(keys)["AMOUNT_USD"].sum().reset_index()
     g["VALUE"] = g["AMOUNT_USD"] / 1e3
     enc = dict(x=alt.X("COL:N", title=None, sort=None), y=alt.Y("VALUE:Q", title="$K", axis=alt.Axis(format="$,.0f")),
                tooltip=keys + [alt.Tooltip("VALUE:Q", format=",.0f", title="$K")])
-    if split: enc["color"] = alt.Color("VENDOR:N", title=None)
-    T.show_chart(alt.Chart(g).mark_bar(**({} if split else {"color": T.PALETTE[0]})).encode(**enc), 260)
+    if bycol: enc["color"] = alt.Color("%s:N" % bycol, title=None, scale=alt.Scale(range=T.PALETTE + ["#B5C0C9", "#3E6E8E", "#E7C36A", "#9CC5A1"]),
+                                       legend=alt.Legend(orient="right") if bycol == "CATEGORY" else alt.Legend(orient="top"))
+    T.show_chart(alt.Chart(g).mark_bar(**({} if bycol else {"color": T.PALETTE[0]})).encode(**enc), 300 if view == "Cost category" else 260)
 with c2:
     T.card_title("Unit cost: compute, $K per 1,000 instance-hours (monthly, trailing history)")
     uh = hist if vend == "All vendors (consolidated)" else hist[hist["VENDOR"] == vend]
@@ -48,9 +52,14 @@ with c2:
     T.show_chart(alt.Chart(u).mark_line(strokeWidth=2).encode(x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")),
                                                               y=alt.Y("RATE:Q", title="$K per 1,000 instance-hours", scale=alt.Scale(domain=[round(lo * .95, 2), round(hi * 1.03, 2)], zero=False), axis=alt.Axis(format="$.2f")),
                                                               color=alt.Color("VENDOR:N", title=None), tooltip=["VENDOR", alt.Tooltip("PERIOD:T", format="%Y-%m-%d"), alt.Tooltip("RATE:Q", format="$.3f")]), 260)
-T.card_title("Spend by category%s (select a row to see the usage lines)" % ("" if vend == "All vendors (consolidated)" else ", " + vend))
 cs["ACCOUNT"] = cs["ACCOUNT_ID"].astype(str) + " " + cs["DEPT_ID"]
-node, col = U.explorer(cs.dropna(subset=["COL"]), ["CATEGORY", "VENDOR", "ACCOUNT"] if vend == "All vendors (consolidated)" else ["CATEGORY", "ACCOUNT"], "COL", "AMOUNT_USD", "cl", depth_default=0)
+if view == "Vendor" and vend == "All vendors (consolidated)":
+    lv_, ttl = ["VENDOR", "CATEGORY", "ACCOUNT"], "Spend by vendor"
+else:
+    lv_ = ["CATEGORY", "VENDOR", "ACCOUNT"] if vend == "All vendors (consolidated)" else ["CATEGORY", "ACCOUNT"]
+    ttl = "Spend by cost category"
+T.card_title("%s%s (select a row to see the usage lines)" % (ttl, "" if vend == "All vendors (consolidated)" else ", " + vend))
+node, col = U.explorer(cs.dropna(subset=["COL"]), lv_, "COL", "AMOUNT_USD", "cl_" + lv_[0].lower(), depth_default=0)
 if node:
     m = pd.Series(True, index=cs.index)
     for k, val in node.items():

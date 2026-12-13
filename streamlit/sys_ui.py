@@ -136,7 +136,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
     if comment_keys is not None:
         t["💬"] = ["●" if any(k in comment_keys for k in [str(r[l]).split(" ")[0] for l in levels[:r["_lv"] + 1]]) else "" for _, r in t.iterrows()]
     div = 1 if unit == "count" else 1e3          # $K only (count = head counts)
-    show = t[["Line"] + (["💬"] if comment_keys is not None else []) + cols + ["Total"] + (["Compare", "Variance"] + (["Direction"] if fav else []) if "Compare" in t else [])].copy()
+    show = t[["Line"] + (["💬"] if comment_keys is not None else []) + cols + (["Total"] if len(cols) > 1 else []) + (["Compare", "Variance"] + (["Direction"] if fav else []) if "Compare" in t else [])].copy()
     for c in cols + ["Total", "Compare", "Variance"]:
         if c in show: show[c] = show[c] / div
     for c in cols + ["Total", "Compare", "Variance"]:
@@ -148,11 +148,11 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         # Phone: the dataframe gave the wide "Line" column the whole screen, hiding every number. Show a wrapping HTML table instead and pick the drill row below.
         T.scroll_table(show, height=520)
         st.caption("Rows are rollup subtotals of the rows beneath them. Scroll sideways inside the table to see every column. Pick a row below to see its transactions and any stored comments.")
-        pick = st.selectbox("Drill into a row (transactions)", ["(none)"] + list(dict.fromkeys(show["Line"].astype(str).str.strip())), key=key + "_pick")
+        pick = st.selectbox("Drill into a row", ["(none)"] + list(dict.fromkeys(show["Line"].astype(str).str.strip())), key=key + "_pick")
         if pick == "(none)":
             return None, None
         r = t.iloc[list(show["Line"].astype(str).str.strip()).index(pick)]
-        colpick = st.selectbox("Drill column", ["Total"] + cols, key=key + "_c")
+        colpick = st.selectbox("Drill column", ["Total"] + cols, key=key + "_c") if len(cols) > 1 else "Total"
         cell = r["Total"] if colpick == "Total" else r[colpick]
         node = {l: r[l] for l in levels[:r["_lv"] + 1]}
         node["_cell"] = float(cell)
@@ -165,7 +165,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         return None, None
     r = t.iloc[sel[0]]
     node = {l: r[l] for l in levels[:r["_lv"] + 1]}
-    colpick = st.selectbox("Drill column", ["Total"] + cols, key=key + "_c")
+    colpick = st.selectbox("Drill column", ["Total"] + cols, key=key + "_c") if len(cols) > 1 else "Total"
     cell = r["Total"] if colpick == "Total" else r[colpick]
     node["_cell"] = float(cell)
     return node, colpick
