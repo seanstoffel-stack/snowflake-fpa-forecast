@@ -656,14 +656,19 @@ def page_opex():
     cols = ordered_cols(d, f.grain)
     if not need(d):
         return
-    piv = d.pivot_table(index=["DEPT_ID", "ACCOUNT_NAME"], columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
-    rows = []
-    for dept in [x for x in T.DEPT_NAMES if x in piv.index.get_level_values(0)]:
-        sub = piv.loc[dept]
-        rows.append(dict(Line=T.DEPT_NAMES[dept], _lvl=0, _style="sub", **sub.sum().to_dict()))
-        for a, vals in sub.iterrows():
-            rows.append(dict(Line=a, _lvl=1, _style="", **vals.to_dict()))
-    rows.append(dict(Line="Total", _lvl=0, _style="tot", **piv.sum().to_dict()))
+    by = st.radio("Rows", ["Account", "Department"], horizontal=True, key="opex_rows",
+                  help="Account lists every expense account for the department picked in the Department filter at the top (all departments by default). Department lists one row per department.")
+    key = "ACCOUNT_NAME" if by == "Account" else "DEPT_ID"
+    piv = d.pivot_table(index=key, columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
+    if by == "Account":
+        order = d.groupby("ACCOUNT_NAME")["SORT_ORDER"].min().sort_values().index if "SORT_ORDER" in d else piv.index
+        keys = [k for k in order if k in piv.index]
+        label = {k: k for k in keys}
+    else:
+        keys = [k for k in T.DEPT_NAMES if k in piv.index]
+        label = {k: T.DEPT_NAMES[k] for k in keys}
+    rows = [dict(Line=label[k], _key=k, _lvl=0, _style="", **piv.loc[k].to_dict()) for k in keys]
+    rows.append(dict(Line="Total" if not f.dept else "Total, " + T.DEPT_NAMES.get(f.dept, f.dept), _key=None, _lvl=0, _style="tot", **piv.sum().to_dict()))
     out = pd.DataFrame(rows)
     show = list(cols)
     if f.grain != "Year":
@@ -678,24 +683,20 @@ def page_opex():
                 b = b[b["ADJ_TYPE"].isna()]
             # fav/(unfav) is the effect on income, signed by each account's favorable_when (ADM.ACCOUNT_TYPES)
             d, b = (fr.assign(_S=fr["AMOUNT_USD"] * fr["FAVORABLE_WHEN"].map(T.fav_sign)) for fr in (d, b))
-            sd, sa = d.groupby("DEPT_ID")["_S"].sum(), d.groupby(["DEPT_ID", "ACCOUNT_NAME"])["_S"].sum()
-            bsd, bsa = b.groupby("DEPT_ID")["_S"].sum(), b.groupby(["DEPT_ID", "ACCOUNT_NAME"])["_S"].sum()
-            bd = b.groupby("DEPT_ID")["AMOUNT_USD"].sum()
-            ba = b.groupby(["DEPT_ID", "ACCOUNT_NAME"])["AMOUNT_USD"].sum()
-            bud, var, cur = [], [], None
+            sa, bsa, ba = d.groupby(key)["_S"].sum(), b.groupby(key)["_S"].sum(), b.groupby(key)["AMOUNT_USD"].sum()
+            bud, var = [], []
             for r in rows:
-                if r["_style"] == "sub":
-                    cur = [k for k, v_ in T.DEPT_NAMES.items() if v_ == r["Line"]][0]
-                    bud.append(bd.get(cur, 0.0)); var.append(T.foot_var(sd.get(cur, 0.0), bsd.get(cur, 0.0)))
-                elif r["_style"] == "tot":
-                    bud.append(bd.sum()); var.append(T.foot_var(sd.sum(), bsd.sum()))
+                if r["_style"] == "tot":
+                    bud.append(ba.sum()); var.append(T.foot_var(sa.sum(), bsa.sum()))
                 else:
-                    bud.append(ba.get((cur, r["Line"]), 0.0)); var.append(T.foot_var(sa.get((cur, r["Line"]), 0.0), bsa.get((cur, r["Line"]), 0.0)))
+                    bud.append(ba.get(r["_key"], 0.0)); var.append(T.foot_var(sa.get(r["_key"], 0.0), bsa.get(r["_key"], 0.0)))
             out["Budget FY2027"] = bud
             out["Var (fav/(unfav))"] = var
             show += ["Budget FY2027", "Var (fav/(unfav))"]
-    T.render_grid(out.assign(_fmt="money"), "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
+    T.render_grid(out.drop(columns="_key").assign(_fmt="money"), "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
                   total_cols=[c for c in show if c.startswith("Total") or c.startswith("Budget")])
+    T.note("Showing %s. Pick a department in the Department filter at the top to see its accounts, or switch Rows to Department to compare departments." % (
+        T.DEPT_NAMES.get(f.dept, f.dept) if f.dept else "all departments"))
 
 
 def page_headcount():
