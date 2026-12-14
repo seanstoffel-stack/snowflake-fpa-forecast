@@ -105,25 +105,28 @@ def ordered_cols(df: pd.DataFrame, grain: str) -> list:
     return list(tmp.index)
 
 
-def statement(df: pd.DataFrame, cols: list, with_accounts: bool, unit_total: bool = True) -> pd.DataFrame:
-    """P&L statement rows (label, level, style, fmt) x period columns, from a long frame with a _c column."""
+def statement(df: pd.DataFrame, cols: list, with_accounts: bool, unit_total: bool = True, open_lines=None, arrows: bool = False) -> pd.DataFrame:
+    """P&L statement rows (label, level, style, fmt) x period columns, from a long frame with a _c column.
+    open_lines: statement lines whose accounts are shown even when with_accounts is off. arrows: prefix lines that have
+    accounts with ▸ (closed) or ▾ (open); _node names the line so a click can open or close it."""
     piv = df.pivot_table(index=["PNL_LINE", "ACCOUNT"], columns="_c", values="AMOUNT", aggfunc="sum", fill_value=0.0)
     piv = piv.reindex(columns=cols, fill_value=0.0)
     line = piv.groupby(level=0).sum().reindex(LINE_ORDER, fill_value=0.0)
     out = []
 
-    def add(label, vals, lvl=0, style="", fmt="money"):
-        out.append(dict(Line=label, _lvl=lvl, _style=style, _fmt=fmt, **{c: vals.get(c, 0.0) for c in cols}))
+    def add(label, vals, lvl=0, style="", fmt="money", node=None):
+        out.append(dict(Line=label, _lvl=lvl, _style=style, _fmt=fmt, _node=node, **{c: vals.get(c, 0.0) for c in cols}))
 
     def lines(names, lvl=1):
         for n in names:
-            add(n, line.loc[n], lvl, "")
-            if with_accounts and n in piv.index.get_level_values(0):
-                sub = piv.loc[n]
-                if len(sub) > 1 or sub.index[0] != n:
-                    for acct, vals in sub.iterrows():
-                        if abs(vals).sum() > 0.5:
-                            add(acct, vals, lvl + 1, "")
+            sub = piv.loc[n] if n in piv.index.get_level_values(0) else None
+            has_kids = sub is not None and (len(sub) > 1 or sub.index[0] != n)
+            opened = has_kids and (with_accounts or (open_lines is not None and n in open_lines))
+            add((("▾ " if opened else "▸ ") + n) if arrows and has_kids else n, line.loc[n], lvl, "", node=n if has_kids else None)
+            if opened:
+                for acct, vals in sub.iterrows():
+                    if abs(vals).sum() > 0.5:
+                        add(acct, vals, lvl + 1, "")
 
     rev = line.loc[["Product revenue", "Professional services revenue"]].sum()
     cor = line.loc[["Cost of product revenue", "Cost of professional services"]].sum()
@@ -301,6 +304,43 @@ def page_dashboard():
     T.note(T.as_of())
 
 
+def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str = "$K", max_height: int = 1400) -> None:
+    """A statement-style table where clicking a row that has a _node (a ▸/▾ line) calls on_node(node).
+    Rows keep their formats (_fmt money/pct, _style hdr/sub/tot) and indent (_lvl)."""
+    ss = st.session_state
+    nodes = list(out["_node"]) if "_node" in out else [None] * len(out)
+    tkey = "%s_g%d" % (key, ss.get(key + "_gn", 0))
+
+    def _click():
+        ev = ss.get(tkey)
+        sel = ev["selection"] if ev else {}
+        rows = list(sel.get("rows", [])) + [c[0] for c in sel.get("cells", [])]
+        nd = nodes[rows[0]] if rows and rows[0] < len(nodes) else None
+        if nd:
+            on_node(nd)
+        ss[key + "_gn"] = ss.get(key + "_gn", 0) + 1   # new table key: clears the highlight so every click registers
+
+    out = out.reset_index(drop=True)
+    disp = out[["Line"] + list(show)].copy()
+    disp["Line"] = [("\u00a0" * 4 * int(lv)) + str(x) for x, lv in zip(disp["Line"], out["_lvl"])]
+    style = out["_style"].fillna("") if "_style" in out else pd.Series("", index=out.index)
+    fmt = out["_fmt"].fillna("money") if "_fmt" in out else pd.Series("money", index=out.index)
+    sty = disp.style
+    for kind, fn in (("money", lambda v: T.fmt_num(v)), ("pct", lambda v: T.fmt_pct(v)), ("count", lambda v: T.fmt_count(v, 0))):
+        idx = [i for i in out.index if fmt[i] == kind and style[i] != "hdr"]
+        if idx:
+            sty = sty.format(fn, subset=pd.IndexSlice[idx, list(show)])
+    hdr = [i for i in out.index if style[i] == "hdr"]
+    if hdr:
+        sty = sty.format(lambda v: "", subset=pd.IndexSlice[hdr, list(show)])
+    shade = {"hdr": "font-weight: 700; color: #11365F", "sub": "background-color: #EEF3F8; font-weight: 600",
+             "tot": "background-color: #DDE6F0; font-weight: 700", "pct": "font-style: italic; color: #5B6B7F"}
+    sty = sty.apply(lambda r: [shade.get(style[r.name], "")] * len(r), axis=1)
+    cfg = {"Line": st.column_config.TextColumn("Line (%s)" % unit_label, width="large")}
+    st.dataframe(sty, hide_index=True, use_container_width=True, column_config=cfg, on_select=_click,
+                 selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(disp), max_height))
+
+
 def page_pnl():
     f = T.get_filters()
     T.page_header("Income statement", "Reports", ctx(f))
@@ -311,22 +351,41 @@ def page_pnl():
         df = df[df["DEPT_ID"] == f.dept]
     elif f.dept:
         T.note("Department detail is available for Actual and Budget; the forecast is planned by function.")
-    show_accts = st.toggle("Show account detail", value=False)   # opens at the summary line level; the user turns detail on
+    # Opens at the summary line level. Click a ▸ line to show its accounts, or turn on Show account detail for all of them.
+    ss = st.session_state
+    ss.setdefault("pnl_open", [])
+    ss.setdefault("pnl_all", False)
+    show_accts = st.toggle("Show account detail", key="pnl_all", help="Shows the accounts under every line. Or click a ▸ line to open just that one.")
+    clickable = not T.is_phone()
+    open_lines = set(ss["pnl_open"])
+
+    def _toggle_line(n):
+        allnodes = ss.get("pnl_nodes", [])
+        cur = set(allnodes) if ss.get("pnl_all") else set(ss.get("pnl_open", []))
+        cur ^= {n}
+        ss["pnl_all"] = False
+        ss["pnl_open"] = sorted(cur)
+
     df = period_scope(df, f)
     if f.basis == "BOTH":
         df = df.assign(_c="")
-        g = statement(df.assign(_c="GAAP"), ["GAAP"], show_accts)
-        n = statement(apply_basis(df, "NON_GAAP").assign(_c="Non-GAAP"), ["Non-GAAP"], show_accts)
+        g = statement(df.assign(_c="GAAP"), ["GAAP"], show_accts, open_lines=open_lines, arrows=clickable)
+        n = statement(apply_basis(df, "NON_GAAP").assign(_c="Non-GAAP"), ["Non-GAAP"], show_accts, open_lines=open_lines, arrows=clickable)
         m = g.merge(n[["Line", "_lvl", "Non-GAAP"]].drop_duplicates(["Line", "_lvl"]), on=["Line", "_lvl"], how="left")
         m["Adjustments"] = m["Non-GAAP"] - m["GAAP"]
         m.loc[m["_fmt"] == "pct", "Adjustments"] = m["Non-GAAP"] - m["GAAP"]
-        T.render_grid(m, "Line", ["GAAP", "Adjustments", "Non-GAAP"], unit=f.unit, level_col="_lvl", style_col="_style",
-                      fmt_col="_fmt", total_cols=["Non-GAAP"])
+        ss["pnl_nodes"] = [x for x in m["_node"].dropna().unique()]
+        if clickable:
+            click_grid(m, ["GAAP", "Adjustments", "Non-GAAP"], "pnl_both", _toggle_line)
+        else:
+            T.render_grid(m, "Line", ["GAAP", "Adjustments", "Non-GAAP"], unit=f.unit, level_col="_lvl", style_col="_style",
+                          fmt_col="_fmt", total_cols=["Non-GAAP"])
         T.note("FY%d. Adjustments follow Snowflake's non-GAAP categories (SBC-related, amortization, acquisition, restructuring, impairment)." % f.fiscal_year)
         return
     df = apply_basis(df, f.basis).assign(_c=lambda d: col_label(d, f.grain))
     cols = ordered_cols(df, f.grain)
-    stmt = statement(df, cols, show_accts)
+    stmt = statement(df, cols, show_accts, open_lines=open_lines, arrows=clickable)
+    ss["pnl_nodes"] = [x for x in stmt["_node"].dropna().unique()]
     fycol = None
     if f.grain != "Year":
         fycol = "FY%d" % f.fiscal_year
@@ -348,7 +407,7 @@ def page_pnl():
                 if f.dept:
                     b = b[b["DEPT_ID"] == f.dept]
                 b = apply_basis(b, f.basis).assign(_c="Budget")
-                bud = statement(b, ["Budget"], show_accts) if not b.empty else None
+                bud = statement(b, ["Budget"], show_accts, open_lines=open_lines, arrows=clickable) if not b.empty else None
         comp = stmt[["Line", "_lvl", "_style", "_fmt", fycol]].copy()
         show = [fycol]
         if bud is not None and not bud.empty:
@@ -371,9 +430,13 @@ def page_pnl():
     else:
         if len(cols) > 8 and not phone_compact:
             T.note("The statement is wider than the screen: scroll sideways inside the table to see every month. The line name stays pinned, and the full-year total is the first amount column.")
-        T.render_grid(stmt, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
-                      total_cols=[fycol] if fycol else cols[-1:], max_height=1400)
-    csv = stmt[["Line"] + list(cols)].to_csv(index=False).encode()
+        if clickable:
+            click_grid(stmt, cols, "pnl", _toggle_line)
+            st.caption("Click a ▸ line to show its accounts and ▾ to hide them, or turn on Show account detail for every line.")
+        else:
+            T.render_grid(stmt, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
+                          total_cols=[fycol] if fycol else cols[-1:], max_height=1400)
+    csv = stmt.assign(Line=stmt["Line"].str.replace(r"^[▸▾] ", "", regex=True))[["Line"] + list(cols)].to_csv(index=False).encode()
     st.download_button("Export to CSV", csv, file_name="income_statement.csv", mime="text/csv")
 
 
