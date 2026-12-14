@@ -664,8 +664,14 @@ def page_opex():
         d["_cat"] = d["ACCOUNT_ID"].astype(str).map(lambda a: OPEX_CATEGORY.get(a[:4], "Other"))
         cats = [c for c in OPEX_CATEGORY_ORDER if c in set(d["_cat"])] + sorted(set(d["_cat"]) - set(OPEX_CATEGORY_ORDER))
         oc = st.columns([1, 3])
-        expand_all = oc[0].toggle("Expand all", value=False, key="opex_expand_all")
-        opened = cats if expand_all else oc[1].multiselect("Open categories", cats, default=[], key="opex_open", placeholder="Pick categories to open")
+        ss = st.session_state
+        if "opex_open" in ss:
+            ss["opex_open"] = [c for c in ss["opex_open"] if c in cats]
+        ss.setdefault("opex_open", [])
+        ss.setdefault("opex_expand_all", False)
+        expand_all = oc[0].toggle("Expand all", key="opex_expand_all")
+        opened = cats if expand_all else oc[1].multiselect("Open categories", cats, key="opex_open",
+                                                           placeholder="Pick categories, or click a ▸ row below")
         catpiv = d.pivot_table(index="_cat", columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
         accpiv = d.pivot_table(index=["_cat", "ACCOUNT_NAME"], columns="_c", values="AMOUNT_USD", aggfunc="sum", fill_value=0).reindex(columns=cols, fill_value=0)
         order = d.groupby("ACCOUNT_NAME")["_sort"].min()
@@ -709,12 +715,45 @@ def page_opex():
             out["Budget FY2027"] = bud
             out["Var (fav/(unfav))"] = var
             show += ["Budget FY2027", "Var (fav/(unfav))"]
-    T.render_grid(out.drop(columns="_key").assign(_fmt="money"), "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
-                  total_cols=[c for c in show if c.startswith("Total") or c.startswith("Budget")], max_height=1600)
+    if by == "Account tree" and not T.is_phone():
+        opex_click_grid(out, show, cats)
+    else:
+        T.render_grid(out.drop(columns="_key").assign(_fmt="money"), "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
+                      total_cols=[c for c in show if c.startswith("Total") or c.startswith("Budget")], max_height=1600)
     split_note = ("Salaries, bonus and benefits split GL account 6000 by each department's roster pay mix (base salary, bonus target, benefits load); "
                   "the three lines add back to the account. ") if (d["ACCOUNT_NAME"] == "Salaries").any() else ""
     T.note("Showing %s. %sPick a department in the Department filter at the top, or switch Rows to Department to compare departments." % (
         T.DEPT_NAMES.get(f.dept, f.dept) if f.dept else "all departments", split_note))
+
+
+def opex_click_grid(out: pd.DataFrame, show: list, cats: list) -> None:
+    """Opex account tree as a clickable table: clicking a category row (▸/▾) opens or closes it."""
+    ss = st.session_state
+    keys = list(out["_key"])
+    tkey = "opex_grid%d" % ss.get("opex_grid_n", 0)
+
+    def _toggle():
+        ev = ss.get(tkey)
+        sel = ev["selection"] if ev else {}
+        rows = list(sel.get("rows", [])) + [c[0] for c in sel.get("cells", [])]
+        k = keys[rows[0]] if rows and rows[0] < len(keys) else None
+        if not (k and k[0] == "cat"):
+            return
+        cur = list(cats) if ss.get("opex_expand_all") else list(ss.get("opex_open", []))
+        cur = [c for c in cur if c != k[1]] if k[1] in cur else cur + [k[1]]
+        ss["opex_expand_all"] = False
+        ss["opex_open"] = [c for c in cats if c in cur]
+        ss["opex_grid_n"] = ss.get("opex_grid_n", 0) + 1   # new table key: clears the row highlight so every click toggles
+
+    disp = out[["Line"] + show].copy()
+    disp["Line"] = [("\u00a0" * 6 + x) if lv else x for x, lv in zip(disp["Line"], out["_lvl"])]
+    shade = {"sub": "background-color: #EEF3F8; font-weight: 600", "tot": "background-color: #DDE6F0; font-weight: 700"}
+    sty = (disp.style.format({c: (lambda v: T.fmt_num(v)) for c in show})
+           .apply(lambda r: [shade.get(out.loc[r.name, "_style"], "")] * len(r), axis=1))
+    cfg = {"Line": st.column_config.TextColumn("Line", width="large")}
+    st.dataframe(sty, hide_index=True, use_container_width=True, column_config=cfg, on_select=_toggle, selection_mode=["single-row", "single-cell"],
+                 key=tkey, height=min(38 + 35 * len(disp), 1200))
+    st.caption("Click a ▸ category row to open it and ▾ to close it, or use Expand all.")
 
 
 # Expense categories for the Opex account tree (by GL account number)
