@@ -116,7 +116,7 @@ restructuring was already booked at the Q2 close, so it is in both forecasts and
 In the app: **Reports › Budget cases & forecasts** (views *Budget cases* and *Forecast vs prior forecast*, with a change waterfall),
 and every new version in the sidebar Version filter. Agent: verified queries `vq_budget_cases` and `vq_forecast_change_*`.
 
-## The app: Snowflake Jr. Finance & Accounting Suite (modeled on Workday Adaptive Planning)
+## The app: Snowflake Jr. Finance & Accounting Suite
 Streamlit in Snowflake, installed from this repo through a Git repository object (`sql/13`). Code: `streamlit/fpa_app.py` (pages),
 `streamlit/sys_pages/` and `streamlit/ops_pages/` (system and finance-operations pages), `streamlit/theme.py` (layout, number
 formatting, filters, tables), `streamlit/fpa_data.py` (every query, cached, with bind parameters; no SQL is shown in the UI).
@@ -230,7 +230,7 @@ flowchart LR
 | Account-name search | `sql/11b` | Cortex Search on the 43 account names so Analyst matches loose wording to the exact account; run before `sql/10`. Best-practice notes: `docs/snowflake_best_practices.md` |
 | Cortex Agent with Analyst, Search and a **procedure tool** | `sql/12` | "If customers optimize 15%, what happens to product revenue and NRR?" |
 | Workforce planning tables, governed roster, GL tie-out | `sql/09c` | Headcount, people cost, hires vs plan, attrition |
-| Streamlit in Snowflake | `sql/13`, `streamlit/` | Adaptive-style planning app: dashboards, reports, sheets, scenarios, headcount, agent |
+| Streamlit in Snowflake | `sql/13`, `streamlit/` | Planning app: dashboards, reports, sheets, scenarios, headcount, agent |
 | Polish layer | `sql/31_polish.sql` | Cloud-spend view for the semantic view (the `cloud` logical table and its verified query) and attrition from actual leavers; run after `sql/30_full_system.sql` and before `sql/10_semantic_view.sql` |
 | Account attributes | `sql/32_account_attributes.sql`, `sql/account_checks.sql` | Account type drives direction (`ADM.ACCOUNT_TYPES`, `PLAN.UDF_VARIANCE_DIRECTION`: revenue above plan is favorable, expense above plan is unfavorable) and the non-GAAP adjustment and category are tags on the account (`ADM.V_ACCOUNT_ATTR`); `PLAN.FCT_PNL`, `FCT_PNL_ADJUSTMENT` and `PNL_RECON` are views over the tags, so a tag edit on Admin > Master data moves the bridge. Every amount in the app, agent and board pack is in $K, and every displayed variance is the rounded actual minus the rounded comparator so pages foot (the exact value stays in the `_usd` columns). |
 | Marketplace (optional note) | below | Public macro data to enrich drivers |

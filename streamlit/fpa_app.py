@@ -1,7 +1,7 @@
-"""Snowflake Jr. Finance & Accounting Suite - finance app modeled on Workday Adaptive Planning (Streamlit in Snowflake, synthetic data).
+"""Snowflake Jr. Finance & Accounting Suite - planning and accounting app (Streamlit in Snowflake, synthetic data).
 
-Layout: global filters in the left sidebar (version, fiscal year, time, level, basis, currency) and Adaptive-style
-navigation: Reporting, Finance, Accounting, Admin, Assistant (one filter bar at the top, T.top_filters).
+Layout: one filter bar at the top (version, fiscal year, time, department, basis; T.top_filters) and
+navigation by section: Reporting, Finance, Accounting, Admin, Assistant.
 
 Security: runs with the app owner's read-only role (FPA_APP). Queries use bind parameters (fpa_data.py); no SQL,
 tracebacks or debug output is shown; the app never writes data (what-ifs are session-only).
