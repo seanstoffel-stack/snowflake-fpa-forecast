@@ -96,17 +96,34 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         T.empty_state(); return None, None
     names = {"STATEMENT_LINE": "Statement line", "ACCOUNT": "Account", "DEPT": "Department", "EXTERNAL_ROLLUP": "Rollup", "DEPT_GROUP": "Department group",
              "VENDOR": "Vendor", "CATEGORY": "Category", "LEVEL": "Level", "LOCATION": "Location", "COST_CENTER": "Cost center", "ASSET_CLASS": "Asset class"}
-    depth = st.radio("Expand to", [names.get(l, l.title()) for l in levels], index=min(depth_default, len(levels) - 1), horizontal=True, key=key + "_d")
-    d = [names.get(l, l.title()) for l in levels].index(depth) + 1
+    labels = [names.get(l, l.title()) for l in levels]
+    D = len(levels)
+    depth = st.radio("Expand all to", labels, index=min(depth_default, D - 1), horizontal=True, key=key + "_d",
+                     help="Sets how far every row opens. Click a row with a triangle to open or close just that row.")
+    d = labels.index(depth) + 1
+    # Per-row open/closed overrides (clicking a ▸/▾ row toggles it). Changing "Expand all to" clears them.
+    ss = st.session_state
+    if ss.get(key + "_dprev") != depth:
+        ss[key + "_open"] = {}
+        ss[key + "_sel"] = None
+        ss[key + "_n"] = ss.get(key + "_n", 0) + 1
+        ss[key + "_dprev"] = depth
+    ov: Dict[tuple, bool] = ss.setdefault(key + "_open", {})
+
+    def is_open(path: tuple) -> bool:
+        return ov.get(path, len(path) - 1 < d - 1)
+
     cols = [c for c in pd.unique(df[colcol].dropna())]
     cols = sorted(cols)
     parts = []
-    for lv in range(1, d + 1):
+    for lv in range(1, D + 1):
         g = df.groupby(levels[:lv] + [colcol], dropna=False)[valcol].sum().unstack(colcol).reindex(columns=cols).fillna(0).reset_index()
         g["_lv"] = lv - 1
         for l in levels[lv:]: g[l] = ""
         parts.append(g)
     t = pd.concat(parts, ignore_index=True)
+    t["_path"] = [tuple(r[l] for l in levels[:r["_lv"] + 1]) for _, r in t.iterrows()]
+    t = t[[all(is_open(p[:i]) for i in range(1, len(p))) for p in t["_path"]]].reset_index(drop=True)
     t["Total"] = t[cols].sum(axis=1)
     fav = None
     if compare is not None and not compare.empty:
@@ -130,9 +147,10 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
             fav = True
         else:
             t["Variance"] = [T.foot_var(a_, c_, dec, scale) for a_, c_ in zip(t["Total"], t["Compare"])]
-    t = t.sort_values(levels[:d] if d > 1 else levels[:1], key=lambda s: s.astype(str)).reset_index(drop=True)
-    t = t.sort_values(by=levels[:d], key=lambda s: s.replace("", " ").astype(str)).reset_index(drop=True)
-    t["Line"] = [("    " * r["_lv"]) + ("▸ " if r["_lv"] < d - 1 else "") + str(r[levels[r["_lv"]]]) for _, r in t.iterrows()]
+    t = t.sort_values(by=list(levels), key=lambda s: s.replace("", " ").astype(str)).reset_index(drop=True)
+    t["Line"] = [("    " * r["_lv"]) + (("▾ " if is_open(r["_path"]) else "▸ ") if r["_lv"] < D - 1 else "") + str(r[levels[r["_lv"]]])
+                 for _, r in t.iterrows()]
+    paths = list(t["_path"])
     if comment_keys is not None:
         t["💬"] = ["●" if any(k in comment_keys for k in [str(r[l]).split(" ")[0] for l in levels[:r["_lv"] + 1]]) else "" for _, r in t.iterrows()]
     div = 1 if unit == "count" else 1e3          # $K only (count = head counts)
@@ -148,22 +166,50 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         # Phone: the dataframe gave the wide "Line" column the whole screen, hiding every number. Show a wrapping HTML table instead and pick the drill row below.
         T.scroll_table(show, height=520)
         st.caption("Rows are rollup subtotals of the rows beneath them. Scroll sideways inside the table to see every column. Pick a row below to see its transactions and any stored comments.")
-        pick = st.selectbox("Drill into a row", ["(none)"] + list(dict.fromkeys(show["Line"].astype(str).str.strip())), key=key + "_pick")
-        if pick == "(none)":
+        opts = [str(x).strip() for x in show["Line"]]
+
+        def _on_pick_phone():
+            v = ss.get(key + "_pick")
+            if v in opts:
+                pth = paths[opts.index(v)]
+                if len(pth) < D: ov[pth] = not is_open(pth)
+
+        pick = st.selectbox("Open or drill into a row", ["(none)"] + list(dict.fromkeys(opts)), key=key + "_pick", on_change=_on_pick_phone)
+        if pick == "(none)" or pick not in opts:
             return None, None
-        r = t.iloc[list(show["Line"].astype(str).str.strip()).index(pick)]
+        r = t.iloc[opts.index(pick)]
         colpick = st.selectbox("Drill column", ["Total"] + cols, key=key + "_c") if len(cols) > 1 else "Total"
         cell = r["Total"] if colpick == "Total" else r[colpick]
         node = {l: r[l] for l in levels[:r["_lv"] + 1]}
         node["_cell"] = float(cell)
         return node, colpick
-    ev = st.dataframe(show, hide_index=True, use_container_width=True, column_config=cfg, on_select="rerun", selection_mode="single-row",
-                      key=key + "_t", height=min(38 + 35 * len(show), 560))
-    sel = ev.selection.rows if ev and hasattr(ev, "selection") else []
-    if not sel:
-        st.caption("Select a row to see its transactions and any stored comments. Rows are rollup subtotals of the rows beneath them. A dot means an open comment is already stored.")
+    tkey = key + "_t%d" % ss.get(key + "_n", 0)
+
+    def _on_click():
+        ev_ = ss.get(tkey)
+        sel_ = ev_["selection"] if ev_ else {}
+        rows_ = list(sel_.get("rows", [])) + [c[0] for c in sel_.get("cells", [])]
+        if not rows_ or rows_[0] >= len(paths):
+            return
+        pth = paths[rows_[0]]
+        ss[key + "_sel"] = pth
+        if len(pth) < D:
+            ov[pth] = not is_open(pth)
+        ss[key + "_n"] = ss.get(key + "_n", 0) + 1   # fresh table key: clears the highlight so the next click on any row registers
+
+    st.dataframe(show, hide_index=True, use_container_width=True, column_config=cfg, on_select=_on_click,
+                 selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(show), 560))
+    cur = ss.get(key + "_sel")
+    if cur not in paths:
+        st.caption("Click a row with a triangle to open or close it, or click any row to see its transactions and stored comments. "
+                   "Rows are rollup subtotals of the rows beneath them. A dot means an open comment is already stored.")
         return None, None
-    r = t.iloc[sel[0]]
+    r = t.iloc[paths.index(cur)]
+    cc = st.columns([5, 1])
+    cc[0].caption("Drilling into **%s**. Click another row to change it." % esc(" › ".join(str(x) for x in cur)))
+    if cc[1].button("Clear drill", key=key + "_clr"):
+        ss[key + "_sel"] = None
+        st.rerun()
     node = {l: r[l] for l in levels[:r["_lv"] + 1]}
     colpick = st.selectbox("Drill column", ["Total"] + cols, key=key + "_c") if len(cols) > 1 else "Total"
     cell = r["Total"] if colpick == "Total" else r[colpick]
