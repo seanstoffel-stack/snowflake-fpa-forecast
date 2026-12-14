@@ -322,6 +322,8 @@ def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str
 
     out = out.reset_index(drop=True)
     disp = out[["Line"] + list(show)].copy()
+    if "_style" in out:
+        disp.loc[out["_style"] == "hdr", list(show)] = 0.0   # header rows show blank cells (a null would print as "None")
     disp["Line"] = [("\u00a0" * 4 * int(lv)) + str(x) for x, lv in zip(disp["Line"], out["_lvl"])]
     style = out["_style"].fillna("") if "_style" in out else pd.Series("", index=out.index)
     fmt = out["_fmt"].fillna("money") if "_fmt" in out else pd.Series("money", index=out.index)
@@ -604,7 +606,6 @@ def page_bridge():
 def page_cash():
     f = T.get_filters()
     T.page_header("Cash & balance sheet", "Reports", ctx(f))
-    fc = forecast_frame(scenario_params() if f.version == "SCENARIO" else None)
     kpi = Q.kpi_annual()
     if not kpi.empty:
         k = kpi[(kpi["VERSION"] == "ACTUAL") & (kpi["FISCAL_YEAR"] == 2027)]
@@ -614,64 +615,273 @@ def page_cash():
                          {"label": "RPO · Jan 31 2027", "value": T.fmt_num(r["RPO_USD"], "$K")},
                          {"label": "Current RPO · Jan 31 2027", "value": T.fmt_num(r["CRPO_USD"], "$K")},
                          {"label": "Opening cash", "value": "$30.0M"}])
-    if not need(fc):
+    t1, t2 = st.tabs(["Balance sheet", "Cash flow"])
+    with t1:
+        balance_sheet_tab(f)
+    with t2:
+        fc = forecast_frame(scenario_params() if f.version == "SCENARIO" else None)
+        if need(fc):
+            cash_flow_tab(f, fc)
+
+# =============================================================== balance sheet (from the subledgers)
+def _month_ends(n: int = 3) -> list:
+    """The latest closed month ends where every subledger (AR from Aug 2026, AP from Nov 2026) is loaded."""
+    last = pd.Timestamp("2027-01-01")
+    return [last - pd.DateOffset(months=i) for i in range(n - 1, -1, -1)]
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def balance_sheet_detail(periods: tuple) -> pd.DataFrame:
+    """One row per (group, item, period): group = balance-sheet line, item = bank account, security, customer, asset class,
+    lease, prepaid or vendor. Amounts in dollars, assets and liabilities both positive. Built from the subledger tables."""
+    P = [pd.Timestamp(p) for p in periods]
+    me = {p: (p + pd.offsets.MonthEnd(0)) for p in P}
+    rows = []
+
+    def add(group, item, p, amt, key=None):
+        rows.append(dict(GROUP=group, ITEM=item, PERIOD=p, AMOUNT=float(amt or 0), KEY=key if key is not None else item))
+
+    bb = T.run_query("SELECT b.period, b.bank_account_id, a.bank_name, a.account_purpose, a.currency, b.balance_usd "
+                     "FROM FPA_LAB.ACCT.BANK_BALANCES b JOIN FPA_LAB.ACCT.BANK_ACCOUNTS a ON a.bank_account_id = b.bank_account_id")
+    if not bb.empty:
+        bb["PERIOD"] = pd.to_datetime(bb["PERIOD"])
+        for p in P:
+            for _, r in bb[bb["PERIOD"] == p].iterrows():
+                add("Cash and cash equivalents", "%s %s (%s)" % (r["BANK_NAME"], r["ACCOUNT_PURPOSE"].lower(), r["CURRENCY"]), p, r["BALANCE_USD"], r["BANK_ACCOUNT_ID"])
+    inv = T.run_query("SELECT security_id, description, purchase_date, maturity_date, cost_usd FROM FPA_LAB.ACCT.INVESTMENTS")
+    if not inv.empty:
+        for c in ("PURCHASE_DATE", "MATURITY_DATE"):
+            inv[c] = pd.to_datetime(inv[c])
+        for p in P:
+            held = inv[(inv["PURCHASE_DATE"] <= me[p]) & (inv["MATURITY_DATE"].isna() | (inv["MATURITY_DATE"] > me[p]))]
+            for _, r in held.iterrows():
+                add("Short-term investments", r["DESCRIPTION"], p, r["COST_USD"], r["SECURITY_ID"])
+    ar = T.run_query("SELECT ar_invoice_id, customer_id, invoice_date, amount_usd FROM FPA_LAB.OPS.AR_INVOICES")
+    pay = T.run_query("SELECT ar_invoice_id, payment_date, amount_usd FROM FPA_LAB.OPS.AR_PAYMENTS")
+    if not ar.empty:
+        ar["INVOICE_DATE"] = pd.to_datetime(ar["INVOICE_DATE"])
+        pay["PAYMENT_DATE"] = pd.to_datetime(pay["PAYMENT_DATE"]) if not pay.empty else pd.Series(dtype="datetime64[ns]")
+        for p in P:
+            a = ar[ar["INVOICE_DATE"] <= me[p]].copy()
+            paid = pay[pay["PAYMENT_DATE"] <= me[p]].groupby("AR_INVOICE_ID")["AMOUNT_USD"].sum() if not pay.empty else pd.Series(dtype=float)
+            a["OPEN"] = a["AMOUNT_USD"] - a["AR_INVOICE_ID"].map(paid).fillna(0)
+            for cust, v in a[a["OPEN"].abs() > 0.005].groupby("CUSTOMER_ID")["OPEN"].sum().items():
+                add("Accounts receivable", cust, p, v)
+    pp = T.run_query("SELECT prepaid_id, description, start_period, amort_months, total_usd FROM FPA_LAB.ACCT.PREPAIDS")
+    if not pp.empty:
+        pp["START_PERIOD"] = pd.to_datetime(pp["START_PERIOD"])
+        for p in P:
+            for _, r in pp.iterrows():
+                done = (p.year - r["START_PERIOD"].year) * 12 + (p.month - r["START_PERIOD"].month) + 1
+                if 0 < done < int(r["AMORT_MONTHS"]):
+                    add("Prepaid expenses", r["DESCRIPTION"], p, r["TOTAL_USD"] * (1 - done / float(r["AMORT_MONTHS"])), r["PREPAID_ID"])
+    fa = T.run_query("SELECT a.asset_class, a.disposal_date, s.period, s.nbv_usd FROM FPA_LAB.FIN.FA_DEPRECIATION_SCHEDULE s "
+                     "JOIN FPA_LAB.FIN.FIXED_ASSETS a ON a.asset_id = s.asset_id")
+    if not fa.empty:
+        fa["PERIOD"] = pd.to_datetime(fa["PERIOD"]); fa["DISPOSAL_DATE"] = pd.to_datetime(fa["DISPOSAL_DATE"])
+        for p in P:
+            f_ = fa[(fa["PERIOD"] == p) & (fa["DISPOSAL_DATE"].isna() | (fa["DISPOSAL_DATE"] > p))]
+            for cls, v in f_.groupby("ASSET_CLASS")["NBV_USD"].sum().items():
+                add("Property and equipment, net", cls, p, v)
+    ls = T.run_query("SELECT l.lease_id, l.location, s.period, s.rou_end_usd, s.liability_end_usd FROM FPA_LAB.ACCT.LEASE_SCHEDULE s "
+                     "JOIN FPA_LAB.ACCT.LEASES l ON l.lease_id = s.lease_id")
+    if not ls.empty:
+        ls["PERIOD"] = pd.to_datetime(ls["PERIOD"])
+        for p in P:
+            for _, r in ls[ls["PERIOD"] == p].iterrows():
+                add("Operating lease right-of-use assets", r["LOCATION"], p, r["ROU_END_USD"], r["LEASE_ID"])
+                add("Operating lease liabilities", r["LOCATION"], p, r["LIABILITY_END_USD"], r["LEASE_ID"])
+    ap = T.run_query("SELECT i.invoice_id, i.vendor_id, v.vendor_name, i.invoice_date, i.due_date, i.amount_usd FROM FPA_LAB.OPS.AP_INVOICES i "
+                     "LEFT JOIN FPA_LAB.OPS.VENDORS v ON v.vendor_id = i.vendor_id")
+    if not ap.empty:
+        ap["INVOICE_DATE"] = pd.to_datetime(ap["INVOICE_DATE"]); ap["DUE_DATE"] = pd.to_datetime(ap["DUE_DATE"])
+        for p in P:
+            o = ap[(ap["INVOICE_DATE"] <= me[p]) & (ap["DUE_DATE"] > me[p])]
+            for (vid, vn), v in o.groupby(["VENDOR_ID", "VENDOR_NAME"], dropna=False)["AMOUNT_USD"].sum().items():
+                add("Accounts payable", vn if isinstance(vn, str) else vid, p, v, vid)
+    dr = T.run_query("SELECT period, closing_usd FROM FPA_LAB.ACCT.DEFERRED_REVENUE_ROLLFORWARD")
+    if not dr.empty:
+        dr["PERIOD"] = pd.to_datetime(dr["PERIOD"])
+        for p in P:
+            v = dr.loc[dr["PERIOD"] == p, "CLOSING_USD"]
+            if len(v):
+                add("Deferred revenue", "Deferred revenue (capacity contracts)", p, v.iloc[0], "DR")
+    return pd.DataFrame(rows)
+
+
+BS_ASSETS = ["Cash and cash equivalents", "Short-term investments", "Accounts receivable", "Prepaid expenses",
+             "Property and equipment, net", "Operating lease right-of-use assets"]
+BS_CURRENT_ASSETS = BS_ASSETS[:4]
+BS_LIABS = ["Accounts payable", "Deferred revenue", "Operating lease liabilities"]
+BS_CURRENT_LIABS = ["Accounts payable", "Deferred revenue"]
+
+
+def balance_sheet_tab(f) -> None:
+    ss = st.session_state
+    ss.setdefault("bs_open", [])
+    periods = _month_ends(3)
+    det = balance_sheet_detail(tuple(p.strftime("%Y-%m-%d") for p in periods))
+    if not need(det, "Balance-sheet subledgers are not available."):
         return
+    cols = [p.strftime("%b %d %Y").replace(" 01 ", " ") for p in periods]
+    cols = [(p + pd.offsets.MonthEnd(0)).strftime("%Y-%m-%d") for p in periods]
+    det["_c"] = det["PERIOD"].map(lambda p: (pd.Timestamp(p) + pd.offsets.MonthEnd(0)).strftime("%Y-%m-%d"))
+    G = det.pivot_table(index="GROUP", columns="_c", values="AMOUNT", aggfunc="sum").reindex(columns=cols).fillna(0.0)
+    I = det.pivot_table(index=["GROUP", "ITEM", "KEY"], columns="_c", values="AMOUNT", aggfunc="sum").reindex(columns=cols).fillna(0.0)
+    g = lambda name: G.loc[name] if name in G.index else pd.Series(0.0, index=cols)
+    rows = []
+
+    def add(label, vals=None, style="", fmt="money", lvl=1, node=None):
+        rows.append(dict(Line=label, _lvl=lvl, _style=style, _fmt=fmt, _node=node, **({} if vals is None else vals.to_dict())))
+
+    def section(names):
+        for n in names:
+            kids = I.loc[n] if n in I.index.get_level_values(0) else None
+            opened = n in ss["bs_open"]
+            add((("▾ " if opened else "▸ ") if kids is not None else "") + n, g(n), "", node=("grp", n) if kids is not None else None)
+            if opened and kids is not None:
+                for (item, key), v in kids.sort_values(cols[-1], ascending=False).iterrows():
+                    add(str(item), v, "", lvl=2, node=("item", n, str(item), str(key)))
+
+    ta = sum((g(n) for n in BS_ASSETS), pd.Series(0.0, index=cols))
+    tl = sum((g(n) for n in BS_LIABS), pd.Series(0.0, index=cols))
+    ca = sum((g(n) for n in BS_CURRENT_ASSETS), pd.Series(0.0, index=cols))
+    cl = sum((g(n) for n in BS_CURRENT_LIABS), pd.Series(0.0, index=cols))
+    add("Assets", None, "hdr", lvl=0)
+    section(BS_ASSETS[:4]); add("Total current assets", ca, "sub")
+    section(BS_ASSETS[4:]); add("Total assets", ta, "tot", lvl=0)
+    add("Liabilities and equity", None, "hdr", lvl=0)
+    section(BS_LIABS[:2]); add("Total current liabilities", cl, "sub")
+    section(BS_LIABS[2:]); add("Total liabilities", tl, "sub")
+    add("Stockholders' equity (balancing figure)", ta - tl, "")
+    add("Total liabilities and equity", ta, "tot", lvl=0)
+    add("Balance sheet metrics", None, "hdr", lvl=0)
+    ratio = lambda n, d: (n / d.where(d != 0)).astype(float)
+    add("Working capital (current assets - current liabilities)", ca - cl, "")
+    add("Cash and investments", g("Cash and cash equivalents") + g("Short-term investments"), "")
+    add("Current ratio", ratio(ca, cl), "pct", "pct")
+    add("Quick ratio ((cash + investments + AR) / current liabilities)",
+        ratio(g("Cash and cash equivalents") + g("Short-term investments") + g("Accounts receivable"), cl), "pct", "pct")
+    add("Liabilities to assets", ratio(tl, ta), "pct", "pct")
+    tbl = pd.DataFrame(rows)
+
+    def _on(nd):
+        if nd[0] == "grp":
+            cur = list(ss.get("bs_open", []))
+            ss["bs_open"] = [x for x in cur if x != nd[1]] if nd[1] in cur else cur + [nd[1]]
+        else:
+            ss["bs_drill"] = nd
+
+    T.card_title("Balance sheet at month end (from the subledgers)")
+    if T.is_phone():
+        T.render_grid(tbl, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1400)
+    else:
+        click_grid(tbl, cols, "bs", _on, max_height=1400)
+        st.caption("Click a ▸ line to see the accounts behind it (bank accounts, securities, customers, asset classes, leases, vendors), "
+                   "then click one of those rows to see its records.")
+    T.note("Built from the subledgers at each month end: bank balances, investments held, open AR invoices less payments, unamortized prepaids, "
+           "fixed-asset net book value, the lease schedule, AP invoices not yet due and the deferred revenue rollforward. The AR and AP subledgers are "
+           "loaded from Aug and Nov 2026, so the sheet shows the last three closed months. Accrued liabilities are not in the extract, so equity is "
+           "the balancing figure. Current ratio and quick ratio are shown as percentages (150% = 1.5x).")
+    nd = ss.get("bs_drill")
+    if not nd or T.is_phone():
+        return
+    _, grp, item, key = nd
+    T.card_title("Records: %s · %s" % (grp, item))
+    end = periods[-1] + pd.offsets.MonthEnd(0)
+    if grp == "Cash and cash equivalents":
+        d = T.run_query("SELECT period, bank_account_id, balance_local, fx_usd_per_unit, balance_usd FROM FPA_LAB.ACCT.BANK_BALANCES WHERE bank_account_id = ? ORDER BY period DESC", [key])
+    elif grp == "Short-term investments":
+        d = T.run_query("SELECT security_id, description, asset_type, purchase_date, maturity_date, par_usd, cost_usd, yield FROM FPA_LAB.ACCT.INVESTMENTS WHERE security_id = ?", [key])
+    elif grp == "Accounts receivable":
+        d = T.run_query("SELECT i.ar_invoice_id, i.invoice_date, i.due_date, i.billing_type, i.amount_usd, COALESCE(SUM(p.amount_usd), 0) AS paid_usd, "
+                        "i.amount_usd - COALESCE(SUM(p.amount_usd), 0) AS open_usd FROM FPA_LAB.OPS.AR_INVOICES i LEFT JOIN FPA_LAB.OPS.AR_PAYMENTS p "
+                        "ON p.ar_invoice_id = i.ar_invoice_id AND p.payment_date <= ? WHERE i.customer_id = ? AND i.invoice_date <= ? "
+                        "GROUP BY 1, 2, 3, 4, 5 ORDER BY i.invoice_date", [end.strftime("%Y-%m-%d"), key, end.strftime("%Y-%m-%d")])
+    elif grp == "Prepaid expenses":
+        d = T.run_query("SELECT prepaid_id, description, account_id, dept_id, start_period, amort_months, total_usd FROM FPA_LAB.ACCT.PREPAIDS WHERE prepaid_id = ?", [key])
+    elif grp == "Property and equipment, net":
+        d = T.run_query("SELECT a.asset_id, a.description, a.entity_id, a.dept_id, a.in_service_date, a.cost_usd, a.useful_life_months, s.accum_depr_usd, s.nbv_usd "
+                        "FROM FPA_LAB.FIN.FIXED_ASSETS a JOIN FPA_LAB.FIN.FA_DEPRECIATION_SCHEDULE s ON s.asset_id = a.asset_id "
+                        "WHERE a.asset_class = ? AND s.period = ? AND (a.disposal_date IS NULL OR a.disposal_date > ?) ORDER BY s.nbv_usd DESC",
+                        [key, periods[-1].strftime("%Y-%m-%d"), periods[-1].strftime("%Y-%m-%d")])
+    elif grp in ("Operating lease right-of-use assets", "Operating lease liabilities"):
+        d = T.run_query("SELECT period, payment_usd, interest_usd, principal_usd, liability_end_usd, rou_end_usd, lease_cost_usd FROM FPA_LAB.ACCT.LEASE_SCHEDULE "
+                        "WHERE lease_id = ? AND period <= ? ORDER BY period DESC", [key, periods[-1].strftime("%Y-%m-%d")])
+    elif grp == "Accounts payable":
+        d = T.run_query("SELECT invoice_id, vendor_invoice_no, po_id, invoice_date, due_date, amount_usd FROM FPA_LAB.OPS.AP_INVOICES WHERE vendor_id = ? "
+                        "AND invoice_date <= ? ORDER BY invoice_date", [key, end.strftime("%Y-%m-%d")])
+    else:
+        d = T.run_query("SELECT period, opening_usd, billings_capacity_usd, adjustments_usd, recognized_from_deferred_usd, closing_usd "
+                        "FROM FPA_LAB.ACCT.DEFERRED_REVENUE_ROLLFORWARD WHERE period <= ? ORDER BY period DESC", [periods[-1].strftime("%Y-%m-%d")])
+    c1, c2 = st.columns([5, 1])
+    c1.caption("%d records" % len(d))
+    if c2.button("Close", key="bs_drill_close"):
+        ss["bs_drill"] = None
+        st.rerun()
+    if d.empty:
+        T.empty_state("No records.")
+    else:
+        st.dataframe(d, hide_index=True, use_container_width=True, height=min(60 + 35 * len(d), 460))
+
+
+def cash_flow_tab(f, fc) -> None:
+    ss = st.session_state
+    ss.setdefault("cf_open", ["Operating activities", "Investing activities", "Free cash flow"])
     fy = f.fiscal_year if f.fiscal_year >= 2028 else 2028
     if f.fiscal_year < 2028:
-        T.note("Cash and balance-sheet detail is planned in the forecast; showing FY2028.")
+        T.note("The cash flow is planned in the forecast; showing FY2028.")
     d = T.add_period_columns(fc[fc["FISCAL_YEAR"] == fy] if f.grain != "Year" else fc)
     d["_c"] = col_label(d, f.grain)
     cols = ordered_cols(d, f.grain)
-    S = lambda c: d.groupby("_c")[c].sum().reindex(cols)                              # flows: sum over the period
-    E = lambda c: d.sort_values("PERIOD").groupby("_c")[c].last().reindex(cols)      # balances: end of period
+    S = lambda c: d.groupby("_c")[c].sum().reindex(cols)
+    E = lambda c: d.sort_values("PERIOD").groupby("_c")[c].last().reindex(cols)
     ratio = lambda n, m: (n / m.where(m != 0)).astype(float)
     rev, fcf, capex = S("TOTAL_REV"), S("FREE_CASH_FLOW"), S("CAPEX")
-    ocf = fcf + capex
+    groups = [
+        ("Operating activities", fcf + capex, [("Revenue", rev, "money"), ("Billings", S("BILLINGS"), "money"), ("Bookings", S("BOOKINGS"), "money"),
+                                               ("Collections", S("COLLECTIONS"), "money"), ("Change in deferred revenue", S("DELTA_DEFERRED_REV"), "money")]),
+        ("Investing activities", -capex, [("Capital expenditures", -capex, "money")]),
+        ("Free cash flow", fcf, [("Employer payroll tax on equity", S("PAYROLL_TAX_EQUITY"), "money"), ("Adjusted free cash flow", S("ADJUSTED_FCF"), "money")]),
+        ("Cash flow metrics", None, [("Free cash flow margin", ratio(fcf, rev), "pct"), ("Adjusted free cash flow margin", ratio(S("ADJUSTED_FCF"), rev), "pct"),
+                                     ("Operating cash flow margin", ratio(fcf + capex, rev), "pct"), ("Capex as % of revenue", ratio(capex, rev), "pct"),
+                                     ("Collections as % of billings", ratio(S("COLLECTIONS"), S("BILLINGS")), "pct"),
+                                     ("Book-to-bill (bookings / revenue)", ratio(S("BOOKINGS"), rev), "pct"),
+                                     ("Cash conversion (free cash flow / non-GAAP net income)", ratio(fcf, S("NONGAAP_NET_INCOME")), "pct")]),
+        ("Ending balances", None, [("Ending cash", E("ENDING_CASH"), "money"), ("Deferred revenue", E("DEFERRED_REV"), "money"),
+                                   ("Remaining performance obligations (RPO)", E("RPO"), "money"), ("Current RPO (next 12 months)", E("CRPO"), "money"),
+                                   ("Current RPO as % of RPO", ratio(E("CRPO"), E("RPO")), "pct")]),
+    ]
     rows = []
+    for name, total, kids in groups:
+        opened = name in ss["cf_open"]
+        style = "tot" if name == "Free cash flow" else ("sub" if total is not None else "hdr")
+        rows.append(dict(Line=("▾ " if opened else "▸ ") + name, _lvl=0, _style=style, _fmt="money", _node=("grp", name),
+                         **({} if total is None else total.to_dict())))
+        if opened:
+            for lbl, vals, fmt in kids:
+                rows.append(dict(Line=lbl, _lvl=1, _style="pct" if fmt == "pct" else "", _fmt=fmt, _node=None, **vals.to_dict()))
+    tbl = pd.DataFrame(rows)
 
-    def add(label, vals=None, style="", fmt="money", lvl=1):
-        rows.append(dict(Line=label, _lvl=lvl, _style=style, _fmt=fmt, **({} if vals is None else vals.to_dict())))
+    def _on(nd):
+        cur = list(ss.get("cf_open", []))
+        ss["cf_open"] = [x for x in cur if x != nd[1]] if nd[1] in cur else cur + [nd[1]]
 
-    add("Cash flow", None, "hdr", lvl=0)
-    add("Revenue", rev)
-    add("Billings", S("BILLINGS"))
-    add("Bookings", S("BOOKINGS"))
-    add("Collections", S("COLLECTIONS"))
-    add("Change in deferred revenue", S("DELTA_DEFERRED_REV"))
-    add("Operating cash flow", ocf, "sub")
-    add("Capital expenditures", capex)
-    add("Free cash flow", fcf, "sub")
-    add("Employer payroll tax on equity", S("PAYROLL_TAX_EQUITY"))
-    add("Adjusted free cash flow", S("ADJUSTED_FCF"), "tot")
-    add("Cash flow metrics", None, "hdr", lvl=0)
-    add("Free cash flow margin", ratio(fcf, rev), "pct", "pct")
-    add("Adjusted free cash flow margin", ratio(S("ADJUSTED_FCF"), rev), "pct", "pct")
-    add("Operating cash flow margin", ratio(ocf, rev), "pct", "pct")
-    add("Capex as % of revenue", ratio(capex, rev), "pct", "pct")
-    add("Collections as % of billings", ratio(S("COLLECTIONS"), S("BILLINGS")), "pct", "pct")
-    add("Book-to-bill (bookings / revenue)", ratio(S("BOOKINGS"), rev), "pct", "pct")
-    add("Cash conversion (free cash flow / non-GAAP net income)", ratio(fcf, S("NONGAAP_NET_INCOME")), "pct", "pct")
-    add("Balances (end of period)", None, "hdr", lvl=0)
-    add("Ending cash", E("ENDING_CASH"), "sub")
-    add("Deferred revenue", E("DEFERRED_REV"))
-    add("Remaining performance obligations (RPO)", E("RPO"))
-    add("Current RPO (next 12 months)", E("CRPO"))
-    add("Balance sheet metrics", None, "hdr", lvl=0)
-    add("Current RPO as % of RPO", ratio(E("CRPO"), E("RPO")), "pct", "pct")
-    add("Current RPO coverage of the period's revenue", ratio(E("CRPO"), rev), "pct", "pct")
-    add("Deferred revenue as % of the period's revenue", ratio(E("DEFERRED_REV"), rev), "pct", "pct")
-    add("Cash as % of the period's revenue", ratio(E("ENDING_CASH"), rev), "pct", "pct")
     tot = lambda c: float(d[c].sum())
-    fy_rev = tot("TOTAL_REV")
-    if fy_rev:
-        T.kpi_tiles([{"label": "Free cash flow margin · FY%d" % fy, "value": T.fmt_pct(tot("FREE_CASH_FLOW") / fy_rev)},
-                     {"label": "Adjusted FCF margin · FY%d" % fy, "value": T.fmt_pct(tot("ADJUSTED_FCF") / fy_rev)},
+    if tot("TOTAL_REV"):
+        T.kpi_tiles([{"label": "Free cash flow margin · FY%d" % fy, "value": T.fmt_pct(tot("FREE_CASH_FLOW") / tot("TOTAL_REV"))},
+                     {"label": "Adjusted FCF margin · FY%d" % fy, "value": T.fmt_pct(tot("ADJUSTED_FCF") / tot("TOTAL_REV"))},
                      {"label": "Collections / billings · FY%d" % fy, "value": T.fmt_pct(tot("COLLECTIONS") / tot("BILLINGS")) if tot("BILLINGS") else "–"},
                      {"label": "Ending cash · FY%d" % fy, "value": T.fmt_num(float(d.sort_values("PERIOD")["ENDING_CASH"].iloc[-1]), "$K")}])
-    T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1400)
-    T.note("Operating cash flow = free cash flow + capital expenditures. Margins and coverage ratios divide by revenue for the same period; "
-           "cash conversion divides free cash flow by non-GAAP net income. Balances are at the end of each period. "
-           "Monthly ratios swing because annual contracts are billed upfront in February; switch Time to Quarter or Year for steadier ratios.")
+    T.card_title("Cash flow, FY%d working forecast" % fy)
+    if T.is_phone():
+        T.render_grid(tbl, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1400)
+    else:
+        click_grid(tbl, cols, "cf", _on, max_height=1400)
+        st.caption("Click a ▸ group to open it and ▾ to close it.")
+    T.note("Operating cash flow = free cash flow + capital expenditures. Margins divide by revenue for the same period; cash conversion divides free cash flow "
+           "by non-GAAP net income. Monthly ratios swing because annual contracts are billed upfront in February; switch Time to Quarter or Year for steadier "
+           "ratios. The forecast is a plan, so it has no transactions to open; the Balance sheet tab opens to the subledger records.")
     ch = alt.Chart(fc.assign(Value=fc["ENDING_CASH"] / T.UNITS[f.unit])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
         x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("Value:Q", title="Ending cash " + f.unit, axis=alt.Axis(format=T.axis_format(f.unit))))
     T.show_chart(ch, 220)
