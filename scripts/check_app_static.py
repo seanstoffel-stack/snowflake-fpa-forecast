@@ -119,7 +119,7 @@ check('[data-testid="stExpandSidebarButton"]' in theme and "display: flex !impor
       "theme.py: CSS forces the sidebar toggle visible")
 check(re.search(r"\.sj-appbar \{[^}]*background: transparent;[^}]*pointer-events: none", theme) is not None,
       "theme.py: the app bar is transparent and click-through, so it cannot cover the sidebar toggle")
-check('initial_sidebar_state="auto"' in app, 'fpa_app.py: initial_sidebar_state="auto" (open on desktop, behind the toggle on a phone)')
+check('initial_sidebar_state="collapsed"' in app, 'fpa_app.py: initial_sidebar_state="collapsed" (the menu starts closed; the toggle opens it)')
 
 print("\nFAILS %d" % len(fails))
 sys.exit(1 if fails else 0)

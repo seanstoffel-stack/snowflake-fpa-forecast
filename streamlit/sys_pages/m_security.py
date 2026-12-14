@@ -1,9 +1,9 @@
-"""Admin > Users, roles & SOX: app users and roles mapped to Snowflake RBAC, SoD conflicts, access review, ITGCs, security policies, audit log."""
+"""Admin > Roles, users & SOX: app users and roles mapped to Snowflake RBAC, SoD conflicts, access review, ITGCs, security policies, audit log."""
 import streamlit as st
 import theme as T
 import sys_ui as U
 
-T.page_header("Users, roles & SOX", "Admin", "RBAC · SoD · access review · ITGC · policies")
+T.page_header("Roles, users & SOX", "Admin", "RBAC · SoD · access review · ITGC · policies")
 sod = T.run_query("SELECT user_id, rule_id, risk, description FROM FPA_LAB.ADM.V_SOD_CONFLICTS ORDER BY user_id")
 itgc = T.run_query("SELECT control_id, domain, control_name, frequency, owner, evidence_status, last_tested, result FROM FPA_LAB.ADM.ITGC_CONTROLS ORDER BY control_id")
 _ev = itgc["EVIDENCE_STATUS"].str.strip().str.upper().value_counts().to_dict() if not itgc.empty else {}   # data values: Collected / Pending / Exception
@@ -12,10 +12,12 @@ T.kpi_tiles([{"label": "Active users", "value": T.fmt_count(len(U.dims()["users"
              {"label": "ITGC evidence collected", "value": "%d / %d" % (_ev.get("COLLECTED", 0), len(itgc)),
               "delta": "%d pending · %d exception" % (_ev.get("PENDING", 0), _ev.get("EXCEPTION", 0)), "good": None},
              {"label": "Access review decisions", "value": T.fmt_count(len(rev))}])
-t = st.tabs(["Users & roles", "SoD conflicts", "Access review", "ITGCs", "Security policies", "Audit log"])
+t = st.tabs(["Roles & users", "SoD conflicts", "Access review", "ITGCs", "Security policies", "Audit log"])
 with t[0]:
-    U.table(T.run_query("SELECT u.user_id, u.display_name, u.title, u.dept_id, u.status, u.mfa_enabled, r.app_role, a.snowflake_role FROM FPA_LAB.ADM.APP_USERS u JOIN FPA_LAB.ADM.USER_ROLES r ON r.user_id = u.user_id JOIN FPA_LAB.ADM.APP_ROLES a ON a.app_role = r.app_role ORDER BY 1"), hide_index=True, use_container_width=True, height=420)
+    T.card_title("Roles and what each can do")
     U.table(T.run_query("SELECT app_role, description, snowflake_role, can_view, can_plan, can_prepare_je, can_approve_je, can_lock_version, can_admin_users FROM FPA_LAB.ADM.APP_ROLES"), hide_index=True, use_container_width=True)
+    T.card_title("Users and their roles")
+    U.table(T.run_query("SELECT u.user_id, u.display_name, u.title, u.dept_id, u.status, u.mfa_enabled, r.app_role, a.snowflake_role FROM FPA_LAB.ADM.APP_USERS u JOIN FPA_LAB.ADM.USER_ROLES r ON r.user_id = u.user_id JOIN FPA_LAB.ADM.APP_ROLES a ON a.app_role = r.app_role ORDER BY 1"), hide_index=True, use_container_width=True, height=420)
 with t[1]:
     U.table(T.run_query("SELECT rule_id, permission_a, permission_b, risk, description FROM FPA_LAB.ADM.SOD_RULES"), hide_index=True, use_container_width=True)
     U.table(sod, hide_index=True, use_container_width=True)

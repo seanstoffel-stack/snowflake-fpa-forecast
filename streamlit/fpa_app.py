@@ -18,7 +18,7 @@ import streamlit as st
 import fpa_data as Q
 import theme as T
 
-st.set_page_config(page_title=T.APP_TITLE_SHORT, layout="wide", initial_sidebar_state="auto")
+st.set_page_config(page_title=T.APP_TITLE_SHORT, layout="wide", initial_sidebar_state="collapsed")
 T.inject_css()
 
 LINE_ORDER = ["Product revenue", "Professional services revenue", "Cost of product revenue", "Cost of professional services",
@@ -304,7 +304,7 @@ def page_dashboard():
     T.note(T.as_of())
 
 
-def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str = "$K", max_height: int = 1400) -> None:
+def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str = "$K", max_height: int = 1400, pct_cols=()) -> None:
     """A statement-style table where clicking a row that has a _node (a ▸/▾ line) calls on_node(node).
     Rows keep their formats (_fmt money/pct, _style hdr/sub/tot) and indent (_lvl)."""
     ss = st.session_state
@@ -330,6 +330,9 @@ def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str
         idx = [i for i in out.index if fmt[i] == kind and style[i] != "hdr"]
         if idx:
             sty = sty.format(fn, subset=pd.IndexSlice[idx, list(show)])
+    pcs = [c for c in pct_cols if c in show]
+    if pcs:
+        sty = sty.format(lambda v: T.fmt_pct(v), subset=pd.IndexSlice[list(out.index), pcs])
     hdr = [i for i in out.index if style[i] == "hdr"]
     if hdr:
         sty = sty.format(lambda v: "", subset=pd.IndexSlice[hdr, list(show)])
@@ -530,10 +533,72 @@ def page_bridge():
                  {"label": "Adjustments", "value": T.fmt_num(adj.sum(), f.unit)},
                  {"label": "Non-GAAP " + measure.lower(), "value": T.fmt_num(end, f.unit), "delta": T.fmt_pct(end / rev) + " of revenue" if rev else ""}])
     T.show_chart(waterfall(steps, f.unit), 340)
-    tbl = pd.DataFrame([dict(Line=s[0], _lvl=0 if s[2] != "delta" else 1, _style="tot" if s[2] != "delta" else "", _fmt="money",
-                             Amount=s[1], **{"% of revenue": s[1] / rev if rev else None}) for s in steps])
-    T.render_grid(tbl, "Line", ["Amount"], unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+    ss = st.session_state
+    ss.setdefault("br_open", [])
+    adj_rows = sel[sel["ADJ_TYPE"].isin(chosen) & sel["PNL_LINE"].isin(lines)]
+    kids = adj_rows.groupby(["ADJ_TYPE", "PNL_LINE", "ACCOUNT"]).agg(AMOUNT=("AMOUNT", "sum"), DEPTS=("DEPT_ID", lambda x: sorted(set(x)))).reset_index()
+    rows = []
+    for s_ in steps:
+        if s_[2] != "delta":
+            rows.append(dict(Line=s_[0], _lvl=0, _style="tot", _fmt="money", _node=None, Amount=s_[1], **{"% of revenue": s_[1] / rev if rev else None}))
+            continue
+        t_ = next(k for k in chosen if ADJ_LABELS[k].replace("Stock-based compensation-related charges", "SBC-related charges") == s_[0])
+        kk = kids[kids["ADJ_TYPE"] == t_]
+        opened = t_ in ss["br_open"]
+        rows.append(dict(Line=(("▾ " if opened else "▸ ") if len(kk) else "") + s_[0], _lvl=1, _style="", _fmt="money", _node=("adj", t_) if len(kk) else None,
+                         Amount=s_[1], **{"% of revenue": s_[1] / rev if rev else None}))
+        if opened:
+            for _, k_ in kk.iterrows():
+                rows.append(dict(Line="%s · %s" % (k_["PNL_LINE"], k_["ACCOUNT"]), _lvl=2, _style="", _fmt="money",
+                                 _node=("acct", t_, k_["ACCOUNT"], k_["PNL_LINE"], tuple(k_["DEPTS"]), float(k_["AMOUNT"])),
+                                 Amount=k_["AMOUNT"], **{"% of revenue": k_["AMOUNT"] / rev if rev else None}))
+    tbl = pd.DataFrame(rows)
+
+    def _on_bridge(nd):
+        if nd[0] == "adj":
+            cur = list(ss.get("br_open", []))
+            ss["br_open"] = [x for x in cur if x != nd[1]] if nd[1] in cur else cur + [nd[1]]
+        else:
+            ss["br_drill"] = nd
+
+    if T.is_phone():
+        T.render_grid(tbl, "Line", ["Amount"], unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+    else:
+        click_grid(tbl, ["Amount", "% of revenue"], "br", _on_bridge, pct_cols=["% of revenue"], max_height=900)
+        st.caption("Click a ▸ adjustment to see the accounts and functions behind it, then click an account row to see its transactions.")
     T.note("Reconciliation in the format of Snowflake's Q3 FY27 earnings release. Untick an adjustment to see the bridge without it.")
+    nd = ss.get("br_drill")
+    if not nd or T.is_phone() or nd[1] not in chosen:
+        return
+    _, t_, acct, pline, depts, amt = nd
+    T.card_title("Transactions: %s · %s · %s" % (ADJ_LABELS[t_], acct, pline))
+    if f.version not in T.GL_VERSIONS or f.version != "ACTUAL":
+        T.note("Transactions exist for Actual only; switch Version to Actual to see them.")
+        return
+    glf = Q.gl()
+    ids = sorted(set(glf.loc[glf["ACCOUNT_NAME"] == acct, "ACCOUNT_ID"].astype(str)))
+    if not ids:
+        return
+    p0, p1 = pd.Timestamp(sel["PERIOD"].min()).strftime("%Y-%m-%d"), pd.Timestamp(sel["PERIOD"].max()).strftime("%Y-%m-%d")
+    q = ("SELECT d.post_date, d.period, d.je_id, d.line_id, d.account_id, d.dept_id, d.cost_center, d.entity_id, d.source, d.counterparty_name, "
+         "d.doc_type, d.doc_id, d.memo, d.amount_usd FROM FPA_LAB.ACCT.GL_DETAIL d WHERE d.account_id IN (%s) AND d.dept_id IN (%s) AND d.period BETWEEN ? AND ?"
+         % (",".join("?" * len(ids)), ",".join("?" * len(depts))))
+    det = T.run_query(q + " ORDER BY d.post_date, d.line_id", ids + list(depts) + [p0, p1])
+    if det.empty:
+        T.empty_state("No transactions for this account in the selected period.")
+        return
+    det["DEPT_ID"] = det["DEPT_ID"].map(lambda x: T.DEPT_NAMES.get(x, x))
+    c1, c2, c3 = st.columns([2, 2, 1])
+    c1.metric("Transactions", "{:,}".format(len(det)))
+    c2.metric("Total", T.fmt_num(det["AMOUNT_USD"].sum()))
+    if c3.button("Close", key="br_drill_close"):
+        ss["br_drill"] = None
+        st.rerun()
+    if abs(det["AMOUNT_USD"].sum() - amt) < 1:
+        st.caption("Ties to the bridge: these transactions add up to the row above.")
+    st.dataframe(det, hide_index=True, use_container_width=True, height=min(60 + 35 * len(det), 460),
+                 column_config={"AMOUNT_USD": st.column_config.NumberColumn("Amount ($)", format="localized"),
+                                "DEPT_ID": st.column_config.TextColumn("Department")})
 
 
 def page_cash():
@@ -557,18 +622,56 @@ def page_cash():
     d = T.add_period_columns(fc[fc["FISCAL_YEAR"] == fy] if f.grain != "Year" else fc)
     d["_c"] = col_label(d, f.grain)
     cols = ordered_cols(d, f.grain)
-    flow = {"Billings": "BILLINGS", "Collections": "COLLECTIONS", "Capital expenditures": "CAPEX", "Free cash flow": "FREE_CASH_FLOW",
-            "Employer payroll tax on equity": "PAYROLL_TAX_EQUITY", "Adjusted free cash flow": "ADJUSTED_FCF"}
-    bal = {"Ending cash": "ENDING_CASH", "Deferred revenue": "DEFERRED_REV", "Remaining performance obligations": "RPO", "Current RPO": "CRPO"}
-    rows = [dict(Line="Cash flow", _lvl=0, _style="hdr", _fmt="money")]
-    for lbl, c in flow.items():
-        s = d.groupby("_c")[c].sum()
-        rows.append(dict(Line=lbl, _lvl=1, _style="tot" if lbl == "Adjusted free cash flow" else ("sub" if lbl == "Free cash flow" else ""), _fmt="money", **s.to_dict()))
-    rows.append(dict(Line="Balances (end of period)", _lvl=0, _style="hdr", _fmt="money"))
-    for lbl, c in bal.items():
-        s = d.sort_values("PERIOD").groupby("_c")[c].last()
-        rows.append(dict(Line=lbl, _lvl=1, _style="sub" if lbl == "Ending cash" else "", _fmt="money", **s.to_dict()))
-    T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+    S = lambda c: d.groupby("_c")[c].sum().reindex(cols)                              # flows: sum over the period
+    E = lambda c: d.sort_values("PERIOD").groupby("_c")[c].last().reindex(cols)      # balances: end of period
+    ratio = lambda n, m: (n / m.where(m != 0)).astype(float)
+    rev, fcf, capex = S("TOTAL_REV"), S("FREE_CASH_FLOW"), S("CAPEX")
+    ocf = fcf + capex
+    rows = []
+
+    def add(label, vals=None, style="", fmt="money", lvl=1):
+        rows.append(dict(Line=label, _lvl=lvl, _style=style, _fmt=fmt, **({} if vals is None else vals.to_dict())))
+
+    add("Cash flow", None, "hdr", lvl=0)
+    add("Revenue", rev)
+    add("Billings", S("BILLINGS"))
+    add("Bookings", S("BOOKINGS"))
+    add("Collections", S("COLLECTIONS"))
+    add("Change in deferred revenue", S("DELTA_DEFERRED_REV"))
+    add("Operating cash flow", ocf, "sub")
+    add("Capital expenditures", capex)
+    add("Free cash flow", fcf, "sub")
+    add("Employer payroll tax on equity", S("PAYROLL_TAX_EQUITY"))
+    add("Adjusted free cash flow", S("ADJUSTED_FCF"), "tot")
+    add("Cash flow metrics", None, "hdr", lvl=0)
+    add("Free cash flow margin", ratio(fcf, rev), "pct", "pct")
+    add("Adjusted free cash flow margin", ratio(S("ADJUSTED_FCF"), rev), "pct", "pct")
+    add("Operating cash flow margin", ratio(ocf, rev), "pct", "pct")
+    add("Capex as % of revenue", ratio(capex, rev), "pct", "pct")
+    add("Collections as % of billings", ratio(S("COLLECTIONS"), S("BILLINGS")), "pct", "pct")
+    add("Book-to-bill (bookings / revenue)", ratio(S("BOOKINGS"), rev), "pct", "pct")
+    add("Cash conversion (free cash flow / non-GAAP net income)", ratio(fcf, S("NONGAAP_NET_INCOME")), "pct", "pct")
+    add("Balances (end of period)", None, "hdr", lvl=0)
+    add("Ending cash", E("ENDING_CASH"), "sub")
+    add("Deferred revenue", E("DEFERRED_REV"))
+    add("Remaining performance obligations (RPO)", E("RPO"))
+    add("Current RPO (next 12 months)", E("CRPO"))
+    add("Balance sheet metrics", None, "hdr", lvl=0)
+    add("Current RPO as % of RPO", ratio(E("CRPO"), E("RPO")), "pct", "pct")
+    add("Current RPO coverage of the period's revenue", ratio(E("CRPO"), rev), "pct", "pct")
+    add("Deferred revenue as % of the period's revenue", ratio(E("DEFERRED_REV"), rev), "pct", "pct")
+    add("Cash as % of the period's revenue", ratio(E("ENDING_CASH"), rev), "pct", "pct")
+    tot = lambda c: float(d[c].sum())
+    fy_rev = tot("TOTAL_REV")
+    if fy_rev:
+        T.kpi_tiles([{"label": "Free cash flow margin · FY%d" % fy, "value": T.fmt_pct(tot("FREE_CASH_FLOW") / fy_rev)},
+                     {"label": "Adjusted FCF margin · FY%d" % fy, "value": T.fmt_pct(tot("ADJUSTED_FCF") / fy_rev)},
+                     {"label": "Collections / billings · FY%d" % fy, "value": T.fmt_pct(tot("COLLECTIONS") / tot("BILLINGS")) if tot("BILLINGS") else "–"},
+                     {"label": "Ending cash · FY%d" % fy, "value": T.fmt_num(float(d.sort_values("PERIOD")["ENDING_CASH"].iloc[-1]), "$K")}])
+    T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1400)
+    T.note("Operating cash flow = free cash flow + capital expenditures. Margins and coverage ratios divide by revenue for the same period; "
+           "cash conversion divides free cash flow by non-GAAP net income. Balances are at the end of each period. "
+           "Monthly ratios swing because annual contracts are billed upfront in February; switch Time to Quarter or Year for steadier ratios.")
     ch = alt.Chart(fc.assign(Value=fc["ENDING_CASH"] / T.UNITS[f.unit])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
         x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("Value:Q", title="Ending cash " + f.unit, axis=alt.Axis(format=T.axis_format(f.unit))))
     T.show_chart(ch, 220)
@@ -723,6 +826,9 @@ def page_opex():
                   help="Account tree groups accounts under categories such as Payroll; open a category to see its accounts. "
                        "It covers the department picked in the Department filter at the top (all departments by default). Department lists one row per department.")
     d = split_payroll(d)
+    acc_ids = d.groupby("ACCOUNT_NAME")["ACCOUNT_ID"].first().astype(str).to_dict()
+    acc_tot = d.groupby("ACCOUNT_NAME")["AMOUNT_USD"].sum().to_dict()
+    p0, p1 = d["PERIOD"].min(), d["PERIOD"].max()
     if by == "Account tree":
         d["_cat"] = d["ACCOUNT_ID"].astype(str).map(lambda a: OPEX_CATEGORY.get(a[:4], "Other"))
         cats = [c for c in OPEX_CATEGORY_ORDER if c in set(d["_cat"])] + sorted(set(d["_cat"]) - set(OPEX_CATEGORY_ORDER))
@@ -787,6 +893,38 @@ def page_opex():
                   "the three lines add back to the account. ") if (d["ACCOUNT_NAME"] == "Salaries").any() else ""
     T.note("Showing %s. %sPick a department in the Department filter at the top, or switch Rows to Department to compare departments." % (
         T.DEPT_NAMES.get(f.dept, f.dept) if f.dept else "all departments", split_note))
+    drill = st.session_state.get("opex_drill") if by == "Account tree" and not T.is_phone() else None
+    if drill and drill in acc_ids:
+        aid = acc_ids[drill]
+        T.card_title("Transactions: %s (account %s)" % (drill, aid))
+        if ver != "ACTUAL":
+            T.note("Transactions exist for Actual only; switch Version to Actual to see them.")
+            return
+        q = ("SELECT d.post_date, d.period, d.je_id, d.line_id, d.dept_id, d.cost_center, d.entity_id, d.source, d.counterparty_name, d.doc_type, d.doc_id, "
+             "d.memo, d.amount_usd FROM FPA_LAB.ACCT.GL_DETAIL d WHERE d.account_id = ? AND d.period BETWEEN ? AND ? AND d.dept_id <> 'CORP'")
+        qp = [aid, pd.Timestamp(p0).strftime("%Y-%m-%d"), pd.Timestamp(p1).strftime("%Y-%m-%d")]
+        if f.dept:
+            q += " AND d.dept_id = ?"; qp.append(f.dept)
+        det = T.run_query(q + " ORDER BY d.post_date, d.line_id", qp)
+        if det.empty:
+            T.empty_state("No transactions for this account in the selected period.")
+            return
+        det["DEPT_ID"] = det["DEPT_ID"].map(lambda x: T.DEPT_NAMES.get(x, x))
+        split = drill in ("Salaries", "Bonus", "Benefits and payroll taxes")
+        c1, c2, c3 = st.columns([2, 2, 1])
+        c1.metric("Transactions", "{:,}".format(len(det)))
+        c2.metric("Total", T.fmt_num(det["AMOUNT_USD"].sum()))
+        if c3.button("Close", key="opex_drill_close"):
+            st.session_state["opex_drill"] = None
+            st.rerun()
+        if split:
+            T.note("%s is an allocated share of GL account 6000, so these are all of account 6000's postings; the %s line is %s of them." % (
+                drill, drill, T.fmt_num(acc_tot.get(drill, 0))))
+        elif abs(det["AMOUNT_USD"].sum() - acc_tot.get(drill, 0)) < 1:
+            st.caption("Ties to the table: the transactions add up to the account's total for the period.")
+        st.dataframe(det, hide_index=True, use_container_width=True, height=min(60 + 35 * len(det), 460),
+                     column_config={"AMOUNT_USD": st.column_config.NumberColumn("Amount ($)", format="localized"),
+                                    "DEPT_ID": st.column_config.TextColumn("Department")})
 
 
 def opex_click_grid(out: pd.DataFrame, show: list, cats: list) -> None:
@@ -800,6 +938,10 @@ def opex_click_grid(out: pd.DataFrame, show: list, cats: list) -> None:
         sel = ev["selection"] if ev else {}
         rows = list(sel.get("rows", [])) + [c[0] for c in sel.get("cells", [])]
         k = keys[rows[0]] if rows and rows[0] < len(keys) else None
+        if k and k[0] == "acc":
+            ss["opex_drill"] = k[1]   # an account row: show its GL transactions below the table
+            ss["opex_grid_n"] = ss.get("opex_grid_n", 0) + 1
+            return
         if not (k and k[0] == "cat"):
             return
         cur = list(cats) if ss.get("opex_expand_all") else list(ss.get("opex_open", []))
@@ -816,7 +958,7 @@ def opex_click_grid(out: pd.DataFrame, show: list, cats: list) -> None:
     cfg = {"Line": st.column_config.TextColumn("Line", width="large")}
     st.dataframe(sty, hide_index=True, use_container_width=True, column_config=cfg, on_select=_toggle, selection_mode=["single-row", "single-cell"],
                  key=tkey, height=min(38 + 35 * len(disp), 1200))
-    st.caption("Click a ▸ category row to open it and ▾ to close it, or use Expand all.")
+    st.caption("Click a ▸ category row to open it and ▾ to close it, or use Expand all. Click an account row to see its transactions.")
 
 
 # Expense categories for the Opex account tree (by GL account number)
@@ -928,10 +1070,6 @@ def page_headcount():
         for dpt in cst.index:
             rows.append(dict(Line=T.DEPT_NAMES[dpt], _lvl=1, _style="", _fmt="money", **cst.loc[dpt].to_dict()))
         rows.append(dict(Line="Total people cost", _lvl=0, _style="tot", _fmt="money", **cst.sum().to_dict()))
-        T.card_title("FY%d %s" % (sel_fy, "working forecast (roster + open reqs)" if sel_fy == 2028 else "actual"))
-        T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
-        T.note("Each column is that period's cash people cost in $K: base salary times (1 + bonus target) times (1 + benefits load), divided by 12, with a 3.5% merit step each January. "
-               "Stock-based pay is not included (it posts to account 6050). The FY2028 view adds open requisitions to the roster.")
         if not base_p.empty:
             ch_d = pd.concat([base_p.assign(Plan="Working forecast"), what_p.assign(Plan="What-if")])
             ch_d["Headcount"] = cur + ch_d["reqs"]
@@ -950,6 +1088,10 @@ def page_headcount():
                     x=alt.X("yearmonth(PERIOD):T", title=None, axis=T.month_axis()), xOffset="Plan:N",
                     y=alt.Y("Value:Q", title=f.unit), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
                 T.show_chart(ch, 240)
+        T.card_title("FY%d %s" % (sel_fy, "working forecast (roster + open reqs)" if sel_fy == 2028 else "actual"))
+        T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+        T.note("Each column is that period's cash people cost in $K: base salary times (1 + bonus target) times (1 + benefits load), divided by 12, with a 3.5% merit step each January. "
+               "Stock-based pay is not included (it posts to account 6050). The FY2028 view adds open requisitions to the roster.")
     with t2:
         if need(ros, "Roster is not available."):
             r = ros[ros["DEPT_ID"].isin(depts)].copy()
@@ -1267,95 +1409,6 @@ LIKELY_RANGE_HELP = ("Low to high value the ML forecast gives with 90% confidenc
                      "Scaled to the working forecast. Shown for product revenue only.")
 
 
-def page_board_pack():
-    f = T.get_filters()
-    T.page_header("Board pack", "Reporting", ctx(f))
-    fy = f.fiscal_year
-    act, fcst = long_pnl("ACTUAL"), long_pnl("FORECAST_BASE")
-    if not need(act, "Financial data is not loaded yet. Run the setup scripts through sql/14."):
-        return
-    allv = pd.concat([act, fcst], ignore_index=True)
-    cur, prev = allv[allv["FY"] == fy], allv[allv["FY"] == fy - 1]
-    g1, g0 = totals(apply_basis(cur, "GAAP")), totals(apply_basis(prev, "GAAP"))
-    n1, n0 = totals(apply_basis(cur, "NON_GAAP")), totals(apply_basis(prev, "NON_GAAP"))
-    kpi, fcd = Q.kpi_annual(), Q.forecast()
-    ver = "ACTUAL" if fy <= 2027 else "FORECAST_BASE"
-    k = kpi[(kpi["FISCAL_YEAR"] == fy) & (kpi["VERSION"] == ver)] if not kpi.empty else kpi
-    k = k.iloc[0] if not k.empty else None
-    u = f.unit
-    def pct(a, b): return T.fmt_pct(a / b) if b else "–"
-    T.card_title("Key business metrics (10-K style) · FY%d%s" % (fy, "" if fy <= 2027 else " forecast"))
-    T.kpi_tiles([
-        {"label": "Total revenue", "value": T.fmt_num(g1["rev"], u), "delta": "%s YoY" % T.fmt_pct(g1["rev"] / g0["rev"] - 1) if g0["rev"] else "", "good": g1["rev"] >= g0["rev"]},
-        {"label": "Product revenue", "value": T.fmt_num(g1["prod"], u), "delta": "%s YoY" % T.fmt_pct(g1["prod"] / g0["prod"] - 1) if g0["prod"] else "", "good": g1["prod"] >= g0["prod"]},
-        {"label": "Net revenue retention", "value": T.fmt_pct(k["NRR"], 0) if k is not None and pd.notna(k["NRR"]) else "–"},
-        {"label": "Customers > $1M TTM", "value": T.fmt_count(k["CUSTOMERS_1M"]) if k is not None and pd.notna(k["CUSTOMERS_1M"]) else "–"},
-        {"label": "Forbes G2000 customers", "value": T.fmt_count(k["G2000_CUSTOMERS"]) if k is not None and pd.notna(k["G2000_CUSTOMERS"]) else "–"},
-        {"label": "RPO", "value": T.fmt_num(k["RPO_USD"], u) if k is not None and pd.notna(k["RPO_USD"]) else "–"},
-        {"label": "Current RPO", "value": T.fmt_num(k["CRPO_USD"], u) if k is not None and pd.notna(k["CRPO_USD"]) else "–"},
-        {"label": "Product GM, GAAP", "value": pct(g1["pgp"], g1["prod"])},
-        {"label": "Product GM, non-GAAP", "value": pct(n1["pgp"], n1["prod"])},
-    ])
-    c1, c2 = st.columns([3, 2])
-    with c1:
-        T.card_title("P&L summary: FY%d vs FY%d" % (fy, fy - 1))
-        rows = []
-        for lbl, key, sign in (("Product revenue", "prod", 1), ("Total revenue", "rev", 1), ("Gross profit", "gp", 1), ("Operating expenses", "opx", 1), ("Operating income (GAAP)", "oi", 1)):
-            rows.append({"Line": lbl, "FY%d" % fy: g1[key], "FY%d" % (fy - 1): g0[key], "YoY": (g1[key] / g0[key] - 1) if g0[key] and g0[key] > 0 and g1[key] > 0 else None})
-        rows.append({"Line": "Operating income (non-GAAP)", "FY%d" % fy: n1["oi"], "FY%d" % (fy - 1): n0["oi"], "YoY": (n1["oi"] / n0["oi"] - 1) if n0["oi"] > 0 and n1["oi"] > 0 else None})
-        d = pd.DataFrame(rows)
-        for c in ("FY%d" % fy, "FY%d" % (fy - 1)):
-            d[c] = d[c].map(lambda v: T.fmt_num(v, u))
-        d["YoY"] = d["YoY"].map(lambda v: T.fmt_pct(v) if v is not None and pd.notna(v) else "n/m")
-        mrow = {"Line": "Operating margin (GAAP / non-GAAP)", "FY%d" % fy: "%s / %s" % (pct(g1["oi"], g1["rev"]), pct(n1["oi"], n1["rev"])), "FY%d" % (fy - 1): "%s / %s" % (pct(g0["oi"], g0["rev"]), pct(n0["oi"], n0["rev"])), "YoY": ""}
-        d = pd.concat([d, pd.DataFrame([mrow])], ignore_index=True)
-        if T.is_phone():
-            T.wrapped_table(d)
-        else:
-            st.dataframe(d, hide_index=True, use_container_width=True)
-    with c2:
-        T.card_title("Cash and balance sheet")
-        if not fcd.empty:
-            fy_c = fcd[fcd["FISCAL_YEAR"] == max(fy, 2028)]
-            cash = fy_c.sort_values("PERIOD")["ENDING_CASH"].iloc[-1] if not fy_c.empty else None
-            T.kpi_tiles([{"label": "Ending cash (FY%d forecast)" % max(fy, 2028), "value": T.fmt_num(cash, u) if cash is not None else "–"},
-                         {"label": "Free cash flow (FY%d forecast)" % max(fy, 2028), "value": T.fmt_num(fy_c["FREE_CASH_FLOW"].sum(), u)},
-                         {"label": "Deferred revenue", "value": T.fmt_num(k["DEFERRED_REVENUE_USD"], u) if k is not None and pd.notna(k["DEFERRED_REVENUE_USD"]) else "–"},
-                         {"label": "Opening cash (Jan 2027)", "value": T.fmt_num(30000000, u)}])
-            ch = alt.Chart(fcd.assign(Value=fcd["ENDING_CASH"] / T.UNITS[u])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
-                x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("Value:Q", title="Ending cash " + u, axis=alt.Axis(format=T.axis_format(u))))
-            T.show_chart(ch, 200)
-    T.card_title("Outlook: FY2028 working forecast (guidance-style, with a likely range)")
-    ml = Q.ml_vs_plan()
-    f28 = fcd[fcd["FISCAL_YEAR"] == 2028] if not fcd.empty else fcd
-    if not f28.empty:
-        fc28 = totals(apply_basis(fcst[fcst["FY"] == 2028], "GAAP")) if not fcst.empty else None
-        nn28 = totals(apply_basis(fcst[fcst["FY"] == 2028], "NON_GAAP")) if not fcst.empty else None
-        lo = hi = None
-        if not ml.empty:
-            m28 = ml[ml["PERIOD"].map(T.fiscal_year) == 2028].groupby("PERIOD")[["ML_FORECAST", "ML_LOWER_90", "ML_UPPER_90"]].sum()
-            if len(m28):
-                scale = fc28["prod"] / m28["ML_FORECAST"].sum() if fc28 and m28["ML_FORECAST"].sum() else 1.0
-                lo, hi = m28["ML_LOWER_90"].sum() * scale, m28["ML_UPPER_90"].sum() * scale
-        q1 = fcst[(fcst["FY"] == 2028) & (fcst["FQ"] == 1) & (fcst["PNL_LINE"] == "Product revenue")]["AMOUNT"].sum() if not fcst.empty else 0
-        o = [("Product revenue", T.fmt_num(fc28["prod"], u), ("%s to %s" % (T.fmt_num(lo, u), T.fmt_num(hi, u))) if lo else "–"),
-             ("Q1 FY2028 product revenue", T.fmt_num(q1, u), "–"),
-             ("Total revenue", T.fmt_num(fc28["rev"], u), "–"),
-             ("Operating margin, GAAP", pct(fc28["oi"], fc28["rev"]), "–"), ("Operating margin, non-GAAP", pct(nn28["oi"], nn28["rev"]), "–"),
-             ("Free cash flow", T.fmt_num(f28["FREE_CASH_FLOW"].sum(), u), "–"), ("Ending headcount", T.fmt_count(f28.sort_values("PERIOD")["HEADCOUNT"].iloc[-1]), "–")]
-        outlook = pd.DataFrame(o, columns=["Metric", "Working forecast", "Likely range (90%)"])
-        if T.is_phone():
-            T.wrapped_table(outlook)      # a phone is too narrow for three dataframe columns; same values, wrapped text
-        else:
-            st.dataframe(outlook, hide_index=True, use_container_width=True,
-                         column_config={"Likely range (90%)": st.column_config.TextColumn("Likely range (90%)", help=LIKELY_RANGE_HELP)})
-        T.note("Likely range = the low and high value the ML forecast gives with 90% confidence, so the actual should land inside it about 9 times out of 10 (shown for product revenue only). "
-               "Synthetic company at about 1% of Snowflake's scale; the range is scaled to the working forecast. Not guidance.")
-    else:
-        T.empty_state("Forecast not loaded.")
-
-
-# =============================================================== navigation
 def _sp(f, title, icon, url):
     return st.Page(os.path.join("sys_pages", f), title=title, icon=icon, url_path=url)
 
@@ -1371,8 +1424,7 @@ nav = {
                   st.Page(page_gaap, title="GAAP vs non-GAAP", icon=":material/compare_arrows:", url_path="gaap"),
                   st.Page(page_bridge, title="Non-GAAP bridge", icon=":material/waterfall_chart:", url_path="bridge"),
                   st.Page(page_cash, title="Cash & balance sheet", icon=":material/account_balance:", url_path="cash"),
-                  st.Page(page_revenue, title="Revenue", icon=":material/trending_up:", url_path="revenue"),
-                  st.Page(page_board_pack, title="Board pack", icon=":material/slideshow:", url_path="board_pack")],
+                  st.Page(page_revenue, title="Revenue", icon=":material/trending_up:", url_path="revenue")],
     "Finance": [st.Page(page_plan_compare, title="Budget cases & forecasts", icon=":material/stacked_line_chart:", url_path="plan_compare"),
                 _sp("f_planning.py", "Line-item planning", ":material/edit_note:", "line_items"),
                 st.Page(page_scenarios, title="Scenarios", icon=":material/tune:", url_path="scenarios"),
@@ -1391,7 +1443,7 @@ nav = {
                    _sp("a_consolidation.py", "Consolidation", ":material/account_tree:", "consolidation")],
     "Admin": [_sp("m_master.py", "Master data", ":material/schema:", "master_data"),
               _sp("m_versions.py", "Versions", ":material/lock:", "versions"),
-              _sp("m_security.py", "Users, roles & SOX", ":material/admin_panel_settings:", "security"),
+              _sp("m_security.py", "Roles, users & SOX", ":material/admin_panel_settings:", "security"),
               _sp("m_inbox.py", "Comments & mentions", ":material/forum:", "mentions")],
     "Assistant": [st.Page(page_agent, title="Ask the agent", icon=":material/chat:", url_path="agent")],
 }

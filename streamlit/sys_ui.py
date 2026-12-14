@@ -1,6 +1,7 @@
 """Shared UI for the finance-system pages: global filter bar (session_state), acting user, hierarchy explorer with
 drill-to-transaction and tie check, comments and write calls (FPA_LAB.ADM.SP_APP_WRITE)."""
 import json
+import re
 from typing import Dict, List, Optional, Sequence
 
 import pandas as pd
@@ -87,11 +88,14 @@ def write(action: str, payload: dict) -> dict:
 
 # ---------------------------------------------------------------- hierarchy explorer + drill
 def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, key: str, unit="$K", compare: Optional[pd.DataFrame] = None,
-             depth_default: int = 1, comment_keys: Optional[set] = None, fav_col: Optional[str] = None):
+             depth_default: int = 1, comment_keys: Optional[set] = None, fav_col: Optional[str] = None, subtotals: Optional[list] = None):
     """df: detail rows with the level columns, a column-label column and a value column. Returns (selected node dict, chosen column) or (None, None).
     Expand and collapse with the depth control; every row is a rollup subtotal of the rows under it.
     fav_col: name of the FAVORABLE_WHEN column (from ADM.V_ACCOUNT_ATTR) on df and compare. With it the variance is "Fav/(unfav)": the effect
-    on income (+ = favorable) computed from the attribute, plus a Direction column; without it the variance is a plain Total - Compare."""
+    on income (+ = favorable) computed from the attribute, plus a Direction column; without it the variance is a plain Total - Compare.
+    subtotals: computed rows (not drillable) placed among the top-level rows, each (after, label, style, kind, good, fn).
+    after = 2-character prefix of the top-level key the row follows; style sub/tot/pct; kind money/pct; good = +1 when higher is
+    better for income, -1 when lower is; fn(P) returns the row's values, where P(*prefixes) sums the top-level rows with those prefixes."""
     if df.empty:
         T.empty_state(); return None, None
     names = {"STATEMENT_LINE": "Statement line", "ACCOUNT": "Account", "DEPT": "Department", "EXTERNAL_ROLLUP": "Rollup", "DEPT_GROUP": "Department group",
@@ -148,34 +152,68 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         else:
             t["Variance"] = [T.foot_var(a_, c_, dec, scale) for a_, c_ in zip(t["Total"], t["Compare"])]
     t = t.sort_values(by=list(levels), key=lambda s: s.replace("", " ").astype(str)).reset_index(drop=True)
-    t["Line"] = [("    " * r["_lv"]) + (("▾ " if is_open(r["_path"]) else "▸ ") if r["_lv"] < D - 1 else "") + str(r[levels[r["_lv"]]])
+    t["Line"] = [("    " * r["_lv"]) + (("▾ " if is_open(r["_path"]) else "▸ ") if r["_lv"] < D - 1 else "") + re.sub(r"^\d\d ", "", str(r[levels[r["_lv"]]]))
                  for _, r in t.iterrows()]
+    t["_style"], t["_kind"] = "", "money"
+    if subtotals:
+        L = t[t["_lv"] == 0].set_index(levels[0])
+        numc = cols + ["Total"] + (["Compare"] if "Compare" in t else [])
+
+        def P(*pfx):
+            # a 2-character item matches the line prefix; a longer item matches part of the line name
+            return L.loc[[any((str(k)[:2] == x) if len(x) == 2 else (x in str(k)) for x in pfx) for k in L.index], numc].sum()
+
+        extra = []
+        for after, label, style, kind, good, fn in subtotals:
+            vals = fn(P)
+            if vals is None:
+                continue
+            row = {c: vals.get(c) for c in numc}
+            row.update(Line=label, _lv=0, _path=None, _style=style, _kind=kind, _after=after)
+            if "Compare" in t and kind == "money":
+                a_, c_ = float(vals["Total"]), float(vals["Compare"])
+                row["Variance"] = T.foot_var(a_, c_, dec, scale) if good > 0 else T.foot_var(c_, a_, dec, scale)
+                if fav:
+                    row["Direction"] = T.variance_direction(T.ACTUAL_ABOVE_PLAN if good > 0 else T.ACTUAL_BELOW_PLAN, a_, c_)
+            extra.append(row)
+        recs, pending = [], list(extra)
+        for rec in t.to_dict("records"):
+            pf = str(rec[levels[0]])[:2]
+            while pending and pending[0]["_after"] < pf:
+                recs.append(pending.pop(0))
+            recs.append(rec)
+        recs += pending
+        t = pd.DataFrame(recs)
     paths = list(t["_path"])
     if comment_keys is not None:
         t["💬"] = ["●" if any(k in comment_keys for k in [str(r[l]).split(" ")[0] for l in levels[:r["_lv"] + 1]]) else "" for _, r in t.iterrows()]
     div = 1 if unit == "count" else 1e3          # $K only (count = head counts)
     show = t[["Line"] + (["💬"] if comment_keys is not None else []) + cols + (["Total"] if len(cols) > 1 else []) + (["Compare", "Variance"] + (["Direction"] if fav else []) if "Compare" in t else [])].copy()
+    money = (t["_kind"] == "money").values
     for c in cols + ["Total", "Compare", "Variance"]:
-        if c in show: show[c] = show[c] / div
-    for c in cols + ["Total", "Compare", "Variance"]:
-        if c in show: show[c] = [T.round_half_away(x, 0 if div > 1 else 2) for x in show[c]]
-    cfg = {c: st.column_config.NumberColumn(c, format="localized") for c in cols + ["Total", "Compare", "Variance"] if c in show}
-    if fav: cfg["Variance"] = st.column_config.NumberColumn("Fav / (unfav)", format="localized")
+        if c in show:
+            show[c] = [(T.round_half_away(x / div, 0 if div > 1 else 2) if m else x) if pd.notna(x) else None for x, m in zip(show[c], money)]
+    cfg = {}   # numbers are formatted by the Styler (a column_config entry on a number column would override it)
     cfg["Line"] = st.column_config.TextColumn("Line (%s)" % ("heads" if unit == "count" else "$K"), width="large")
     if T.is_phone():
         # Phone: the dataframe gave the wide "Line" column the whole screen, hiding every number. Show a wrapping HTML table instead and pick the drill row below.
-        T.scroll_table(show, height=520)
+        ph = show.copy()
+        for c in cols + ["Total", "Compare", "Variance"]:
+            if c in ph:
+                ph[c] = [T.fmt_pct(x) if k == "pct" else x for x, k in zip(ph[c], t["_kind"])]
+        T.scroll_table(ph, height=520)
         st.caption("Rows are rollup subtotals of the rows beneath them. Scroll sideways inside the table to see every column. Pick a row below to see its transactions and any stored comments.")
         opts = [str(x).strip() for x in show["Line"]]
+        opts = [o if isinstance(pp, tuple) else o + " (subtotal)" for o, pp in zip(opts, paths)]
 
         def _on_pick_phone():
             v = ss.get(key + "_pick")
             if v in opts:
                 pth = paths[opts.index(v)]
-                if len(pth) < D: ov[pth] = not is_open(pth)
+                if isinstance(pth, tuple) and len(pth) < D: ov[pth] = not is_open(pth)
 
         pick = st.selectbox("Open or drill into a row", ["(none)"] + list(dict.fromkeys(opts)), key=key + "_pick", on_change=_on_pick_phone)
-        if pick == "(none)" or pick not in opts:
+        if pick == "(none)" or pick not in opts or not isinstance(paths[opts.index(pick)], tuple):
             return None, None
         r = t.iloc[opts.index(pick)]
         colpick = st.selectbox("Drill column", ["Total"] + cols, key=key + "_c") if len(cols) > 1 else "Total"
@@ -189,7 +227,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         ev_ = ss.get(tkey)
         sel_ = ev_["selection"] if ev_ else {}
         rows_ = list(sel_.get("rows", [])) + [c[0] for c in sel_.get("cells", [])]
-        if not rows_ or rows_[0] >= len(paths):
+        if not rows_ or rows_[0] >= len(paths) or not isinstance(paths[rows_[0]], tuple):
             return
         pth = paths[rows_[0]]
         ss[key + "_sel"] = pth
@@ -197,10 +235,11 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
             ov[pth] = not is_open(pth)
         ss[key + "_n"] = ss.get(key + "_n", 0) + 1   # fresh table key: clears the highlight so the next click on any row registers
 
-    st.dataframe(show, hide_index=True, use_container_width=True, column_config=cfg, on_select=_on_click,
+    show_d = show.rename(columns={"Variance": "Fav / (unfav)"}) if fav else show
+    st.dataframe(_style_rows(show_d, t, cols + ["Total", "Compare", "Variance", "Fav / (unfav)"], unit), hide_index=True, use_container_width=True, column_config=cfg, on_select=_on_click,
                  selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(show), 560))
     cur = ss.get(key + "_sel")
-    if cur not in paths:
+    if not isinstance(cur, tuple) or cur not in paths:
         st.caption("Click a row with a triangle to open or close it, or click any row to see its transactions and stored comments. "
                    "Rows are rollup subtotals of the rows beneath them. A dot means an open comment is already stored.")
         return None, None
@@ -215,6 +254,35 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
     cell = r["Total"] if colpick == "Total" else r[colpick]
     node["_cell"] = float(cell)
     return node, colpick
+
+
+ROW_STYLE = {"sub": "background-color: #E8EEF6; font-weight: 700; color: #11365F",
+             "tot": "background-color: #D5E0EE; font-weight: 700; color: #11365F",
+             "pct": "font-style: italic; color: #5B6B7F",
+             0: "background-color: #F7F9FC; font-weight: 600; color: #11365F", 1: "", 2: "color: #4A5868"}
+
+
+def _style_rows(show: pd.DataFrame, t: pd.DataFrame, numcols: list, unit: str):
+    """Explorer table styling: shaded statement lines, plain accounts, grey departments, bold blue subtotals, italic ratios.
+    Numbers are shown in $K with parentheses for negatives (heads for unit='count'); ratio rows as percents."""
+    def num(v):
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return ""
+        v = float(v)
+        s_ = ("{:,.0f}" if unit != "count" or v == int(v) else "{:,.2f}").format(abs(v))
+        return "(%s)" % s_ if v < 0 else s_
+    show = show.reset_index(drop=True)
+    kinds, styles, lvls = list(t["_kind"]), list(t["_style"]), list(t["_lv"])
+    nc = [c for c in numcols if c in show]
+    sty = show.style
+    money_rows = [i for i, k in enumerate(kinds) if k != "pct"]
+    pct_rows = [i for i, k in enumerate(kinds) if k == "pct"]
+    if money_rows and nc:
+        sty = sty.format(num, subset=pd.IndexSlice[money_rows, nc])
+    if pct_rows and nc:
+        sty = sty.format(lambda v: T.fmt_pct(v), subset=pd.IndexSlice[pct_rows, nc])
+    css = [ROW_STYLE.get(st_ if st_ else int(lv), "") for st_, lv in zip(styles, lvls)]
+    return sty.apply(lambda r: [css[r.name]] * len(r), axis=1)
 
 
 def tie_badge(detail_total: float, cell: float):
