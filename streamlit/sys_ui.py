@@ -177,6 +177,9 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
                 row["Variance"] = T.foot_var(a_, c_, dec, scale) if good > 0 else T.foot_var(c_, a_, dec, scale)
                 if fav:
                     row["Direction"] = T.variance_direction(T.ACTUAL_ABOVE_PLAN if good > 0 else T.ACTUAL_BELOW_PLAN, a_, c_)
+            elif "Compare" in t and kind == "pct":
+                a_, c_ = vals.get("Total"), vals.get("Compare")
+                row["Variance"] = (float(a_) - float(c_)) * (1 if good > 0 else -1) if pd.notna(a_) and pd.notna(c_) else None   # margin points
             extra.append(row)
         recs, pending = [], list(extra)
         for rec in t.to_dict("records"):
@@ -196,8 +199,8 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         if c in show:
             show[c] = [(T.round_half_away(x / div, 0 if div > 1 else 2) if m else x) if pd.notna(x) else float("nan") for x, m in zip(show[c], money)]
     cfg = {}   # numbers are formatted by the Styler (a column_config entry on a number column would override it)
-    cfg["Line"] = st.column_config.TextColumn("Line (%s)" % ("heads" if unit == "count" else "$K"), width="large")
-    if T.is_phone():
+    cfg["Line"] = st.column_config.TextColumn("Line (%s)" % ("heads" if unit == "count" else "$K"), width="medium" if T.is_phone() else "large", pinned=True)
+    if False:   # phones use the same clickable table (pinned, narrower line column), so the triangles work there too
         # Phone: the dataframe gave the wide "Line" column the whole screen, hiding every number. Show a wrapping HTML table instead and pick the drill row below.
         ph = show.copy()
         for c in cols + ["Total", "Compare", "Variance"]:
@@ -318,13 +321,18 @@ def _style_rows(show: pd.DataFrame, t: pd.DataFrame, numcols: list, unit: str):
     show = show.reset_index(drop=True)
     kinds, styles, lvls = list(t["_kind"]), list(t["_style"]), list(t["_lv"])
     nc = [c for c in numcols if c in show]
+    for c in show.columns:   # blanks show empty, never "None": numbers as float NaN, text as ""
+        if c in nc:
+            show[c] = pd.to_numeric(show[c], errors="coerce").astype(float)
+        elif show[c].dtype == object:
+            show[c] = show[c].where(show[c].notna(), "")
     sty = show.style
     money_rows = [i for i, k in enumerate(kinds) if k != "pct"]
     pct_rows = [i for i, k in enumerate(kinds) if k == "pct"]
     if money_rows and nc:
-        sty = sty.format(num, subset=pd.IndexSlice[money_rows, nc])
+        sty = sty.format(num, subset=pd.IndexSlice[money_rows, nc], na_rep="")
     if pct_rows and nc:
-        sty = sty.format(lambda v: T.fmt_pct(v), subset=pd.IndexSlice[pct_rows, nc])
+        sty = sty.format(lambda v: T.fmt_pct(v), subset=pd.IndexSlice[pct_rows, nc], na_rep="")
     css = [ROW_STYLE.get(st_ if st_ else int(lv), "") for st_, lv in zip(styles, lvls)]
     return sty.apply(lambda r: [css[r.name]] * len(r), axis=1)
 

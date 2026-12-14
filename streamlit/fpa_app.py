@@ -324,6 +324,8 @@ def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str
     disp = out[["Line"] + list(show)].copy()
     if "_style" in out:
         disp.loc[out["_style"] == "hdr", list(show)] = 0.0   # header rows show blank cells (a null would print as "None")
+    blank = disp[list(show)].isna()                          # other empty cells: hold 0.0, shown blank below
+    disp[list(show)] = disp[list(show)].fillna(0.0)
     disp["Line"] = [("\u00a0" * 4 * int(lv)) + str(x) for x, lv in zip(disp["Line"], out["_lvl"])]
     style = out["_style"].fillna("") if "_style" in out else pd.Series("", index=out.index)
     fmt = out["_fmt"].fillna("money") if "_fmt" in out else pd.Series("money", index=out.index)
@@ -341,10 +343,14 @@ def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str
     hdr = [i for i in out.index if style[i] == "hdr"]
     if hdr:
         sty = sty.format(lambda v: "", subset=pd.IndexSlice[hdr, list(show)])
+    for c in show:
+        rows_ = [i for i in out.index if blank.at[i, c]]
+        if rows_:
+            sty = sty.format(lambda v: "", subset=pd.IndexSlice[rows_, [c]])
     shade = {"hdr": "font-weight: 700; color: #11365F", "sub": "background-color: #EEF3F8; font-weight: 600",
              "tot": "background-color: #DDE6F0; font-weight: 700", "pct": "font-style: italic; color: #5B6B7F"}
     sty = sty.apply(lambda r: [shade.get(style[r.name], "")] * len(r), axis=1)
-    cfg = {"Line": st.column_config.TextColumn("Line (%s)" % unit_label, width="large")}
+    cfg = {"Line": st.column_config.TextColumn("Line (%s)" % unit_label, width="medium" if T.is_phone() else "large", pinned=True)}
     st.dataframe(sty, hide_index=True, use_container_width=True, column_config=cfg, on_select=_click,
                  selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(disp), max_height))
 
@@ -361,7 +367,7 @@ def pnl_compare(frames: dict, key: str, diff=None) -> pd.DataFrame:
     ss.setdefault(key + "_open", [])
     ss.setdefault(key + "_all", False)
     show_all = st.toggle("Show account detail", key=key + "_all", help="Shows the accounts under every line. Or click a ▸ line to open just that one.")
-    clickable = not T.is_phone()
+    clickable = True   # triangles work on phones too (the line column is pinned and narrower there)
     stmt = statement(df, labels, show_all, open_lines=set(ss[key + "_open"]), arrows=clickable)
     nodes = [x for x in stmt["_node"].dropna().unique()]
     show = list(labels)
@@ -425,7 +431,7 @@ def page_pnl():
     ss.setdefault("pnl_open", [])
     ss.setdefault("pnl_all", False)
     show_accts = st.toggle("Show account detail", key="pnl_all", help="Shows the accounts under every line. Or click a ▸ line to open just that one.")
-    clickable = not T.is_phone()
+    clickable = True   # triangles work on phones too (the line column is pinned and narrower there)
     open_lines = set(ss["pnl_open"])
 
     def _toggle_line(n):
@@ -451,19 +457,42 @@ def page_pnl():
                           fmt_col="_fmt", total_cols=["Non-GAAP"])
         T.note("FY%d. Adjustments follow Snowflake's non-GAAP categories (SBC-related, amortization, acquisition, restructuring, impairment)." % f.fiscal_year)
         return
-    df = apply_basis(df, f.basis).assign(_c=lambda d: col_label(d, f.grain))
-    cols = ordered_cols(df, f.grain)
-    stmt = statement(df, cols, show_accts, open_lines=open_lines, arrows=clickable)
-    ss["pnl_nodes"] = [x for x in stmt["_node"].dropna().unique()]
+    df = apply_basis(df, f.basis)
     fycol = None
-    if f.grain != "Year":
+    if f.grain == "Year":
+        df = df.assign(_c=col_label(df, "Year"))
+        cols = ordered_cols(df, "Year")
+        stmt = statement(df, cols, show_accts, open_lines=open_lines, arrows=clickable)
+    else:
+        # Columns like a reporting system: pick months, quarters and the year; months run in order, each quarter follows its
+        # three months, and the full year comes last.
+        dflt = ["Months", "Quarters", "Year"] if f.grain == "Month" else ["Quarters", "Year"]
+        pick = (st.segmented_control("Columns", ["Months", "Quarters", "Year"], selection_mode="multi", default=dflt, key="pnl_cols_%s" % f.grain,
+                                     help="Choose any mix. Months run in order, each quarter total follows its three months, and the year total is last.")
+                or ["Year"])
+        df = df.assign(_c=lambda d: pd.to_datetime(d["LBL_MONTH"]).dt.strftime("%b %Y"))
+        mcols = list(df.groupby("_c")["PERIOD"].min().sort_values().index)
+        qmap = df.groupby("_c")["LBL_QUARTER"].first()
+        stmt = statement(df, mcols, show_accts, open_lines=open_lines, arrows=clickable)
         fycol = "FY%d" % f.fiscal_year
-        stmt[fycol] = stmt[cols].sum(axis=1)
-        tot = stmt[stmt["_fmt"] != "pct"]
-        rev = stmt.loc[stmt["Line"] == "Total revenue", fycol].iloc[0]
-        for lbl, num in (("Gross margin %", "Gross profit"), ("Operating margin %", "Operating income (loss)")):
-            stmt.loc[stmt["Line"] == lbl, fycol] = stmt.loc[stmt["Line"] == num, fycol].iloc[0] / rev if rev else None
-        cols = [fycol] + cols
+        cols, aggs = [], []
+        for q in list(dict.fromkeys(qmap.reindex(mcols))):
+            ms = [m for m in mcols if qmap[m] == q]
+            stmt[q] = stmt[ms].sum(axis=1)
+            aggs.append(q)
+            if "Months" in pick:
+                cols += ms
+            if "Quarters" in pick:
+                cols.append(q)
+        stmt[fycol] = stmt[mcols].sum(axis=1)
+        aggs.append(fycol)
+        if "Year" in pick or not cols:
+            cols.append(fycol)
+        for c in aggs:   # margins on quarter and year columns are recomputed, not summed
+            rev = stmt.loc[stmt["Line"] == "Total revenue", c].iloc[0]
+            for lbl, num in (("Gross margin %", "Gross profit"), ("Operating margin %", "Operating income (loss)")):
+                stmt.loc[stmt["Line"] == lbl, c] = stmt.loc[stmt["Line"] == num, c].iloc[0] / rev if rev else None
+    ss["pnl_nodes"] = [x for x in stmt["_node"].dropna().unique()]
     phone_compact = T.is_phone() and f.grain != "Year" and len(cols) > 4
     if phone_compact and not st.toggle("Show the columns by %s" % f.grain.lower(), value=False, key="pnl_phone_cols",
                                        help="Off: a compact view with the full-year total, the budget and the variance. On: every %s." % f.grain.lower()):
@@ -477,7 +506,7 @@ def page_pnl():
                     b = b[b["DEPT_ID"] == f.dept]
                 b = apply_basis(b, f.basis).assign(_c="Budget")
                 bud = statement(b, ["Budget"], show_accts, open_lines=open_lines, arrows=clickable) if not b.empty else None
-        comp = stmt[["Line", "_lvl", "_style", "_fmt", fycol]].copy()
+        comp = stmt[["Line", "_lvl", "_style", "_fmt", "_node", fycol]].copy()
         show = [fycol]
         if bud is not None and not bud.empty:
             bmap = {(r["Line"], r["_lvl"]): r["Budget"] for _, r in bud.iterrows()}
@@ -493,12 +522,12 @@ def page_pnl():
                     var.append(T.foot_var(r[fycol], bv))
             comp["Var vs budget"] = var
             show += ["Budget", "Var vs budget"]
-        T.render_grid(comp, "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", total_cols=[fycol], max_height=1400)
+        click_grid(comp, show, "pnl_ph", _toggle_line)
         T.note("Compact phone view: full-year total%s. Variance = rounded %s minus rounded budget, in $K. Turn on the switch above for the columns by %s."
                % (" with the FY2027 budget and the variance to it" if len(show) > 1 else "", f.version_label.lower(), f.grain.lower()))
     else:
         if len(cols) > 8 and not phone_compact:
-            T.note("The statement is wider than the screen: scroll sideways inside the table to see every month. The line name stays pinned, and the full-year total is the first amount column.")
+            T.note("The statement is wider than the screen: scroll sideways inside the table to see every month. The line name stays pinned while you scroll; quarter totals follow their months and the full year is last.")
         if clickable:
             click_grid(stmt, cols, "pnl", _toggle_line)
             st.caption("Click a ▸ line to show its accounts and ▾ to hide them, or turn on Show account detail for every line.")
@@ -627,14 +656,11 @@ def page_bridge():
         else:
             ss["br_drill"] = nd
 
-    if T.is_phone():
-        T.render_grid(tbl, "Line", ["Amount"], unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
-    else:
-        click_grid(tbl, ["Amount", "% of revenue"], "br", _on_bridge, pct_cols=["% of revenue"], max_height=900)
-        st.caption("Click a ▸ adjustment to see the accounts and functions behind it, then click an account row to see its transactions.")
+    click_grid(tbl, ["Amount", "% of revenue"], "br", _on_bridge, pct_cols=["% of revenue"], max_height=900)
+    st.caption("Click a ▸ adjustment to see the accounts and functions behind it, then click an account row to see its transactions.")
     T.note("Reconciliation in the format of Snowflake's Q3 FY27 earnings release. Untick an adjustment to see the bridge without it.")
     nd = ss.get("br_drill")
-    if not nd or T.is_phone() or nd[1] not in chosen:
+    if not nd or nd[1] not in chosen:
         return
     _, t_, acct, pline, depts, amt = nd
     T.card_title("Transactions: %s · %s · %s" % (ADJ_LABELS[t_], acct, pline))
@@ -837,18 +863,15 @@ def balance_sheet_tab(f) -> None:
             ss["bs_drill"] = nd
 
     T.card_title("Balance sheet at month end (from the subledgers)")
-    if T.is_phone():
-        T.render_grid(tbl, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1400)
-    else:
-        click_grid(tbl, cols, "bs", _on, max_height=1400)
-        st.caption("Click a ▸ line to see the accounts behind it (bank accounts, securities, customers, asset classes, leases, vendors), "
-                   "then click one of those rows to see its records.")
+    click_grid(tbl, cols, "bs", _on, max_height=1400)
+    st.caption("Click a ▸ line to see the accounts behind it (bank accounts, securities, customers, asset classes, leases, vendors), "
+               "then click one of those rows to see its records.")
     T.note("Built from the subledgers at each month end: bank balances, investments held, open AR invoices less payments, unamortized prepaids, "
            "fixed-asset net book value, the lease schedule, AP invoices not yet due and the deferred revenue rollforward. The AR and AP subledgers are "
            "loaded from Aug and Nov 2026, so the sheet shows the last three closed months. Accrued liabilities are not in the extract, so equity is "
            "the balancing figure. Current ratio and quick ratio are shown as percentages (150% = 1.5x).")
     nd = ss.get("bs_drill")
-    if not nd or T.is_phone():
+    if not nd:
         return
     _, grp, item, key = nd
     T.card_title("Records: %s · %s" % (grp, item))
@@ -938,11 +961,8 @@ def cash_flow_tab(f, fc) -> None:
                      {"label": "Collections / billings · FY%d" % fy, "value": T.fmt_pct(tot("COLLECTIONS") / tot("BILLINGS")) if tot("BILLINGS") else "–"},
                      {"label": "Ending cash · FY%d" % fy, "value": T.fmt_num(float(d.sort_values("PERIOD")["ENDING_CASH"].iloc[-1]), "$K")}])
     T.card_title("Cash flow, FY%d working forecast" % fy)
-    if T.is_phone():
-        T.render_grid(tbl, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1400)
-    else:
-        click_grid(tbl, cols, "cf", _on, max_height=1400)
-        st.caption("Click a ▸ group to open it and ▾ to close it.")
+    click_grid(tbl, cols, "cf", _on, max_height=1400)
+    st.caption("Click a ▸ group to open it and ▾ to close it.")
     T.note("Operating cash flow = free cash flow + capital expenditures. Margins divide by revenue for the same period; cash conversion divides free cash flow "
            "by non-GAAP net income. Monthly ratios swing because annual contracts are billed upfront in February; switch Time to Quarter or Year for steadier "
            "ratios. The forecast is a plan, so it has no transactions to open; the Balance sheet tab opens to the subledger records.")
@@ -1187,9 +1207,12 @@ def customers_section(f) -> None:
         T.show_chart(bars + txt, 300)
     with v2:
         T.card_title("Top 10 customers, FY%d" % fy)
-        top = by_c.nlargest(10, "rev").assign(Value=lambda x: x["rev"] / T.UNITS[f.unit]).rename(columns={seg: "Segment"})
+        tseg = "INDUSTRY" if seg == "SIZE_TIER" else seg     # the top 10 are big by definition, so size would say nothing: color by industry
+        top = by_c.nlargest(10, "rev").assign(Value=lambda x: x["rev"] / T.UNITS[f.unit])
+        top["Segment"] = top["CUSTOMER_ID"].map(cur.groupby("CUSTOMER_ID")[tseg].first())
+        tord = order if tseg == seg else sorted(top["Segment"].dropna().unique())
         tb = alt.Chart(top).mark_bar().encode(y=alt.Y("CUSTOMER:N", sort="-x", title=None), x=alt.X("Value:Q", title=f.unit),
-                                              color=alt.Color("Segment:N", title=None, sort=order, scale=alt.Scale(domain=order, range=T.PALETTE * 2)),
+                                              color=alt.Color("Segment:N", title=None if tseg == seg else "Industry", sort=tord, scale=alt.Scale(domain=tord, range=T.PALETTE * 2)),
                                               tooltip=[alt.Tooltip("CUSTOMER:N", title="Customer"), "Segment:N", alt.Tooltip("Value:Q", format=",.0f", title=f.unit)])
         T.show_chart(tb, 300)
 
@@ -1198,7 +1221,7 @@ def customers_section(f) -> None:
     okey = "cust_open_%s" % seg
     ss.setdefault(okey, [])
     open_s = set(ss[okey])
-    clickable = not T.is_phone()
+    clickable = True   # triangles work on phones too (the line column is pinned and narrower there)
     ycol, pcol = "FY%d revenue" % fy, "FY%d revenue" % (fy - 1)
     rows = []
     for _, s in seg_tot.iterrows():
@@ -1361,7 +1384,7 @@ def page_opex():
             out["Budget FY2027"] = bud
             out["Var (fav/(unfav))"] = var
             show += ["Budget FY2027", "Var (fav/(unfav))"]
-    if by == "Account tree" and not T.is_phone():
+    if by == "Account tree":
         opex_click_grid(out, show, cats)
     else:
         T.render_grid(out.drop(columns="_key").assign(_fmt="money"), "Line", show, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
@@ -1370,7 +1393,7 @@ def page_opex():
                   "the three lines add back to the account. ") if (d["ACCOUNT_NAME"] == "Salaries").any() else ""
     T.note("Showing %s. %sPick a department in the Department filter at the top, or switch Rows to Department to compare departments." % (
         T.DEPT_NAMES.get(f.dept, f.dept) if f.dept else "all departments", split_note))
-    drill = st.session_state.get("opex_drill") if by == "Account tree" and not T.is_phone() else None
+    drill = st.session_state.get("opex_drill") if by == "Account tree" else None
     if drill and drill in acc_ids:
         aid = acc_ids[drill]
         T.card_title("Transactions: %s (account %s)" % (drill, aid))
@@ -1432,7 +1455,7 @@ def opex_click_grid(out: pd.DataFrame, show: list, cats: list) -> None:
     shade = {"sub": "background-color: #EEF3F8; font-weight: 600", "tot": "background-color: #DDE6F0; font-weight: 700"}
     sty = (disp.style.format({c: (lambda v: T.fmt_num(v)) for c in show})
            .apply(lambda r: [shade.get(out.loc[r.name, "_style"], "")] * len(r), axis=1))
-    cfg = {"Line": st.column_config.TextColumn("Line", width="large")}
+    cfg = {"Line": st.column_config.TextColumn("Line", width="medium" if T.is_phone() else "large", pinned=True)}
     st.dataframe(sty, hide_index=True, use_container_width=True, column_config=cfg, on_select=_toggle, selection_mode=["single-row", "single-cell"],
                  key=tkey, height=min(38 + 35 * len(disp), 1200))
     st.caption("Click a ▸ category row to open it and ▾ to close it, or use Expand all. Click an account row to see its transactions.")

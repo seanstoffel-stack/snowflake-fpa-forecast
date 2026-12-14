@@ -22,7 +22,16 @@ with t[1]:
     U.table(T.run_query("SELECT rule_id, permission_a, permission_b, risk, description FROM FPA_LAB.ADM.SOD_RULES"), hide_index=True, use_container_width=True)
     U.table(sod, hide_index=True, use_container_width=True)
 with t[2]: U.table(rev, hide_index=True, use_container_width=True, height=460)
-with t[3]: U.table(itgc, hide_index=True, use_container_width=True)
+with t[3]:
+    if itgc.empty:
+        T.empty_state()
+    else:
+        for dom in sorted(itgc["DOMAIN"].dropna().unique()):   # grouped by ITGC domain, like the Assumptions page
+            g = itgc[itgc["DOMAIN"] == dom]
+            ev = g["EVIDENCE_STATUS"].str.strip().str.upper()
+            label = "%s  ·  %d controls  ·  %d evidence collected" % (dom, len(g), int((ev == "COLLECTED").sum()))
+            with st.expander(label, expanded=bool((ev == "EXCEPTION").any())):
+                U.table(g.drop(columns=["DOMAIN"]), hide_index=True, use_container_width=True)
 with t[4]:
     U.table(T.run_query("SELECT policy_name, policy_type, applies_to, column_or_key, logic FROM FPA_LAB.ADM.SECURITY_POLICIES"), hide_index=True, use_container_width=True)
     T.note("Row access (CORE.RAP_REGION) and masking (CORE.MP_COMPENSATION, CORE.MP_PCT) are live Snowflake policies. Access history lives in SNOWFLAKE.ACCOUNT_USAGE.ACCESS_HISTORY, which the app role cannot read; CTRL.V_ACCESS_REVIEW_LATEST snapshots grants.")
