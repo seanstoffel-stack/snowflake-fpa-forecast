@@ -51,16 +51,8 @@ layer, search, an agent and an app.
 **Fiscal calendar matches Snowflake's: the fiscal year ends January 31** (FY2027 = Feb 2026 – Jan 2027; Q3 = Aug – Oct,
 the quarter in Snowflake's Q3 FY27 release). History is Feb 2023 – Jan 2027 (FY2024–FY2027); the forecast is Feb 2027 – Jan 2030 (FY2028–FY2030).
 
-### Public sources used for the business model (definitions only; no numbers are copied)
-| Source | What it was used for |
-|---|---|
-| Snowflake Inc. Form 10-K for fiscal 2026 (filed 2026-03-20): <https://www.sec.gov/Archives/edgar/data/1640147/000164014726000008/snow-20260131.htm> | Product revenue on consumption; capacity contracts of 1–4 years billed annually in advance; rollover; on-demand in arrears; NRR, $1M-customer and Forbes Global 2000 definitions; RPO definition; cost of revenue = third-party cloud infrastructure + support personnel |
-| Snowflake Inc. Form 10-Q for the quarter ended 2026-10-31 (filed 2026-12-04): <https://www.sec.gov/Archives/edgar/data/1640147/000164014726000051/snow-20261031.htm> | Current RPO (portion expected in the next 12 months) and weighted remaining life; AI/GPU costs in cost of revenue; free cash flow definition |
-| Snowflake Inc. Form 10-K for fiscal 2025: <https://www.sec.gov/Archives/edgar/data/1640147/000164014725000052/snow-20250131.htm> | Consumption optimization and seasonality (holiday consumption dip, FCF highest in Q1/Q4) |
-| Snowflake Q3 FY27 earnings release (Dec 2, 2026): <https://www.sec.gov/Archives/edgar/data/1640147/000164014726000046/fy2027q3earnings.htm> | The five non-GAAP adjustment categories and the reconciliation format (product gross profit, operating income, net income, FCF and adjusted FCF); calibration targets: product GM 69.2% GAAP vs 72.6% non-GAAP, operating margin −12.9% vs 16.6%, SBC-related charges about 27% of revenue |
-| Snowflake Service Consumption Table: <https://www.snowflake.com/legal-files/CreditConsumptionTable.pdf> | Shape of the price list: on-demand price per credit by edition and region, storage per TB per month |
-
-How the demo applies those definitions:
+### How the KPIs are defined
+Definitions follow Snowflake's public filings (listed under [Sources](#sources) at the end).
 * **NRR** = this year's product revenue from capacity customers active at the start of the prior year,
   divided by their prior-year product revenue; churned customers count as zero (the 10-K uses the same
   cohort logic over a trailing two-year window).
@@ -125,28 +117,51 @@ In the app: **Reports › Budget cases & forecasts** (views *Budget cases* and *
 and every new version in the sidebar Version filter. Agent: verified queries `vq_budget_cases` and `vq_forecast_change_*`.
 
 ## The app: Snowflake Jr. Finance & Accounting Suite (modeled on Workday Adaptive Planning)
-`streamlit/fpa_app.py` (pages), `streamlit/theme.py` (shared CSS, number formatting, sidebar filters, report grids),
-`streamlit/fpa_data.py` (every query, cached; no SQL is ever shown in the UI).
+Streamlit in Snowflake, installed from this repo through a Git repository object (`sql/13`). Code: `streamlit/fpa_app.py` (pages),
+`streamlit/sys_pages/` and `streamlit/ops_pages/` (system and finance-operations pages), `streamlit/theme.py` (layout, number
+formatting, filters, tables), `streamlit/fpa_data.py` (every query, cached, with bind parameters; no SQL is shown in the UI).
+An offline copy that runs without Snowflake is in [snowflake-jr-demo](https://github.com/seanstoffel-stack/snowflake-jr-demo)
+(live at <https://jr-fpa-demo.streamlit.app/>).
 
-**Global filters (left sidebar, kept across pages):** Version (Actual, Budget FY2027 with its Low and High cases, forecasts at the Q2 and Q3 close, Working Forecast, Scenario),
-Fiscal year (Feb–Jan, FY ends Jan 31), Time (month / quarter / year), Level (all departments or one department),
-Basis (GAAP / non-GAAP / side by side), Currency display ($, $K, $M). Negatives show in parentheses; subtotals are bold;
-accounts are indented under their P&L line.
+**Filters (one bar at the top of every page, kept as you move around):** Version (Actual, FY2027 budget with Low and High cases,
+forecasts taken at the Q2 and Q3 close, the working forecast, a scenario), Fiscal year (Feb-Jan; the year ends Jan 31),
+Time (month, quarter or year), Department, and Basis (GAAP, non-GAAP or side by side). Amounts are in $K; negatives show in
+parentheses; subtotals are bold. Use **Menu: jump to any page** to move between pages.
+
+**How the tables work:** statements read like a planning system. Click a ▸ line to open it and ▾ to close it, or switch on
+*Show account detail*. The line column stays pinned when you scroll sideways. Statements can show months, quarters and the
+year together (each quarter after its three months, the year last, totals shaded). Clicking an account opens the GL lines behind it.
 
 | Section | Page | What it shows |
 |---|---|---|
-| Dashboards | Executive dashboard | KPI tiles (revenue, product revenue growth, NRR, GAAP and non-GAAP operating margin, FCF, ending headcount, revenue per employee); revenue actual vs budget vs forecast; FY2027 budget-to-actual operating income waterfall; opex by department; headcount trend |
-| Reports | Income statement | Accounts as rows, periods as columns, FY total; account drill-down; department filter; CSV export |
-| Reports | GAAP vs non-GAAP | GAAP, adjustments and non-GAAP side by side for a quarter or year; % of revenue; operating margin by quarter on both bases |
-| Reports | Non-GAAP bridge | Waterfall from GAAP to non-GAAP (operating income, product gross profit, net income); adjustment types toggle live |
-| Reports | Cash & balance sheet | Billings, collections, capex, FCF, adjusted FCF; ending cash, deferred revenue, RPO, cRPO |
-| Sheets | Revenue drivers | Customers, credits, storage, revenue per credit (actuals) or the driver forecast; revenue mix |
-| Sheets | Headcount | Workforce plan by department and month, roster (pay masked by policy), open reqs, hires vs plan, planned attrition, roster-to-GL tie-out, and a session-only what-if (delay hires, hiring freeze) that flows to FY2028 opex and non-GAAP margin |
-| Sheets | Opex | Department × account grid with FY2027 budget and variance |
-| Planning | Scenarios | The six forecast drivers; base vs scenario by year; pick Version → Scenario to see it in every report |
-| Planning | ML forecast & anomalies | ML.FORECAST band vs the driver plan; hosting-spend anomalies |
-| Assistant | Ask the agent | Cortex Agent chat; any SQL it ran sits in a collapsed "How this was calculated" expander |
-| Operations | `streamlit/ops_pages/*.py` | Finance-operations pages (close, reconciliations, journals, AP, collections, controls) appear here automatically when present |
+| Reporting | Executive dashboard | KPI tiles (revenue, product revenue growth, NRR, GAAP and non-GAAP operating margin, FCF, ending headcount, revenue per employee); revenue actual vs budget vs forecast; budget-to-actual operating income bridge |
+| Reporting | Income statement | Revenue, cost of revenue, gross profit, opex, EBITDA and operating income, expandable to accounts; months, quarters and year side by side; drill to GL lines; CSV export |
+| Reporting | Statements explorer & drill | Pivot of any statement by line, account and department with budget comparison, favorable/unfavorable variance and drill to transactions |
+| Reporting | GAAP vs non-GAAP | GAAP, adjustments and non-GAAP side by side for a quarter or year, with margins on both bases |
+| Reporting | Non-GAAP bridge | Waterfall from GAAP to non-GAAP by adjustment type (SBC, amortization, acquisition, restructuring, impairment); drill to GL lines |
+| Reporting | Cash & balance sheet | Balance sheet built from the subledgers (cash, investments, AR, prepaids, fixed assets, leases, AP, deferred revenue) by month, quarter or year, each line opening to its records; cash flow with FCF, collections and ending RPO/cRPO |
+| Reporting | Revenue | Customers by size, industry and region with drill to each (fictional) customer; revenue drivers (credits, storage, price per credit); NRR and gross retention |
+| Finance | Budget cases & forecasts | FY2027 Low / Base / High budget and the Q2 vs Q3 forecast, as expandable P&Ls with a change waterfall |
+| Finance | Line-item planning | Plan by P&L line, account and department; click a department to edit its splits (positions, vendors, cloud, programs, customer cohorts): add, copy, or copy to other months. Writes go through one audited procedure that rejects locked versions |
+| Finance | Scenarios | Six forecast levers (optimization, price, edition mix, hosting cost, AI ramp, top-customer downsell) with base vs scenario P&L |
+| Finance | Headcount | Workforce plan by month, quarter or year (actuals, to-be-hired or both), roster, open reqs, hires vs plan, attrition, a hiring-freeze what-if, and the payroll-to-GL tie-out (within 0.19%) |
+| Finance | Headcount detail | Headcount by department, level and location with employee lists; fully loaded cost; span of control |
+| Finance | Opex | Department x account tree (Payroll > Salaries, Bonus, Benefits, ...) vs budget, with drill to GL lines |
+| Finance | Cloud spend | Hosting cost by vendor and cost category, consolidated by default |
+| Finance | Fixed assets | Asset classes opening to assets, depreciation schedules and net book value |
+| Finance | Assumptions | Planning assumptions grouped by area (revenue, pricing, hosting, people, opex, SBC, cash) |
+| Finance | ML forecast & anomalies | `ML.FORECAST` band vs the driver plan; hosting-spend anomaly detection |
+| Accounting | Close & controls | Close checklist grouped by phase with late tasks flagged; SOX controls matrix with automated tests |
+| Accounting | Reconciliations | Bank-to-GL auto-match, exceptions with AI root cause, intercompany matching |
+| Accounting | Payables & P2P | Three-way match, duplicate invoices, AI invoice capture, GRNI accruals, process mining |
+| Accounting | Collections & revenue | AR aging, collection priority, AI dunning drafts (never sent), capacity drawdown |
+| Accounting | Journal entries | JE anomaly flags with AI review notes; agent-drafted accruals awaiting a separate approver |
+| Accounting | Revenue recognition, Leases & prepaids, Tax, Treasury, Consolidation | Rollforwards and schedules for each area; consolidation by entity with eliminations |
+| Admin | Master data | Chart of accounts as a tree (assets through memo), account attributes that drive variance direction and the non-GAAP bridge |
+| Admin | Versions | Version status, locks and copies |
+| Admin | Roles, users & SOX | App roles, segregation of duties, access review, ITGCs grouped by domain |
+| Admin | Comments & mentions | Cell-level comments with @mentions |
+| Assistant | Ask the agent | Cortex Agent chat over the semantic view, Cortex Search and the scenario procedure; any SQL it ran sits in a collapsed "How this was calculated" expander |
 
 ### Headcount planning (`sql/09c_headcount.sql`, `data/headcount/`)
 * `CORE.HC_ROSTER` (100 employees: department, role, level, location, start date, salary, bonus, 22% benefits load, SBC grant)
@@ -245,17 +260,6 @@ numbers), `python3 -m unittest discover -s snowpark -p 'test_*.py'` (model and a
 | `hosting_cost_change` | Hyperscaler cost per credit and per TB | 0 |
 | `ai_ramp` | Speed of the AI services (Cortex-style) usage ramp toward 8% of compute; 2 = twice as fast | 1 |
 | `top_customer_downsell` | Largest customer's consumption lost from month 7 of FY2028 (1 = churn) | 0 |
-
-## Run it (about 20 minutes)
-1. `sql/00_bootstrap_accountadmin.sql` as ACCOUNTADMIN (only file that needs it). If you fork, change the GitHub owner in 00 and 02.
-2. Files `01` to `14` in order (including `09b` and `09c`) as **FPA_ADMIN** (each starts with `USE ROLE`).
-   If the repo is private, upload `data/` to `@FPA_LAB.RAW.LANDING` in Snowsight instead of the Git steps.
-3. Open **Projects › Streamlit › FP&A Copilot (Snowflake Jr. Finance & Accounting Suite)**.
-4. `sql/99_teardown.sql` removes everything.
-
-Local: `python3 scripts/generate_data.py` (rebuild CSVs), `python3 scripts/verify_local.py` (expected
-numbers), `python3 -m unittest discover -s snowpark -p 'test_*.py'` (model and app-helper tests), `python3 scripts/build_snowpark_sql.py`
-(re-embed the model in `sql/06`).
 
 ## 10-minute demo script
 1. **(1 min) Story.** Read the business story; show how capacity prepayments become deferred revenue, consumption
@@ -413,6 +417,24 @@ down with consumption, overage is billed in arrears, and RPO/cRPO roll forward. 
 cost per credit by cloud, TB × storage cost, GPU cost for AI, support/SRE people. Opex: headcount by
 department × loaded cost with merit, plus revenue- and head-driven costs; SBC-related charges (by function), amortization of acquired intangibles, acquisition and restructuring items are modeled explicitly, so every month has a GAAP and a non-GAAP P&L and a bridge.
 Cash: billings collected with a one-month lag − cash opex − capex.
+
+## Sources
+Public documents used for the business model. Definitions only: no Snowflake numbers are copied, except the calibration targets noted below.
+
+* **[Snowflake Form 10-K, fiscal 2026](https://www.sec.gov/Archives/edgar/data/1640147/000164014726000008/snow-20260131.htm)** (filed Mar 20, 2026)
+  * Product revenue recognized on consumption; capacity contracts of 1-4 years billed annually in advance; rollover; on-demand billed in arrears
+  * Definitions of NRR, $1M+ customers, Forbes Global 2000 customers and RPO
+  * Cost of revenue = third-party cloud infrastructure plus support personnel
+* **[Snowflake Form 10-Q, quarter ended Oct 31, 2026](https://www.sec.gov/Archives/edgar/data/1640147/000164014726000051/snow-20261031.htm)** (filed Dec 4, 2026)
+  * Current RPO (portion expected in the next 12 months) and weighted remaining life
+  * AI/GPU costs in cost of revenue; free cash flow definition
+* **[Snowflake Form 10-K, fiscal 2025](https://www.sec.gov/Archives/edgar/data/1640147/000164014725000052/snow-20250131.htm)**
+  * Consumption optimization and seasonality (holiday consumption dip; FCF highest in Q1 and Q4)
+* **[Snowflake Q3 FY27 earnings release](https://www.sec.gov/Archives/edgar/data/1640147/000164014726000046/fy2027q3earnings.htm)** (Dec 2, 2026)
+  * The five non-GAAP adjustment categories and the reconciliation format (product gross profit, operating income, net income, FCF, adjusted FCF)
+  * Calibration targets: product gross margin 69.2% GAAP vs 72.6% non-GAAP; operating margin -12.9% vs 16.6%; SBC-related charges about 27% of revenue
+* **[Snowflake Service Consumption Table](https://www.snowflake.com/legal-files/CreditConsumptionTable.pdf)**
+  * Shape of the price list: on-demand price per credit by edition and region; storage per TB per month
 
 ## License
 All rights reserved. See `LICENSE`. Security: see `SECURITY.md`.
