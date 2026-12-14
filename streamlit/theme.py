@@ -400,6 +400,71 @@ def is_phone() -> bool:
     return any(k in ua for k in ("iphone", "android", "mobile", "ipod"))
 
 
+_ACRONYMS = {"id", "je", "gl", "ap", "ar", "po", "sox", "fy", "sku", "rou", "sbc", "rpo", "nrr", "grr", "itgc", "vp", "sso", "mfa", "kpi",
+             "arr", "url", "api", "hr", "it", "ai", "gpu", "npv", "ibr", "cta", "fx", "us", "ebitda", "dso", "dpo", "ytd", "qtd", "mtd",
+             "sla", "csv", "pdf", "ein", "vat", "gst", "irr", "pk", "fk", "aws", "gcp", "ml", "sql", "uuid", "eur", "gbp", "jpy", "usd"}
+_WHOLE = {"DEPT_ID": "Department", "DEPT": "Department", "ACCOUNT_ID": "Account", "ENTITY_ID": "Entity", "AMOUNT_USD": "Amount ($)",
+          "DEPT_NAME": "Department", "ACCOUNT_NAME": "Account name", "CC": "Cost center", "QTY": "Quantity", "PCT": "%"}
+_WORDS = {"dept": "department", "acct": "account", "amt": "amount", "qty": "quantity", "pct": "%", "num": "number", "desc": "description",
+          "cc": "cost center", "fte": "FTE", "hc": "headcount", "yr": "year", "mo": "month", "avg": "average", "addl": "additional"}
+
+
+def nice_col(c) -> str:
+    """Column header for people: AMOUNT_USD -> 'Amount ($)', JE_ID -> 'JE ID', post_date -> 'Post date'. Leaves headers that are
+    already written for people (spaces, mixed case) unchanged; keeps a trailing unit such as ' ($K)'."""
+    c = str(c)
+    base, unit = (c.split(" (", 1)[0], " (" + c.split(" (", 1)[1]) if " (" in c else (c, "")
+    if not base.replace("_", "").isalnum() or not ("_" in base or base.isupper()):
+        return c
+    if base.upper() in _WHOLE:
+        out = _WHOLE[base.upper()]
+        return out.replace(" ($)", "") + unit if unit and out.endswith("($)") else out + unit
+    toks = [t for t in base.lower().split("_") if t]
+    if unit and toks and toks[-1] == "usd":
+        toks = toks[:-1]
+    words = [(_WORDS.get(t, t).upper() if t in _ACRONYMS else _WORDS.get(t, t)) for t in toks]
+    if words and words[-1] == "USD":
+        words[-1] = "($)"
+    out = " ".join(words)
+    return (out[:1].upper() + out[1:]) + unit
+
+
+def nice_cols(df: pd.DataFrame) -> pd.DataFrame:
+    return df.rename(columns={c: nice_col(c) for c in df.columns})
+
+
+_st_dataframe = st.dataframe
+
+
+def _dept_names(df: pd.DataFrame) -> pd.DataFrame:
+    """Department codes (RND, GA ...) shown as names in tables."""
+    cols = [c for c in df.columns if str(c).upper() in ("DEPT_ID", "DEPT")]
+    if not cols:
+        return df
+    df = df.copy()
+    for c in cols:
+        df[c] = df[c].map(lambda v: DEPT_NAMES.get(v, v) if isinstance(v, str) else v)
+    return df
+
+
+def _dataframe_people_headers(data=None, *a, **k):
+    """Every st.dataframe shows people-readable headers (see nice_col). Column_config keys are renamed to match."""
+    if isinstance(data, pd.DataFrame):
+        data = _dept_names(data)
+        ren = {c: nice_col(c) for c in data.columns if nice_col(c) != str(c)}
+        if ren:
+            data = data.rename(columns=ren)
+            if isinstance(k.get("column_config"), dict):
+                k["column_config"] = {ren.get(c, c): v for c, v in k["column_config"].items()}
+            if k.get("column_order"):
+                k["column_order"] = [ren.get(c, c) for c in k["column_order"]]
+    return _st_dataframe(data, *a, **k)
+
+
+if getattr(st.dataframe, "__name__", "") != "_dataframe_people_headers":
+    st.dataframe = _dataframe_people_headers
+
+
 def scroll_table(df: pd.DataFrame, height: int = 420, **_ignored) -> None:
     """wide tables render as an HTML table inside a container that scrolls sideways and up/down (scrollbars stay on screen),
     long text wraps, numbers are right-aligned and True/False show as check marks. Replaces st.dataframe on the wide admin and ops tables."""
@@ -419,11 +484,12 @@ def scroll_table(df: pd.DataFrame, height: int = 420, **_ignored) -> None:
         if hasattr(v, "isoformat"):
             return v.isoformat()[:19].replace("T", " ").replace(" 00:00:00", "")
         return str(v)
+    df = _dept_names(df)
     cols = list(df.columns)
     num = {c: pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c]) for c in cols}
     cells = [[cell(v) for v in r] for r in df.itertuples(index=False, name=None)]
     cls = {c: "num" if num[c] else ("long" if max((len(r[i]) for r in cells), default=0) > 44 else "") for i, c in enumerate(cols)}
-    head = "".join('<th class="%s">%s</th>' % (cls[c], html.escape(str(c))) for c in cols)
+    head = "".join('<th class="%s">%s</th>' % (cls[c], html.escape(nice_col(c))) for c in cols)
     body = "".join("<tr>%s</tr>" % "".join('<td class="%s">%s</td>' % (cls[c], html.escape(v)) for c, v in zip(cols, r)) for r in cells)
     st.markdown('<div class="sj-grid-wrap" style="max-height:%dpx"><table class="sj-grid scroll"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>'
                 % (height, head, body), unsafe_allow_html=True)
@@ -526,7 +592,7 @@ def grid_html(df: pd.DataFrame, label_col: str, value_cols: Sequence[str], unit:
     colgroup = "<colgroup><col class='sj-col-label'>" + "".join(
         "<col class='sj-col-val%s' style='--w:%d'>" % (" sj-col-tot" if c in total_cols else "", w)
         for c, w in zip(value_cols, widths)) + "</colgroup>"
-    head = "".join('<th class="%s">%s</th>' % ("col-tot" if c in total_cols else "", html.escape(str(c)))
+    head = "".join('<th class="%s">%s</th>' % ("col-tot" if c in total_cols else "", html.escape(nice_col(c)))
                    for c in [label_col] + value_cols)
     body = []
     for _, r in df.iterrows():

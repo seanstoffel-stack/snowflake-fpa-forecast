@@ -5,6 +5,38 @@ import streamlit as st
 import theme as T
 import sys_ui as U
 
+
+
+def line_prefix(sort_order) -> str:
+    """Two-digit statement order: 01-02 revenue, 03-04 cost of revenue, 05-07 operating expenses (07 = acquisition, restructuring
+    and impairment), 08 interest income, 09 income taxes. Keeps the account sort order otherwise."""
+    s_ = int(sort_order)
+    return "07" if 91 <= s_ <= 93 else "08" if s_ == 90 else "09" if s_ == 95 else "%02d" % (s_ // 10)
+
+
+def _ratio(n, d):
+    return (n / d.where(d != 0)).astype(float)
+
+
+# Computed rows for the explorer: (after prefix, label, style, kind, good, fn(P)). P(*prefixes) sums the statement lines.
+REV, COR, OPX = ("01", "02"), ("03", "04"), ("05", "06", "07")
+DA = ("Amortization of acquired intangibles", "Depreciation")
+IS_SUBTOTALS = [
+    ("02", "Total revenue", "sub", "money", 1, lambda P: P(*REV)),
+    ("04", "Total cost of revenue", "sub", "money", -1, lambda P: P(*COR)),
+    ("04", "Gross profit", "tot", "money", 1, lambda P: P(*REV) - P(*COR)),
+    ("04", "Gross margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR), P(*REV))),
+    ("07", "Total operating expenses", "sub", "money", -1, lambda P: P(*OPX)),
+    ("07", "Operating income (loss)", "tot", "money", 1, lambda P: P(*REV) - P(*COR) - P(*OPX)),
+    ("07", "Operating margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR) - P(*OPX), P(*REV))),
+    ("07", "EBITDA (adds back amortization and depreciation)", "tot", "money", 1, lambda P: P(*REV) - P(*COR) - P(*OPX) + P(*DA)),
+    ("07", "EBITDA margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR) - P(*OPX) + P(*DA), P(*REV))),
+    ("09", "Net income (loss)", "tot", "money", 1, lambda P: P(*REV) - P(*COR) - P(*OPX) + P("08") - P("09")),
+    ("09", "Net margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR) - P(*OPX) + P("08") - P("09"), P(*REV))),
+]
+OPEX_SUBTOTALS = [("99", "Total operating expenses", "tot", "money", -1, lambda P: P(*OPX))]
+COR_SUBTOTALS = [("99", "Total cost of revenue", "tot", "money", -1, lambda P: P(*COR))]
+
 f = U.filter_bar("Reporting", "Financial statements explorer")
 user = U.acting_user()
 stmt = st.segmented_control("Statement", ["Income statement", "Opex by department", "Cost of revenue"], default="Income statement", key="rs_stmt") or "Income statement"
@@ -13,7 +45,7 @@ extra = {"Income statement": "", "Opex by department": " AND a.account_type = 'O
 df = T.run_query("SELECT d.period, a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, a.account_id, a.favorable_when, d.dept_id AS dept, "
                  "SUM(d.amount_usd) AS amount_usd FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = d.account_id "
                  f"WHERE {w}{extra} GROUP BY 1, 2, 3, 4, 5, 6, 7", p)
-df["STATEMENT_LINE"] = df["SORT_ORDER"].map(lambda s: "%02d" % (int(s) // 10)) + " " + df["STATEMENT_LINE"] if not df.empty else df.get("STATEMENT_LINE")
+df["STATEMENT_LINE"] = df["SORT_ORDER"].map(line_prefix) + " " + df["STATEMENT_LINE"] if not df.empty else df.get("STATEMENT_LINE")
 df["COL"] = U.period_col(df, f) if not df.empty else None
 cmp_df = None
 tgt = U.COMPARE.get(f["compare"])
@@ -36,13 +68,16 @@ if tgt and not df.empty:
                         f"FROM ({src}) x JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = x.account_id JOIN FPA_LAB.FIN.V_PLAN_ALLOC_MIX m ON m.account_id = x.account_id AND m.dept_id = x.dept_id "
                         f"WHERE x.dept_id IN ({','.join('?' * len(ids))}){mixf}{extra} GROUP BY 1, 2, 3, 4, 5", pp + ids + mixp)
     if not c.empty:
-        c["STATEMENT_LINE"] = c["SORT_ORDER"].map(lambda s: "%02d" % (int(s) // 10)) + " " + c["STATEMENT_LINE"]
+        c["STATEMENT_LINE"] = c["SORT_ORDER"].map(line_prefix) + " " + c["STATEMENT_LINE"]
         cmp_df = c
 cm = T.run_query("SELECT account_id, dept_id FROM FPA_LAB.ADM.COMMENTS WHERE status = 'OPEN'")
 ck = set(cm["ACCOUNT_ID"].dropna().astype(str)) | set(cm["DEPT_ID"].dropna().astype(str)) if not cm.empty else set()
 st.caption("Sign convention: amounts as booked (revenue and costs positive). Fav / (unfav) = effect on income, signed by each account's type (revenue above plan is favorable, expense above plan is unfavorable; ADM.ACCOUNT_TYPES). Comparison: %s. Budget and forecasts are planned at account x department and allocated to region, entity and cost center by the FY2027 actuals mix (FIN.V_PLAN_ALLOC_MIX), so those filters apply to them too; the allocated cells always add back to the plan total." % f["compare"])
 st.caption("Comments: expand to Account or Department, select a row, then open Comments. A dot means an open comment is already stored. Post a new comment there; it is saved to the comments table.")
-node, col = U.explorer(df.dropna(subset=["COL"]) if not df.empty else df, ["STATEMENT_LINE", "ACCOUNT", "DEPT"], "COL", "AMOUNT_USD", "rs", compare=cmp_df, depth_default=1, comment_keys=ck, fav_col="FAVORABLE_WHEN")
+subs = {"Income statement": IS_SUBTOTALS, "Opex by department": OPEX_SUBTOTALS, "Cost of revenue": COR_SUBTOTALS}[stmt]
+node, col = U.explorer(df.dropna(subset=["COL"]) if not df.empty else df, ["STATEMENT_LINE", "ACCOUNT", "DEPT"], "COL", "AMOUNT_USD", "rs", compare=cmp_df,
+                       depth_default=0, comment_keys=ck, fav_col="FAVORABLE_WHEN", subtotals=subs)
+st.caption("Blue rows are computed subtotals and ratios (not drillable). EBITDA adds back amortization of acquired intangibles and depreciation to operating income.")
 if node:
     T.card_title("Transactions behind the selected cell")
     q, qp = "SELECT d.line_id, d.je_id, d.post_date, d.period, d.account_id, d.dept_id, d.cost_center, d.entity_id, d.source, d.counterparty_type, d.counterparty_name, d.doc_type, d.doc_id, d.memo, d.amount_usd " \
