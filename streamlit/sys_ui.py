@@ -200,6 +200,9 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
             show[c] = [(T.round_half_away(x / div, 0 if div > 1 else 2) if m else x) if pd.notna(x) else float("nan") for x, m in zip(show[c], money)]
     cfg = {}   # numbers are formatted by the Styler (a column_config entry on a number column would override it)
     cfg["Line"] = st.column_config.TextColumn("Line (%s)" % ("heads" if unit == "count" else "$K"), width="medium" if T.is_phone() else "large", pinned=True)
+    for c in cols:   # month columns are keyed 2026-02-01 (so they sort); show them as Feb 2026
+        if isinstance(c, str) and len(c) == 10 and c[4] == "-" and c[7] == "-":
+            cfg[c] = st.column_config.Column(pd.Timestamp(c).strftime("%b %Y"))
     if False:   # phones use the same clickable table (pinned, narrower line column), so the triangles work there too
         # Phone: the dataframe gave the wide "Line" column the whole screen, hiding every number. Show a wrapping HTML table instead and pick the drill row below.
         ph = show.copy()

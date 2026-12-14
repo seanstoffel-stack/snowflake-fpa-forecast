@@ -304,9 +304,11 @@ def page_dashboard():
     T.note(T.as_of())
 
 
-def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str = "$K", max_height: int = 1400, pct_cols=(), count_cols=()) -> None:
+def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str = "$K", max_height: int = 1400, pct_cols=(), count_cols=(),
+               qtr_cols=(), year_cols=(), total_suffix: str = " total") -> None:
     """A statement-style table where clicking a row that has a _node (a ▸/▾ line) calls on_node(node).
-    Rows keep their formats (_fmt money/pct, _style hdr/sub/tot) and indent (_lvl)."""
+    Rows keep their formats (_fmt money/pct, _style hdr/sub/tot) and indent (_lvl).
+    qtr_cols / year_cols are total columns among monthly ones: shaded and bold, with "total" in the header, so they read as totals."""
     ss = st.session_state
     nodes = list(out["_node"]) if "_node" in out else [None] * len(out)
     tkey = "%s_g%d" % (key, ss.get(key + "_gn", 0))
@@ -350,7 +352,17 @@ def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str
     shade = {"hdr": "font-weight: 700; color: #11365F", "sub": "background-color: #EEF3F8; font-weight: 600",
              "tot": "background-color: #DDE6F0; font-weight: 700", "pct": "font-style: italic; color: #5B6B7F"}
     sty = sty.apply(lambda r: [shade.get(style[r.name], "")] * len(r), axis=1)
+    qcs = [c for c in qtr_cols if c in show]
+    ycs = [c for c in year_cols if c in show]
+    if qcs:   # quarter totals: light blue and bold; deeper on subtotal rows so the row shading still shows
+        sty = sty.apply(lambda col: ["background-color: %s; font-weight: 700; color: #11365F" % ("#C9DAEE" if style[i] in ("sub", "tot") else "#E1EBF7")
+                                     for i in col.index], subset=qcs)
+    if ycs:   # year total: the strongest column
+        sty = sty.apply(lambda col: ["background-color: %s; font-weight: 800; color: #0B2545" % ("#A9C3E3" if style[i] in ("sub", "tot") else "#C4D7EE")
+                                     for i in col.index], subset=ycs)
     cfg = {"Line": st.column_config.TextColumn("Line (%s)" % unit_label, width="medium" if T.is_phone() else "large", pinned=True)}
+    for c in qcs + ycs:
+        cfg[c] = st.column_config.Column(c + total_suffix)
     st.dataframe(sty, hide_index=True, use_container_width=True, column_config=cfg, on_select=_click,
                  selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(disp), max_height))
 
@@ -529,7 +541,12 @@ def page_pnl():
         if len(cols) > 8 and not phone_compact:
             T.note("The statement is wider than the screen: scroll sideways inside the table to see every month. The line name stays pinned while you scroll; quarter totals follow their months and the full year is last.")
         if clickable:
-            click_grid(stmt, cols, "pnl", _toggle_line)
+            qtot, ytot = [], []   # total columns among months/quarters are shaded and bold so they don't read as months
+            if f.grain != "Year" and len(cols) > 1:
+                if "Months" in pick:
+                    qtot = [c for c in cols if c in aggs[:-1]]
+                ytot = [fycol] if fycol in cols else []
+            click_grid(stmt, cols, "pnl", _toggle_line, qtr_cols=qtot, year_cols=ytot)
             st.caption("Click a ▸ line to show its accounts and ▾ to hide them, or turn on Show account detail for every line.")
         else:
             T.render_grid(stmt, "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt",
@@ -806,32 +823,68 @@ BS_LIABS = ["Accounts payable", "Deferred revenue", "Operating lease liabilities
 BS_CURRENT_LIABS = ["Accounts payable", "Deferred revenue"]
 
 
+BS_LOADED_FROM = {"Accounts receivable": pd.Timestamp("2026-08-01"), "Accounts payable": pd.Timestamp("2026-11-01")}
+
+
+def period_picker(key: str, default=("Months", "Quarters", "Year")) -> list:
+    """The Months / Quarters / Year column picker used on the statements (any mix; months in order, each quarter after its months, year last)."""
+    return (st.segmented_control("Columns", ["Months", "Quarters", "Year"], selection_mode="multi", default=list(default), key=key,
+                                 help="Choose any mix. Months run in order, each quarter follows its three months, and the year is last.")
+            or ["Year"])
+
+
 def balance_sheet_tab(f) -> None:
     ss = st.session_state
     ss.setdefault("bs_open", [])
-    periods = _month_ends(3)
-    det = balance_sheet_detail(tuple(p.strftime("%Y-%m-%d") for p in periods))
+    fy = f.fiscal_year if f.fiscal_year in (2026, 2027) else 2027   # the subledgers run Feb 2025 - Jan 2027
+    if fy != f.fiscal_year:
+        T.note("The balance sheet is built from closed months (FY2026 and FY2027); showing FY2027.")
+    pick = period_picker("bs_cols")
+    months = [pd.Timestamp("%d-02-01" % (fy - 1)) + pd.DateOffset(months=i) for i in range(12)]
+    det = balance_sheet_detail(tuple(p.strftime("%Y-%m-%d") for p in months))
     if not need(det, "Balance-sheet subledgers are not available."):
         return
-    cols = [p.strftime("%b %d %Y").replace(" 01 ", " ") for p in periods]
-    cols = [(p + pd.offsets.MonthEnd(0)).strftime("%Y-%m-%d") for p in periods]
-    det["_c"] = det["PERIOD"].map(lambda p: (pd.Timestamp(p) + pd.offsets.MonthEnd(0)).strftime("%Y-%m-%d"))
-    G = det.pivot_table(index="GROUP", columns="_c", values="AMOUNT", aggfunc="sum").reindex(columns=cols).fillna(0.0)
-    I = det.pivot_table(index=["GROUP", "ITEM", "KEY"], columns="_c", values="AMOUNT", aggfunc="sum").reindex(columns=cols).fillna(0.0)
+    mkey = lambda p: (pd.Timestamp(p) + pd.offsets.MonthEnd(0)).strftime("%Y-%m-%d")
+    det["_c"] = det["PERIOD"].map(mkey)
+    # A balance sheet is a point in time: a quarter column is the balance at the quarter's last month end, the year column at Jan 31.
+    cols, src, qcols, ycols = [], {}, [], []
+    for q in range(4):
+        ms = months[3 * q:3 * q + 3]
+        if "Months" in pick:
+            for m in ms:
+                lab = (m + pd.offsets.MonthEnd(0)).strftime("%b %d %Y")
+                cols.append(lab); src[lab] = mkey(m)
+        if "Quarters" in pick:
+            lab = "Q%d FY%d" % (q + 1, fy % 100)
+            cols.append(lab); src[lab] = mkey(ms[-1]); qcols.append(lab)
+    if "Year" in pick or not cols:
+        lab = "FY%d" % fy
+        cols.append(lab); src[lab] = mkey(months[-1]); ycols.append(lab)
+    base = [mkey(m) for m in months]
+    G0 = det.pivot_table(index="GROUP", columns="_c", values="AMOUNT", aggfunc="sum").reindex(columns=base).fillna(0.0)
+    I0 = det.pivot_table(index=["GROUP", "ITEM", "KEY"], columns="_c", values="AMOUNT", aggfunc="sum").reindex(columns=base).fillna(0.0)
+    G = pd.DataFrame({c: G0[src[c]] for c in cols})
+    I = pd.DataFrame({c: I0[src[c]] for c in cols})
+    # AR and AP subledgers start Aug and Nov 2026: earlier month ends show those lines blank, not zero.
+    missing = {g: [c for c in cols if pd.Timestamp(src[c]) < d0] for g, d0 in BS_LOADED_FROM.items()}
     g = lambda name: G.loc[name] if name in G.index else pd.Series(0.0, index=cols)
     rows = []
 
-    def add(label, vals=None, style="", fmt="money", lvl=1, node=None):
-        rows.append(dict(Line=label, _lvl=lvl, _style=style, _fmt=fmt, _node=node, **({} if vals is None else vals.to_dict())))
+    def add(label, vals=None, style="", fmt="money", lvl=1, node=None, blank=()):
+        v = {} if vals is None else vals.to_dict()
+        for c in blank:
+            v[c] = None
+        rows.append(dict(Line=label, _lvl=lvl, _style=style, _fmt=fmt, _node=node, **v))
 
     def section(names):
         for n in names:
             kids = I.loc[n] if n in I.index.get_level_values(0) else None
             opened = n in ss["bs_open"]
-            add((("▾ " if opened else "▸ ") if kids is not None else "") + n, g(n), "", node=("grp", n) if kids is not None else None)
+            add((("▾ " if opened else "▸ ") if kids is not None else "") + n, g(n), "", node=("grp", n) if kids is not None else None,
+                blank=missing.get(n, ()))
             if opened and kids is not None:
                 for (item, key), v in kids.sort_values(cols[-1], ascending=False).iterrows():
-                    add(str(item), v, "", lvl=2, node=("item", n, str(item), str(key)))
+                    add(str(item), v, "", lvl=2, node=("item", n, str(item), str(key)), blank=missing.get(n, ()))
 
     ta = sum((g(n) for n in BS_ASSETS), pd.Series(0.0, index=cols))
     tl = sum((g(n) for n in BS_LIABS), pd.Series(0.0, index=cols))
@@ -853,6 +906,7 @@ def balance_sheet_tab(f) -> None:
     add("Quick ratio ((cash + investments + AR) / current liabilities)",
         ratio(g("Cash and cash equivalents") + g("Short-term investments") + g("Accounts receivable"), cl), "pct", "pct")
     add("Liabilities to assets", ratio(tl, ta), "pct", "pct")
+    periods = [pd.Timestamp(src[cols[-1]]).replace(day=1)]   # the drill below reads records as of the last column
     tbl = pd.DataFrame(rows)
 
     def _on(nd):
@@ -863,12 +917,14 @@ def balance_sheet_tab(f) -> None:
             ss["bs_drill"] = nd
 
     T.card_title("Balance sheet at month end (from the subledgers)")
-    click_grid(tbl, cols, "bs", _on, max_height=1400)
+    mixed = len(cols) > 1
+    click_grid(tbl, cols, "bs", _on, max_height=1400, qtr_cols=qcols if mixed and "Months" in pick else (), year_cols=ycols if mixed else (),
+               total_suffix=" end")
     st.caption("Click a ▸ line to see the accounts behind it (bank accounts, securities, customers, asset classes, leases, vendors), "
                "then click one of those rows to see its records.")
     T.note("Built from the subledgers at each month end: bank balances, investments held, open AR invoices less payments, unamortized prepaids, "
            "fixed-asset net book value, the lease schedule, AP invoices not yet due and the deferred revenue rollforward. The AR and AP subledgers are "
-           "loaded from Aug and Nov 2026, so the sheet shows the last three closed months. Accrued liabilities are not in the extract, so equity is "
+           "loaded from Aug and Nov 2026, so those lines are blank before then (and equity absorbs them). A quarter or year column is the balance at its last month end. Accrued liabilities are not in the extract, so equity is "
            "the balancing figure. Current ratio and quick ratio are shown as percentages (150% = 1.5x).")
     nd = ss.get("bs_drill")
     if not nd:
@@ -918,11 +974,33 @@ def cash_flow_tab(f, fc) -> None:
     fy = f.fiscal_year if f.fiscal_year >= 2028 else 2028
     if f.fiscal_year < 2028:
         T.note("The cash flow is planned in the forecast; showing FY2028.")
-    d = T.add_period_columns(fc[fc["FISCAL_YEAR"] == fy] if f.grain != "Year" else fc)
-    d["_c"] = col_label(d, f.grain)
-    cols = ordered_cols(d, f.grain)
-    S = lambda c: d.groupby("_c")[c].sum().reindex(cols)
-    E = lambda c: d.sort_values("PERIOD").groupby("_c")[c].last().reindex(cols)
+    qcols, ycols, pick = [], [], []
+    if f.grain == "Year":
+        d = T.add_period_columns(fc)
+        d["_c"] = col_label(d, f.grain)
+        cols = ordered_cols(d, f.grain)
+        members = {c: [c] for c in cols}
+        key_col = "_c"
+    else:
+        # Months / Quarters / Year picker: months in order, each quarter after its months, the year last. Flows add up; ending balances
+        # (cash, deferred revenue, RPO) take the last month of the column.
+        pick = period_picker("cf_cols_%s" % f.grain, ("Months", "Quarters", "Year") if f.grain == "Month" else ("Quarters", "Year"))
+        d = T.add_period_columns(fc[fc["FISCAL_YEAR"] == fy]).sort_values("PERIOD")
+        d["_m"] = pd.to_datetime(d["PERIOD"]).dt.strftime("%b %Y")
+        key_col = "_m"
+        cols, members = [], {}
+        for q in list(dict.fromkeys(d["LBL_QUARTER"])):
+            ms = list(dict.fromkeys(d.loc[d["LBL_QUARTER"] == q, "_m"]))
+            if "Months" in pick:
+                for m in ms:
+                    cols.append(m); members[m] = [m]
+            if "Quarters" in pick:
+                cols.append(q); members[q] = ms; qcols.append(q)
+        if "Year" in pick or not cols:
+            lab = "FY%d" % fy
+            cols.append(lab); members[lab] = list(dict.fromkeys(d["_m"])); ycols.append(lab)
+    S = lambda c: pd.Series({k: float(d.loc[d[key_col].isin(v), c].sum()) for k, v in members.items()}).reindex(cols)
+    E = lambda c: pd.Series({k: float(d.loc[d[key_col].isin(v), c].iloc[-1]) for k, v in members.items()}).reindex(cols)
     ratio = lambda n, m: (n / m.where(m != 0)).astype(float)
     rev, fcf, capex = S("TOTAL_REV"), S("FREE_CASH_FLOW"), S("CAPEX")
     groups = [
@@ -961,11 +1039,12 @@ def cash_flow_tab(f, fc) -> None:
                      {"label": "Collections / billings · FY%d" % fy, "value": T.fmt_pct(tot("COLLECTIONS") / tot("BILLINGS")) if tot("BILLINGS") else "–"},
                      {"label": "Ending cash · FY%d" % fy, "value": T.fmt_num(float(d.sort_values("PERIOD")["ENDING_CASH"].iloc[-1]), "$K")}])
     T.card_title("Cash flow, FY%d working forecast" % fy)
-    click_grid(tbl, cols, "cf", _on, max_height=1400)
+    mixed = len(cols) > 1
+    click_grid(tbl, cols, "cf", _on, max_height=1400, qtr_cols=qcols if mixed and "Months" in pick else (), year_cols=ycols if mixed else ())
     st.caption("Click a ▸ group to open it and ▾ to close it.")
     T.note("Operating cash flow = free cash flow + capital expenditures. Margins divide by revenue for the same period; cash conversion divides free cash flow "
-           "by non-GAAP net income. Monthly ratios swing because annual contracts are billed upfront in February; switch Time to Quarter or Year for steadier "
-           "ratios. The forecast is a plan, so it has no transactions to open; the Balance sheet tab opens to the subledger records.")
+           "by non-GAAP net income. Monthly ratios swing because annual contracts are billed upfront in February; the quarter and year columns are steadier. "
+           "Ending balances in a quarter or year column are at its last month end. The forecast is a plan, so it has no transactions to open; the Balance sheet tab opens to the subledger records.")
     ch = alt.Chart(fc.assign(Value=fc["ENDING_CASH"] / T.UNITS[f.unit])).mark_area(color=T.BLUE, opacity=0.25, line={"color": T.BLUE}).encode(
         x=alt.X("PERIOD:T", title=None, axis=alt.Axis(format="%Y-%m-%d")), y=alt.Y("Value:Q", title="Ending cash " + f.unit, axis=alt.Axis(format=T.axis_format(f.unit))))
     T.show_chart(ch, 220)
@@ -1624,13 +1703,17 @@ def page_headcount():
         with c1:
             T.card_title("FY2027 hires: actual vs plan")
             if need(hv):
-                h = hv[(hv["FISCAL_YEAR"] == 2027) & hv["DEPT_ID"].isin(depts)].groupby("DEPT_ID")[["ACTUAL_HIRES", "PLANNED_HIRES"]].sum().reset_index()
-                h["Department"] = h["DEPT_ID"].map(T.DEPT_NAMES)
-                m = h.melt(id_vars="Department", value_vars=["ACTUAL_HIRES", "PLANNED_HIRES"], var_name="k", value_name="Hires")
-                m["k"] = m["k"].map({"ACTUAL_HIRES": "Actual", "PLANNED_HIRES": "Plan"})
-                ch = alt.Chart(m).mark_bar().encode(y=alt.Y("Department:N", title=None, axis=alt.Axis(labelLimit=0)), x=alt.X("Hires:Q", title="Hires"), yOffset="k:N",
-                                                    color=alt.Color("k:N", title="Actual or plan", scale=alt.Scale(domain=["Actual", "Plan"], range=[T.NAVY, T.GREY])))
-                T.show_chart(ch, 260)
+                h = hv[(hv["FISCAL_YEAR"] == 2027) & hv["DEPT_ID"].isin(depts)].copy()
+                h["PERIOD"] = pd.to_datetime(h["PERIOD"])
+                m = h.groupby("PERIOD")[["ACTUAL_HIRES", "PLANNED_HIRES"]].sum().reset_index().rename(columns={"ACTUAL_HIRES": "ACTUAL", "PLANNED_HIRES": "PLAN"})
+                T.hires_line_chart(m, "hc_hires_cum")
+                bd = h.groupby("DEPT_ID")[["ACTUAL_HIRES", "PLANNED_HIRES"]].sum().reset_index()
+                bd.insert(0, "Department", bd.pop("DEPT_ID").map(T.DEPT_NAMES))
+                bd["Variance"] = bd["ACTUAL_HIRES"] - bd["PLANNED_HIRES"]
+                st.dataframe(bd, hide_index=True, width="stretch",
+                             column_config={"ACTUAL_HIRES": st.column_config.NumberColumn("Actual hires", format="%d"),
+                                            "PLANNED_HIRES": st.column_config.NumberColumn("Planned hires", format="%d"),
+                                            "Variance": st.column_config.NumberColumn("Variance", format="%+d")})
         with c2:
             T.card_title("Planned attrition, FY2028 (backfilled)")
             if need(at):

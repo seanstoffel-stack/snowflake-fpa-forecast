@@ -91,8 +91,7 @@ with t[1]:
     else:
         d = hv.groupby("DEPT_ID")[["ACTUAL", "PLAN"]].sum().reset_index(); d["VARIANCE"] = d["ACTUAL"] - d["PLAN"]
         U.table(d, hide_index=True, use_container_width=True)
-        m = hv.groupby("PERIOD")[["ACTUAL", "PLAN"]].sum().reset_index().melt("PERIOD")
-        T.show_chart(alt.Chart(m).mark_bar().encode(x=alt.X("PERIOD:T", title=None, axis=T.month_axis()), y=alt.Y("value:Q", title="Hires"), color=alt.Color("variable:N", title="Actual or plan"), xOffset="variable:N"), 240)
+        T.hires_line_chart(hv.groupby("PERIOD")[["ACTUAL", "PLAN"]].sum().reset_index(), "hd_hires_cum", 240)
 with t[2]:
     if reqs.empty: T.empty_state("No open requisitions for these filters.")
     else:

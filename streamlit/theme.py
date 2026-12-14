@@ -817,3 +817,21 @@ def get_filters() -> Filters:
 
 def as_of() -> str:
     return "Actuals through Jan 2027 · FY ends Jan 31 · %s" % _dt.date.today().strftime("%b %d, %Y")
+
+
+def hires_line_chart(m: pd.DataFrame, key: str, height: int = 260):
+    """Hires vs plan as lines over the months: actual solid navy, plan dashed grey. m has PERIOD, ACTUAL, PLAN (one row per month).
+    A Cumulative switch shows the running totals, the usual way to read hiring pace against plan."""
+    m = m.sort_values("PERIOD").copy()
+    cum = st.toggle("Cumulative", value=True, key=key, help="On: running total of hires since the start of the year. Off: hires in each month.")
+    if cum:
+        m[["ACTUAL", "PLAN"]] = m[["ACTUAL", "PLAN"]].cumsum()
+    lg = m.melt("PERIOD", value_vars=["ACTUAL", "PLAN"], var_name="k", value_name="Hires")
+    lg["k"] = lg["k"].map({"ACTUAL": "Actual", "PLAN": "Plan"})
+    ch = alt.Chart(lg).mark_line(point=True, strokeWidth=2.5).encode(
+        x=alt.X("PERIOD:T", title=None, axis=month_axis()),
+        y=alt.Y("Hires:Q", title="Cumulative hires" if cum else "Hires per month"),
+        color=alt.Color("k:N", title=None, scale=alt.Scale(domain=["Actual", "Plan"], range=[NAVY, GREY])),
+        strokeDash=alt.StrokeDash("k:N", legend=None, scale=alt.Scale(domain=["Actual", "Plan"], range=[[1, 0], [6, 4]])),
+        tooltip=[alt.Tooltip("PERIOD:T", title="Month", format="%b %Y"), alt.Tooltip("k:N", title="Series"), alt.Tooltip("Hires:Q", format=",.0f")])
+    show_chart(ch, height)
