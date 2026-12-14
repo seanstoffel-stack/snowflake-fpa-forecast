@@ -8,10 +8,13 @@ import sys_ui as U
 
 
 def line_prefix(sort_order) -> str:
-    """Two-digit statement order: 01-02 revenue, 03-04 cost of revenue, 05-07 operating expenses (07 = acquisition, restructuring
-    and impairment), 08 interest income, 09 income taxes. Keeps the account sort order otherwise."""
+    """Two-digit statement order for a management (EBITDA) layout: 01-02 revenue, 03-04 cost of revenue, 05-06 operating expenses,
+    07 amortization of acquired intangibles plus acquisition, restructuring and impairment (below EBITDA), 08 interest income
+    (other income), 09 income taxes."""
     s_ = int(sort_order)
-    return "07" if 91 <= s_ <= 93 else "08" if s_ == 90 else "09" if s_ == 95 else "%02d" % (s_ // 10)
+    if s_ in (45, 67) or 91 <= s_ <= 93:
+        return "07"
+    return "08" if s_ == 90 else "09" if s_ == 95 else "%02d" % (s_ // 10)
 
 
 def _ratio(n, d):
@@ -19,23 +22,28 @@ def _ratio(n, d):
 
 
 # Computed rows for the explorer: (after prefix, label, style, kind, good, fn(P)). P(*prefixes) sums the statement lines.
-REV, COR, OPX = ("01", "02"), ("03", "04"), ("05", "06", "07")
-DA = ("Amortization of acquired intangibles", "Depreciation")
+# Management layout: EBITDA before amortization and one-time items; other income and taxes below operating income.
+REV, COR, OPX, BELOW = ("01", "02"), ("03", "04"), ("05", "06"), ("07",)
+EBITDA = lambda P: P(*REV) - P(*COR) - P(*OPX)
+OPINC = lambda P: EBITDA(P) - P(*BELOW)
+NI = lambda P: OPINC(P) + P("08") - P("09")
 IS_SUBTOTALS = [
     ("02", "Total revenue", "sub", "money", 1, lambda P: P(*REV)),
-    ("04", "Total cost of revenue", "sub", "money", -1, lambda P: P(*COR)),
+    ("04", "Total cost of revenue (excl. amortization)", "sub", "money", -1, lambda P: P(*COR)),
     ("04", "Gross profit", "tot", "money", 1, lambda P: P(*REV) - P(*COR)),
     ("04", "Gross margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR), P(*REV))),
-    ("07", "Total operating expenses", "sub", "money", -1, lambda P: P(*OPX)),
-    ("07", "Operating income (loss)", "tot", "money", 1, lambda P: P(*REV) - P(*COR) - P(*OPX)),
-    ("07", "Operating margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR) - P(*OPX), P(*REV))),
-    ("07", "EBITDA (adds back amortization and depreciation)", "tot", "money", 1, lambda P: P(*REV) - P(*COR) - P(*OPX) + P(*DA)),
-    ("07", "EBITDA margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR) - P(*OPX) + P(*DA), P(*REV))),
-    ("09", "Net income (loss)", "tot", "money", 1, lambda P: P(*REV) - P(*COR) - P(*OPX) + P("08") - P("09")),
-    ("09", "Net margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR) - P(*OPX) + P("08") - P("09"), P(*REV))),
+    ("06", "Total operating expenses (excl. amortization and one-time items)", "sub", "money", -1, lambda P: P(*OPX)),
+    ("06", "EBITDA", "tot", "money", 1, EBITDA),
+    ("06", "EBITDA margin %", "pct", "pct", 1, lambda P: _ratio(EBITDA(P), P(*REV))),
+    ("07", "Total amortization and one-time items", "sub", "money", -1, lambda P: P(*BELOW)),
+    ("07", "Operating income (loss)", "tot", "money", 1, OPINC),
+    ("07", "Operating margin %", "pct", "pct", 1, lambda P: _ratio(OPINC(P), P(*REV))),
+    ("08", "Income before income taxes", "sub", "money", 1, lambda P: OPINC(P) + P("08")),
+    ("09", "Net income (loss)", "tot", "money", 1, NI),
+    ("09", "Net margin %", "pct", "pct", 1, lambda P: _ratio(NI(P), P(*REV))),
 ]
-OPEX_SUBTOTALS = [("99", "Total operating expenses", "tot", "money", -1, lambda P: P(*OPX))]
-COR_SUBTOTALS = [("99", "Total cost of revenue", "tot", "money", -1, lambda P: P(*COR))]
+OPEX_SUBTOTALS = [("99", "Total operating expenses", "tot", "money", -1, lambda P: P(*OPX, *BELOW))]
+COR_SUBTOTALS = [("99", "Total cost of revenue", "tot", "money", -1, lambda P: P(*COR, *BELOW))]
 
 f = U.filter_bar("Reporting", "Financial statements explorer")
 user = U.acting_user()
@@ -77,7 +85,7 @@ st.caption("Comments: expand to Account or Department, select a row, then open C
 subs = {"Income statement": IS_SUBTOTALS, "Opex by department": OPEX_SUBTOTALS, "Cost of revenue": COR_SUBTOTALS}[stmt]
 node, col = U.explorer(df.dropna(subset=["COL"]) if not df.empty else df, ["STATEMENT_LINE", "ACCOUNT", "DEPT"], "COL", "AMOUNT_USD", "rs", compare=cmp_df,
                        depth_default=0, comment_keys=ck, fav_col="FAVORABLE_WHEN", subtotals=subs)
-st.caption("Blue rows are computed subtotals and ratios (not drillable). EBITDA adds back amortization of acquired intangibles and depreciation to operating income.")
+st.caption("Blue rows are computed subtotals and ratios (not drillable). Management layout: EBITDA comes before amortization of acquired intangibles and one-time items (acquisition, restructuring, impairment), which sit below it with operating income after them; interest income (other income) and income taxes follow. Depreciation is not posted in this GL extract. The Income statement page keeps the GAAP layout, where amortization sits inside cost of revenue and operating expenses.")
 if node:
     T.card_title("Transactions behind the selected cell")
     q, qp = "SELECT d.line_id, d.je_id, d.post_date, d.period, d.account_id, d.dept_id, d.cost_center, d.entity_id, d.source, d.counterparty_type, d.counterparty_name, d.doc_type, d.doc_id, d.memo, d.amount_usd " \

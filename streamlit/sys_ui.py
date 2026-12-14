@@ -237,7 +237,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
 
     show_d = show.rename(columns={"Variance": "Fav / (unfav)"}) if fav else show
     st.dataframe(_style_rows(show_d, t, cols + ["Total", "Compare", "Variance", "Fav / (unfav)"], unit), hide_index=True, use_container_width=True, column_config=cfg, on_select=_on_click,
-                 selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(show), 560))
+                 selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(show), 900))
     cur = ss.get(key + "_sel")
     if not isinstance(cur, tuple) or cur not in paths:
         st.caption("Click a row with a triangle to open or close it, or click any row to see its transactions and stored comments. "
