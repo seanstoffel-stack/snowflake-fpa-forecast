@@ -304,7 +304,7 @@ def page_dashboard():
     T.note(T.as_of())
 
 
-def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str = "$K", max_height: int = 1400, pct_cols=()) -> None:
+def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str = "$K", max_height: int = 1400, pct_cols=(), count_cols=()) -> None:
     """A statement-style table where clicking a row that has a _node (a ▸/▾ line) calls on_node(node).
     Rows keep their formats (_fmt money/pct, _style hdr/sub/tot) and indent (_lvl)."""
     ss = st.session_state
@@ -335,6 +335,9 @@ def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str
     pcs = [c for c in pct_cols if c in show]
     if pcs:
         sty = sty.format(lambda v: T.fmt_pct(v), subset=pd.IndexSlice[list(out.index), pcs])
+    ccs = [c for c in count_cols if c in show]
+    if ccs:
+        sty = sty.format(lambda v: T.fmt_count(v, 0), subset=pd.IndexSlice[list(out.index), ccs])
     hdr = [i for i in out.index if style[i] == "hdr"]
     if hdr:
         sty = sty.format(lambda v: "", subset=pd.IndexSlice[hdr, list(show)])
@@ -344,6 +347,67 @@ def click_grid(out: pd.DataFrame, show: list, key: str, on_node, unit_label: str
     cfg = {"Line": st.column_config.TextColumn("Line (%s)" % unit_label, width="large")}
     st.dataframe(sty, hide_index=True, use_container_width=True, column_config=cfg, on_select=_click,
                  selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(disp), max_height))
+
+
+def pnl_compare(frames: dict, key: str, diff=None) -> pd.DataFrame:
+    """Income-statement layout with one column per version (frames: label -> long P&L frame). Lines open to their accounts like the
+    Income statement: click a ▸ line, or turn on Show account detail. diff=(a, b, label) adds a footed change column a - b."""
+    ss = st.session_state
+    labels = [k for k, d in frames.items() if d is not None and not d.empty]
+    if not labels:
+        T.empty_state()
+        return pd.DataFrame()
+    df = pd.concat([frames[k].assign(_c=k) for k in labels], ignore_index=True)
+    ss.setdefault(key + "_open", [])
+    ss.setdefault(key + "_all", False)
+    show_all = st.toggle("Show account detail", key=key + "_all", help="Shows the accounts under every line. Or click a ▸ line to open just that one.")
+    clickable = not T.is_phone()
+    stmt = statement(df, labels, show_all, open_lines=set(ss[key + "_open"]), arrows=clickable)
+    nodes = [x for x in stmt["_node"].dropna().unique()]
+    show = list(labels)
+    if diff and diff[0] in labels and diff[1] in labels:
+        a, b, lab = diff
+        stmt[lab] = [None if r["_style"] == "hdr" else ((r[a] - r[b]) if r["_fmt"] == "pct" else T.foot_var(r[a], r[b])) for _, r in stmt.iterrows()]
+        stmt[lab] = stmt[lab].astype(float)
+        show.append(lab)
+
+    def _toggle(n):
+        cur = set(nodes) if ss.get(key + "_all") else set(ss.get(key + "_open", []))
+        cur ^= {n}
+        ss[key + "_all"] = False
+        ss[key + "_open"] = sorted(cur)
+
+    if clickable:
+        click_grid(stmt, show, key, _toggle)
+        st.caption("Click a ▸ line to show its accounts and ▾ to hide them, or turn on Show account detail for every line.")
+    else:
+        T.render_grid(stmt, "Line", show, unit="$K", level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1400)
+    return stmt
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _account_mix() -> pd.DataFrame:
+    """Each account's share of its P&L line in the FY2027 Base budget (non-GAAP rows), used to show forecast lines by account."""
+    b = long_pnl("BUDGET_FY2027")
+    if b is None or b.empty:
+        return pd.DataFrame(columns=["PNL_LINE", "ACCOUNT", "SHARE"])
+    b = b[(b["FY"] == 2027) & b["ADJ_TYPE"].isna()]
+    m = b.groupby(["PNL_LINE", "ACCOUNT"])["AMOUNT"].sum().reset_index()
+    tot = m.groupby("PNL_LINE")["AMOUNT"].transform("sum")
+    m["SHARE"] = m["AMOUNT"] / tot.where(tot != 0)
+    return m.dropna(subset=["SHARE"])[["PNL_LINE", "ACCOUNT", "SHARE"]]
+
+
+def with_accounts(d: pd.DataFrame) -> pd.DataFrame:
+    """Forecast P&L lines (planned by line) split to accounts by the FY2027 Base budget mix; adjustment rows stay as they are. Line totals are unchanged."""
+    if d is None or d.empty:
+        return d
+    mix = _account_mix()
+    base, adj = d[d["ADJ_TYPE"].isna()], d[d["ADJ_TYPE"].notna()]
+    have = set(mix["PNL_LINE"])
+    split = base[base["PNL_LINE"].isin(have)].drop(columns=["ACCOUNT"]).merge(mix, on="PNL_LINE")
+    split["AMOUNT"] = split["AMOUNT"] * split["SHARE"]
+    return pd.concat([split.drop(columns=["SHARE"]), base[~base["PNL_LINE"].isin(have)], adj], ignore_index=True)
 
 
 def page_pnl():
@@ -890,6 +954,16 @@ def cash_flow_tab(f, fc) -> None:
 def page_revenue():
     f = T.get_filters()
     T.page_header("Revenue", "Sheets", ctx(f))
+    t1, t2, t3 = st.tabs(["Customers & segments", "Revenue drivers", "Retention"])
+    with t1:
+        customers_section(f)
+    with t2:
+        revenue_drivers(f)
+    with t3:
+        retention_section(f)
+
+
+def revenue_drivers(f):
     if f.version in T.GL_VERSIONS:
         c = Q.consumption()
         if not need(c):
@@ -949,7 +1023,6 @@ def page_revenue():
     ch = alt.Chart(tier).mark_bar().encode(x=alt.X("yearmonth(PERIOD):T", title=None), y=alt.Y("Value:Q", title=f.unit, stack=True),
                                            color=alt.Color("SIZE_TIER:N", title=None, scale=alt.Scale(range=T.PALETTE)))
     T.show_chart(ch, 240)
-    retention_section(f)
 
 
 Q_RETENTION = ("SELECT f.customer_id, CASE WHEN MONTH(f.month) >= 2 THEN YEAR(f.month) + 1 ELSE YEAR(f.month) END AS fiscal_year, "
@@ -1009,6 +1082,200 @@ def retention_section(f):
            "NRR here uses Snowflake's method: this year's product revenue from capacity customers who were active at the start of last year, over their revenue last year "
            "(customers who left count as zero). Gross revenue retention caps each customer at last year's revenue, so it shows losses and contraction without expansion; "
            "it and the run-rate are internal metrics, not ones Snowflake publishes. RPO and current RPO are on Accounting > Revenue recognition.")
+
+
+# =============================================================== customers and segments (customer-level consumption, actuals)
+Q_CUSTOMER_MONTHS = ("SELECT f.month AS period, f.customer_id, f.compute_credits, f.compute_rev_usd, f.storage_rev_usd, f.transfer_rev_usd, "
+                     "f.ai_rev_usd, f.product_rev_usd, c.size_tier, c.edition, c.cloud, c.region, c.billing_model, c.g2000_fictional, "
+                     "c.first_month, c.churn_month "
+                     "FROM FPA_LAB.CORE.FCT_CONSUMPTION f JOIN FPA_LAB.CORE.DIM_CUSTOMER c ON c.customer_id = f.customer_id")
+
+_CO_A = ["Alder", "Basalt", "Cinder", "Dovetail", "Ember", "Fernwood", "Gullwing", "Hollowbrook", "Ironleaf", "Juniper",
+         "Kestrel", "Lumen", "Marrowind", "Northpine", "Oakhollow", "Pinecrest", "Quillfeather", "Ridgeway", "Saltmarsh", "Tidewater"]
+_CO_B = [("Analytics", "Technology"), ("Health", "Healthcare"), ("Logistics", "Transportation"), ("Outfitters", "Retail"),
+         ("Bancorp", "Financial services"), ("Media", "Media"), ("Energy", "Energy"), ("Foods", "Consumer goods"),
+         ("Mutual", "Insurance"), ("Labs", "Life sciences"), ("Systems", "Technology"), ("Games", "Media"),
+         ("Mobility", "Transportation"), ("Therapeutics", "Life sciences"), ("Telecom", "Telecom"), ("Capital", "Financial services"),
+         ("Travel", "Travel"), ("Apparel", "Retail"), ("Robotics", "Manufacturing"), ("Software", "Technology")]
+SEGMENTS = {"Size tier": "SIZE_TIER", "Industry": "INDUSTRY", "Edition": "EDITION", "Cloud": "CLOUD", "Region": "REGION",
+            "Billing model": "BILLING_MODEL", "Forbes Global 2000": "G2K"}
+_SEG_ORDER = {"SIZE_TIER": ["Large", "Mid", "Small"], "EDITION": ["Business Critical", "Enterprise", "Standard"],
+              "BILLING_MODEL": ["Capacity", "On Demand"], "G2K": ["Global 2000", "Other"]}
+
+
+def _customer_name(cid: str) -> tuple:
+    """A fictional company name and industry, assigned in the app from the customer number (the synthetic data has IDs only)."""
+    try:
+        i = int(str(cid).split("-")[-1]) - 1
+    except ValueError:
+        i = 0
+    suf, ind = _CO_B[(i // 20) % 20]
+    return "%s %s" % (_CO_A[i % 20], suf), ind
+
+
+@st.cache_data(show_spinner=False)
+def customer_months() -> pd.DataFrame:
+    d = T.run_query(Q_CUSTOMER_MONTHS)
+    if d.empty:
+        return d
+    d["PERIOD"] = pd.to_datetime(d["PERIOD"])
+    d["FY"] = d["PERIOD"].dt.year + (d["PERIOD"].dt.month >= 2).astype(int)
+    names = {c: _customer_name(c) for c in d["CUSTOMER_ID"].unique()}
+    d["CUSTOMER"] = d["CUSTOMER_ID"].map(lambda c: names[c][0])
+    d["INDUSTRY"] = d["CUSTOMER_ID"].map(lambda c: names[c][1])
+    for c in ("SIZE_TIER", "EDITION", "CLOUD", "REGION", "BILLING_MODEL"):
+        d[c] = d[c].astype(str).str.replace("_", " ")
+        if c != "CLOUD" and c != "REGION":
+            d[c] = d[c].str.title()
+    d["CLOUD"] = d["CLOUD"].str.replace("AZURE", "Azure")
+    d["G2K"] = d["G2000_FICTIONAL"].map(lambda x: "Global 2000" if bool(x) else "Other")
+    return d
+
+
+def customers_section(f) -> None:
+    d = customer_months()
+    if not need(d, "No customer data."):
+        return
+    ss = st.session_state
+    fys = sorted(d["FY"].unique())
+    fy = f.fiscal_year if f.fiscal_year in fys else fys[-1]
+    if fy != f.fiscal_year:
+        T.note("Customer detail is actuals only, so this shows FY%d, the latest actual year." % fy)
+    c1, c2 = st.columns([1, 1])
+    seg_label = c1.selectbox("Group customers by", list(SEGMENTS), key="cust_seg")
+    seg = SEGMENTS[seg_label]
+    metric = c2.radio("Chart", ["Revenue", "Customers"], horizontal=True, key="cust_metric")
+    cur, prv = d[d["FY"] == fy], d[d["FY"] == fy - 1]
+    by_c = cur.groupby(["CUSTOMER_ID", "CUSTOMER", seg])["PRODUCT_REV_USD"].sum().rename("rev").reset_index()
+    by_c = by_c[by_c["rev"] > 0]
+    prev_c = prv.groupby("CUSTOMER_ID")["PRODUCT_REV_USD"].sum()
+    by_c["prev"] = by_c["CUSTOMER_ID"].map(prev_c).fillna(0.0)
+    total = by_c["rev"].sum()
+    order = _SEG_ORDER.get(seg) or list(by_c.groupby(seg)["rev"].sum().sort_values(ascending=False).index)
+    order = [s for s in order if s in set(by_c[seg])]
+
+    # visuals: revenue (or active customers) by segment by month, and the segment mix for the year
+    T.card_title("Product revenue by %s, last 24 months" % seg_label.lower() if metric == "Revenue" else "Active customers by %s, last 24 months" % seg_label.lower())
+    last = d["PERIOD"].max()
+    recent = d[d["PERIOD"] > last - pd.DateOffset(months=24)]
+    if metric == "Revenue":
+        m = recent.groupby(["PERIOD", seg])["PRODUCT_REV_USD"].sum().reset_index()
+        m["Value"] = m["PRODUCT_REV_USD"] / T.UNITS[f.unit]
+        ytitle = f.unit
+    else:
+        m = recent[recent["PRODUCT_REV_USD"] > 0].groupby(["PERIOD", seg])["CUSTOMER_ID"].nunique().rename("Value").reset_index()
+        ytitle = "Customers"
+    m = m.rename(columns={seg: "Segment"})
+    ch = alt.Chart(m).mark_area().encode(
+        x=alt.X("yearmonth(PERIOD):T", title=None), y=alt.Y("Value:Q", title=ytitle, stack=True),
+        color=alt.Color("Segment:N", title=None, sort=order, scale=alt.Scale(domain=order, range=T.PALETTE * 2)),
+        order=alt.Order("Segment:N"), tooltip=[alt.Tooltip("yearmonth(PERIOD):T", title="Month"), "Segment:N", alt.Tooltip("Value:Q", format=",.0f")])
+    T.show_chart(ch, 240)
+    seg_tot = by_c.groupby(seg).agg(rev=("rev", "sum"), prev=("prev", "sum"), n=("CUSTOMER_ID", "nunique")).reindex(order).reset_index()
+    seg_tot["Share"] = seg_tot["rev"] / total if total else 0
+    seg_tot["Growth"] = seg_tot["rev"] / seg_tot["prev"].where(seg_tot["prev"] > 0) - 1
+    seg_tot["Avg"] = seg_tot["rev"] / seg_tot["n"]
+    v1, v2 = st.columns(2)
+    with v1:
+        T.card_title("FY%d revenue mix by %s" % (fy, seg_label.lower()))
+        b = seg_tot.rename(columns={seg: "Segment"}).assign(Value=lambda x: x["rev"] / T.UNITS[f.unit])
+        bars = alt.Chart(b).mark_bar().encode(y=alt.Y("Segment:N", sort=order, title=None), x=alt.X("Value:Q", title=f.unit),
+                                              color=alt.Color("Segment:N", legend=None, sort=order, scale=alt.Scale(domain=order, range=T.PALETTE * 2)),
+                                              tooltip=["Segment:N", alt.Tooltip("Value:Q", format=",.0f", title=f.unit), alt.Tooltip("Share:Q", format=".1%"),
+                                                       alt.Tooltip("Growth:Q", format="+.1%", title="Growth vs prior year")])
+        txt = bars.mark_text(align="left", dx=4, color=T.AXIS_TEXT).encode(text=alt.Text("Share:Q", format=".0%"), color=alt.value(T.AXIS_TEXT))
+        T.show_chart(bars + txt, 300)
+    with v2:
+        T.card_title("Top 10 customers, FY%d" % fy)
+        top = by_c.nlargest(10, "rev").assign(Value=lambda x: x["rev"] / T.UNITS[f.unit]).rename(columns={seg: "Segment"})
+        tb = alt.Chart(top).mark_bar().encode(y=alt.Y("CUSTOMER:N", sort="-x", title=None), x=alt.X("Value:Q", title=f.unit),
+                                              color=alt.Color("Segment:N", title=None, sort=order, scale=alt.Scale(domain=order, range=T.PALETTE * 2)),
+                                              tooltip=[alt.Tooltip("CUSTOMER:N", title="Customer"), "Segment:N", alt.Tooltip("Value:Q", format=",.0f", title=f.unit)])
+        T.show_chart(tb, 300)
+
+    # clickable tree: segment -> customers -> one customer's detail
+    T.card_title("Customers by %s, FY%d (click a ▸ segment to see its customers, then click a customer)" % (seg_label.lower(), fy))
+    okey = "cust_open_%s" % seg
+    ss.setdefault(okey, [])
+    open_s = set(ss[okey])
+    clickable = not T.is_phone()
+    ycol, pcol = "FY%d revenue" % fy, "FY%d revenue" % (fy - 1)
+    rows = []
+    for _, s in seg_tot.iterrows():
+        name = s[seg]
+        is_open = name in open_s
+        arrow = ("▾ " if is_open else "▸ ") if clickable else ""
+        rows.append({"Line": arrow + str(name), "_lvl": 0, "_style": "sub", "_fmt": "money", "_node": ("seg", name),
+                     "Customers": s["n"], ycol: s["rev"], pcol: s["prev"], "Growth": s["Growth"], "Share": s["Share"]})
+        if is_open or not clickable:
+            cs = by_c[by_c[seg] == name].sort_values("rev", ascending=False)
+            for _, c in cs.head(25).iterrows():
+                rows.append({"Line": c["CUSTOMER"], "_lvl": 1, "_style": "", "_fmt": "money", "_node": ("cust", c["CUSTOMER_ID"]),
+                             ycol: c["rev"], pcol: c["prev"], "Growth": (c["rev"] / c["prev"] - 1) if c["prev"] > 0 else None,
+                             "Share": c["rev"] / total if total else None})
+            rest = cs.iloc[25:]
+            if len(rest):
+                rows.append({"Line": "%d other customers" % len(rest), "_lvl": 1, "_style": "", "_fmt": "money", "_node": None,
+                             "Customers": len(rest), ycol: rest["rev"].sum(), pcol: rest["prev"].sum(),
+                             "Growth": rest["rev"].sum() / rest["prev"].sum() - 1 if rest["prev"].sum() > 0 else None,
+                             "Share": rest["rev"].sum() / total if total else None})
+    rows.append({"Line": "Total product revenue", "_lvl": 0, "_style": "tot", "_fmt": "money", "_node": None, "Customers": by_c["CUSTOMER_ID"].nunique(),
+                 ycol: total, pcol: by_c["prev"].sum(), "Growth": total / by_c["prev"].sum() - 1 if by_c["prev"].sum() else None, "Share": 1.0})
+    out = pd.DataFrame(rows)
+    for col in ("Customers", ycol, pcol, "Growth", "Share"):
+        out[col] = pd.to_numeric(out[col], errors="coerce").astype(float)   # blanks stay NaN (shown empty), not None
+
+    def _on(nd):
+        kind, val = nd
+        if kind == "seg":
+            cur_open = set(ss.get(okey, []))
+            cur_open ^= {val}
+            ss[okey] = sorted(cur_open)
+        else:
+            ss["cust_pick"] = val
+
+    show = ["Customers", ycol, pcol, "Growth", "Share"]
+    if clickable:
+        click_grid(out, show, "cust_tree", _on, pct_cols=("Growth", "Share"), count_cols=("Customers",), max_height=900)
+    else:
+        T.render_grid(out, "Line", [ycol, pcol], unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
+    T.note("Growth compares each customer's FY%d product revenue with FY%d. Segments list their top 25 customers; the rest are summed on one line. "
+           "Customer names and industries are fictional and assigned in the app (the synthetic data has customer IDs only)." % (fy, fy - 1))
+    pick = ss.get("cust_pick")
+    if pick and pick in set(d["CUSTOMER_ID"]):
+        customer_detail(d[d["CUSTOMER_ID"] == pick], fy, f)
+
+
+def customer_detail(c: pd.DataFrame, fy: int, f) -> None:
+    r = c.iloc[-1]
+    h1, h2 = st.columns([5, 1])
+    h1.markdown("#### %s" % r["CUSTOMER"])
+    if h2.button("Close", key="cust_close"):
+        st.session_state["cust_pick"] = None
+        st.rerun()
+    cur, prv = c[c["FY"] == fy]["PRODUCT_REV_USD"].sum(), c[c["FY"] == fy - 1]["PRODUCT_REV_USD"].sum()
+    churn = r["CHURN_MONTH"]
+    T.kpi_tiles([{"label": "FY%d product revenue" % fy, "value": T.fmt_num(cur, f.unit),
+                  "delta": ("%+.1f%% vs FY%d" % ((cur / prv - 1) * 100, fy - 1)) if prv else "New this year", "good": (cur >= prv) if prv else None},
+                 {"label": "Segment", "value": "%s · %s" % (r["SIZE_TIER"], r["INDUSTRY"]), "delta": "%s edition" % r["EDITION"]},
+                 {"label": "Cloud and region", "value": "%s · %s" % (r["CLOUD"], r["REGION"]), "delta": r["BILLING_MODEL"] + " contract"},
+                 {"label": "Customer since", "value": pd.Timestamp(r["FIRST_MONTH"]).strftime("%b %Y"),
+                  "delta": ("Churned " + pd.Timestamp(churn).strftime("%b %Y")) if pd.notna(churn) else "Active", "good": False if pd.notna(churn) else None}])
+    m = c[c["PERIOD"] > c["PERIOD"].max() - pd.DateOffset(months=24)]
+    long = m.melt(id_vars=["PERIOD"], value_vars=["COMPUTE_REV_USD", "STORAGE_REV_USD", "TRANSFER_REV_USD", "AI_REV_USD"], var_name="Product", value_name="USD")
+    long["Product"] = long["Product"].map({"COMPUTE_REV_USD": "Compute", "STORAGE_REV_USD": "Storage", "TRANSFER_REV_USD": "Data transfer", "AI_REV_USD": "AI services"})
+    long["Value"] = long["USD"] / T.UNITS[f.unit]
+    T.card_title("Monthly product revenue by product, last 24 months")
+    ch = alt.Chart(long).mark_bar().encode(x=alt.X("yearmonth(PERIOD):T", title=None), y=alt.Y("Value:Q", title=f.unit, stack=True),
+                                           color=alt.Color("Product:N", title=None, scale=alt.Scale(range=T.PALETTE)),
+                                           tooltip=[alt.Tooltip("yearmonth(PERIOD):T", title="Month"), "Product:N", alt.Tooltip("Value:Q", format=",.1f")])
+    T.show_chart(ch, 220)
+    t = m.sort_values("PERIOD", ascending=False)[["PERIOD", "COMPUTE_CREDITS", "COMPUTE_REV_USD", "STORAGE_REV_USD", "TRANSFER_REV_USD", "AI_REV_USD", "PRODUCT_REV_USD"]].copy()
+    t["PERIOD"] = t["PERIOD"].dt.strftime("%b %Y")
+    t.columns = ["Month", "Compute credits", "Compute", "Storage", "Data transfer", "AI services", "Product revenue"]
+    money = ["Compute", "Storage", "Data transfer", "AI services", "Product revenue"]
+    st.dataframe(t.style.format({**{k: (lambda v: T.fmt_num(v, f.unit)) for k in money}, "Compute credits": lambda v: T.fmt_count(v, 0)}),
+                 hide_index=True, use_container_width=True, height=min(38 + 35 * len(t), 460))
 
 
 def page_opex():
@@ -1264,22 +1531,6 @@ def page_headcount():
     ])
     t1, t2, t3, t4, t5 = st.tabs(["Workforce plan", "Roster", "Open requisitions", "Hires vs plan & attrition", "GL tie-out"])
     with t1:
-        wf = hcd[hcd["FISCAL_YEAR"].isin([2027, 2028])].copy()
-        wf = T.add_period_columns(wf)
-        sel_fy = 2028 if f.fiscal_year >= 2028 else 2027
-        wf = wf[wf["FY"] == sel_fy]
-        wf["_c"] = col_label(wf, "Quarter" if f.grain == "Year" else f.grain)
-        cols = ordered_cols(wf, "Quarter" if f.grain == "Year" else f.grain)
-        hcp = wf.sort_values("PERIOD").groupby(["DEPT_ID", "_c"])["ENDING_HEADCOUNT"].last().unstack().reindex(columns=cols)
-        cst = wf.groupby(["DEPT_ID", "_c"])["PEOPLE_COST_USD"].sum().unstack().reindex(columns=cols)
-        rows = [dict(Line="Ending headcount", _lvl=0, _style="hdr", _fmt="count")]
-        for dpt in hcp.index:
-            rows.append(dict(Line=T.DEPT_NAMES[dpt], _lvl=1, _style="", _fmt="count", **hcp.loc[dpt].to_dict()))
-        rows.append(dict(Line="Total headcount", _lvl=0, _style="sub", _fmt="count", **hcp.sum().to_dict()))
-        rows.append(dict(Line="People cost (salary, bonus, benefits)", _lvl=0, _style="hdr", _fmt="money"))
-        for dpt in cst.index:
-            rows.append(dict(Line=T.DEPT_NAMES[dpt], _lvl=1, _style="", _fmt="money", **cst.loc[dpt].to_dict()))
-        rows.append(dict(Line="Total people cost", _lvl=0, _style="tot", _fmt="money", **cst.sum().to_dict()))
         if not base_p.empty:
             ch_d = pd.concat([base_p.assign(Plan="Working forecast"), what_p.assign(Plan="What-if")])
             ch_d["Headcount"] = cur + ch_d["reqs"]
@@ -1298,10 +1549,7 @@ def page_headcount():
                     x=alt.X("yearmonth(PERIOD):T", title=None, axis=T.month_axis()), xOffset="Plan:N",
                     y=alt.Y("Value:Q", title=f.unit), color=alt.Color("Plan:N", scale=alt.Scale(range=[T.BLUE, T.AMBER])))
                 T.show_chart(ch, 240)
-        T.card_title("FY%d %s" % (sel_fy, "working forecast (roster + open reqs)" if sel_fy == 2028 else "actual"))
-        T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt")
-        T.note("Each column is that period's cash people cost in $K: base salary times (1 + bonus target) times (1 + benefits load), divided by 12, with a 3.5% merit step each January. "
-               "Stock-based pay is not included (it posts to account 6050). The FY2028 view adds open requisitions to the roster.")
+        workforce_table(hcd, rq, f)
     with t2:
         if need(ros, "Roster is not available."):
             r = ros[ros["DEPT_ID"].isin(depts)].copy()
@@ -1382,6 +1630,77 @@ def page_headcount():
                    "Difference = GL actuals minus calculated cost, a synthetic accrual true-up, within about ±0.6% of the calculated cost by department for the year.")
 
 
+def _tbh_cost(rq: pd.DataFrame, periods) -> pd.DataFrame:
+    """Monthly cash cost of open requisitions (to be hired) by department, from each req's planned start: base x (1 + bonus) x (1 + benefits) / 12,
+    with the 3.5% January merit step used across the workforce plan."""
+    out = []
+    if rq is None or rq.empty:
+        return pd.DataFrame(columns=["PERIOD", "DEPT_ID", "TBH_COST"])
+    for m in periods:
+        a = rq[rq["PLANNED_START_MONTH"] <= m]
+        if a.empty:
+            continue
+        c = (a["BASE_SALARY_USD"] * (1 + a["BONUS_TARGET_PCT"]) * (1 + a["BENEFITS_LOAD_PCT"]) / 12 * 1.035 ** (m.year - 2026))
+        for d_, v in c.groupby(a["DEPT_ID"]).sum().items():
+            out.append(dict(PERIOD=m, DEPT_ID=d_, TBH_COST=float(v)))
+    return pd.DataFrame(out, columns=["PERIOD", "DEPT_ID", "TBH_COST"])
+
+
+def workforce_table(hcd: pd.DataFrame, rq: pd.DataFrame, f) -> None:
+    """Workforce plan grid: headcount and people cost by department, by month, quarter or year, for employees (actuals),
+    to-be-hired open requisitions (TBH), or both. Headcount is the period-end count; cost is the sum over the period."""
+    c1, c2, c3 = st.columns([2, 2, 2])
+    grain = c1.segmented_control("View by", ["Month", "Quarter", "Year"], default=f.grain if f.grain in ("Month", "Quarter", "Year") else "Quarter",
+                                 key="hc_grain") or "Quarter"
+    who = c2.segmented_control("Show", ["Actuals", "TBH", "Both"], default="Both", key="hc_who",
+                               help="Actuals = employees on the roster. TBH = to be hired: open requisitions from their planned start month.") or "Both"
+    fys = sorted(int(x) for x in hcd["FISCAL_YEAR"].unique())
+    if grain == "Year":
+        yrs = fys
+        c3.caption("Every fiscal year, FY%d to FY%d. Headcount is the year-end count." % (fys[0], fys[-1]))
+    else:
+        dflt = fys[-1]   # the plan year, where open reqs (TBH) start
+        yrs = [c3.selectbox("Fiscal year", fys[::-1], index=fys[::-1].index(dflt), key="hc_fy", format_func=lambda x: "FY%d" % x)]
+    w = hcd[hcd["FISCAL_YEAR"].isin(yrs)].copy()
+    w = T.add_period_columns(w)
+    tc = _tbh_cost(rq, sorted(w["PERIOD"].unique()))
+    w = w.merge(tc, on=["PERIOD", "DEPT_ID"], how="left")
+    w["TBH_COST"] = w["TBH_COST"].fillna(0.0)
+    w["TBH_HC"] = w["REQS_FILLED"].fillna(0)
+    w["EMP_HC"] = w["ENDING_HEADCOUNT"] - w["TBH_HC"]
+    w["EMP_COST"] = (w["PEOPLE_COST_USD"] - w["TBH_COST"]).clip(lower=0)
+    w["_c"] = col_label(w, grain)
+    cols = ordered_cols(w, grain)
+    w = w.sort_values("PERIOD")
+    hc_ = lambda col: w.groupby(["DEPT_ID", "_c"])[col].last().unstack().reindex(columns=cols)
+    cs_ = lambda col: w.groupby(["DEPT_ID", "_c"])[col].sum().unstack().reindex(columns=cols)
+    parts = {"Actuals": ("Employees (actuals)", "EMP_HC", "EMP_COST"), "TBH": ("To be hired (open reqs)", "TBH_HC", "TBH_COST")}
+    pick = ["Actuals", "TBH"] if who == "Both" else [who]
+    rows = []
+    for title, fn, kind, fmt in (("Ending headcount", hc_, 1, "count"), ("People cost (salary, bonus, benefits)", cs_, 2, "money")):
+        rows.append(dict(Line=title, _lvl=0, _style="hdr", _fmt=fmt))
+        tot = None
+        for k in pick:
+            lab, hcol, ccol = parts[k]
+            g = fn(hcol if kind == 1 else ccol)
+            if who == "Both":
+                rows.append(dict(Line=lab, _lvl=1, _style="hdr", _fmt=fmt))
+            for dpt in g.index:
+                if g.loc[dpt].abs().sum() == 0 and k == "TBH":
+                    continue
+                rows.append(dict(Line=T.DEPT_NAMES.get(dpt, dpt), _lvl=2 if who == "Both" else 1, _style="", _fmt=fmt, **g.loc[dpt].to_dict()))
+            if who == "Both":
+                rows.append(dict(Line="Total " + lab[0].lower() + lab[1:], _lvl=1, _style="sub", _fmt=fmt, **g.sum().to_dict()))
+            tot = g.sum() if tot is None else tot + g.sum()
+        rows.append(dict(Line="Total headcount" if kind == 1 else "Total people cost", _lvl=0, _style="tot", _fmt=fmt, **tot.to_dict()))
+    T.card_title("Workforce plan, %s by %s%s" % ({"Both": "employees and TBH", "Actuals": "employees (actuals)", "TBH": "to be hired (open reqs)"}[who],
+                                                 grain.lower(), "" if grain == "Year" else ", FY%d" % yrs[0]))
+    T.render_grid(pd.DataFrame(rows), "Line", cols, unit=f.unit, level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1400)
+    T.note("Actuals are employees on the roster; TBH (to be hired) are open requisitions from their planned start month, in FY2028 when the working forecast adds them. "
+           "Headcount is the count at the end of each period; people cost is the cash cost for the period: base salary x (1 + bonus target) x (1 + benefits load) / 12, "
+           "with a 3.5% merit step each January. Stock-based pay is not included (it posts to account 6050).")
+
+
 def page_scenarios():
     f = T.get_filters()
     T.page_header("Scenario planning", "Planning", ctx(f))
@@ -1421,6 +1740,25 @@ def page_scenarios():
         {"label": "FY2028 GAAP op margin", "value": T.fmt_pct(B.loc[y, "gam"]), "delta": "base %s" % T.fmt_pct(A.loc[y, "gam"])},
         {"label": "FY2030 ending cash", "value": T.fmt_num(B.loc[2030, "cash"], "$K"), "delta": "base %s" % T.fmt_num(A.loc[2030, "cash"], "$K")},
     ])
+    yrs = [int(x) for x in sorted(A.index)]
+    T.card_title("Income statement: working forecast vs scenario")
+    c1, c2 = st.columns([2, 3])
+    fy = c1.segmented_control("Fiscal year", yrs, default=yrs[0], key="scn_fy", format_func=lambda x: "FY%d" % x) or yrs[0]
+    sb = "NON_GAAP" if f.basis == "NON_GAAP" else "GAAP"
+    c2.caption("Basis: %s (change it in the filter bar)." % ("non-GAAP" if sb == "NON_GAAP" else "GAAP"))
+
+    def fy_long(fc, ver):
+        d = long_from_forecast(fc, ver)
+        if d.empty:
+            return d
+        d = T.add_period_columns(d)
+        return with_accounts(apply_basis(d[d["FY"] == fy], sb))
+
+    pnl_compare({"Working forecast": fy_long(base, "FORECAST_BASE"), "Scenario": fy_long(scn if not scn.empty else base, "SCENARIO")},
+                "scn_pnl", diff=("Scenario", "Working forecast", "Scenario vs forecast"))
+    T.note("The forecast is planned by P&L line. Accounts under each line are split by the FY2027 Base budget mix, so line totals are exact and accounts are indicative. "
+           "Rows named for a non-GAAP adjustment (SBC-related, amortization and so on) are the GAAP-only amounts in that line.")
+    T.card_title("Key metrics by year")
     rows = []
     for lbl, k, fmt in (("Product revenue", "prod", "money"), ("Total revenue", "rev", "money"), ("Non-GAAP operating income", "ng", "money"),
                         ("Non-GAAP operating margin", "ngm", "pct"), ("GAAP operating income", "ga", "money"), ("GAAP operating margin", "gam", "pct"),
@@ -1520,15 +1858,8 @@ def page_plan_compare():
                       "delta": T.fmt_pct((a - b) / abs(b)) if b else ""},
                      {"label": "Actual revenue vs Base", "value": T.fmt_num(T.foot_var(rows["Actual"]["Total revenue"], rows["Base"]["Total revenue"]), f.unit),
                       "good": rows["Actual"]["Total revenue"] >= rows["Base"]["Total revenue"]}])
-        tbl = []
-        for line in rows["Actual"]:
-            pct = line.endswith("%")
-            r = dict(Line=line, _lvl=1 if pct else 0, _style="pct" if pct else ("tot" if line.startswith("Operating income") else ""),
-                     _fmt="pct" if pct else "money", **{k: rows[k][line] for k in cols})
-            r["Actual vs Base"] = ((rows["Actual"][line] - rows["Base"][line]) if pct else T.foot_var(rows["Actual"][line], rows["Base"][line])) if rows["Base"][line] is not None and rows["Actual"][line] is not None else None
-            tbl.append(r)
-        T.render_grid(pd.DataFrame(tbl), "Line", list(cols) + ["Actual vs Base"], unit=f.unit, level_col="_lvl", style_col="_style",
-                      fmt_col="_fmt", total_cols=["Actual vs Base"])
+        T.card_title("FY2027 income statement by budget case")
+        pnl_compare({k: _fy27(v, basis, f.dept) for k, v in cols.items()}, "pc_cases", diff=("Actual", "Base", "Actual vs Base"))
         T.note("Low and High flex the Base budget by account: product revenue and commissions -/+9%, professional services -/+5%, "
                "hosting -/+7%, salaries -/+3%, support staff -/+2%, marketing programs -/+10%, other opex -/+3%, SBC -/+3%; "
                "rent, amortization, acquisition costs, interest and taxes unchanged. Actual " + blabel + " operating income lands "
@@ -1542,16 +1873,8 @@ def page_plan_compare():
                  {"label": "Forecast at Q3 close", "value": T.fmt_num(q3, f.unit), "delta": "actuals Feb–Oct 2026"},
                  {"label": "Change since last quarter", "value": T.fmt_num(T.foot_var(q3, q2), f.unit), "good": q3 >= q2},
                  {"label": "Final actual", "value": T.fmt_num(rows["Actual"]["Operating income (loss)"], f.unit)}])
-    tbl = []
-    for line in rows["Actual"]:
-        pct = line.endswith("%")
-        r = dict(Line=line, _lvl=1 if pct else 0, _style="pct" if pct else ("tot" if line.startswith("Operating income") else ""),
-                 _fmt="pct" if pct else "money", **{k: rows[k][line] for k in cols})
-        a2, a3 = rows["Forecast at Q2 close"][line], rows["Forecast at Q3 close"][line]
-        r["Change Q3 vs Q2"] = ((a3 - a2) if pct else T.foot_var(a3, a2)) if a2 is not None and a3 is not None else None
-        tbl.append(r)
-    T.render_grid(pd.DataFrame(tbl), "Line", list(cols) + ["Change Q3 vs Q2"], unit=f.unit, level_col="_lvl", style_col="_style",
-                  fmt_col="_fmt", total_cols=["Change Q3 vs Q2"])
+    T.card_title("FY2027 income statement by forecast")
+    pnl_compare(frames, "pc_fcst", diff=("Forecast at Q3 close", "Forecast at Q2 close", "Change Q3 vs Q2"))
     # Change bridge: operating-line effects on a non-GAAP view, then (GAAP only) the adjustment types
     ng2, ng3 = (apply_basis(_fy27(cols[k], "GAAP", f.dept), "NON_GAAP") for k in ("Forecast at Q2 close", "Forecast at Q3 close"))
     l2, l3 = totals(ng2)["lines"], totals(ng3)["lines"]

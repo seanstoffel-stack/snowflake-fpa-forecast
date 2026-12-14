@@ -88,18 +88,20 @@ def write(action: str, payload: dict) -> dict:
 
 # ---------------------------------------------------------------- hierarchy explorer + drill
 def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, key: str, unit="$K", compare: Optional[pd.DataFrame] = None,
-             depth_default: int = 1, comment_keys: Optional[set] = None, fav_col: Optional[str] = None, subtotals: Optional[list] = None):
+             depth_default: int = 1, comment_keys: Optional[set] = None, fav_col: Optional[str] = None, subtotals: Optional[list] = None,
+             total_label: str = "Total"):
     """df: detail rows with the level columns, a column-label column and a value column. Returns (selected node dict, chosen column) or (None, None).
     Expand and collapse with the depth control; every row is a rollup subtotal of the rows under it.
     fav_col: name of the FAVORABLE_WHEN column (from ADM.V_ACCOUNT_ATTR) on df and compare. With it the variance is "Fav/(unfav)": the effect
     on income (+ = favorable) computed from the attribute, plus a Direction column; without it the variance is a plain Total - Compare.
     subtotals: computed rows (not drillable) placed among the top-level rows, each (after, label, style, kind, good, fn).
     after = 2-character prefix of the top-level key the row follows; style sub/tot/pct; kind money/pct; good = +1 when higher is
-    better for income, -1 when lower is; fn(P) returns the row's values, where P(*prefixes) sums the top-level rows with those prefixes."""
+    better for income, -1 when lower is; fn(P) returns the row's values, where P(*prefixes) sums the top-level rows with those prefixes.
+    total_label: header for the row-total column (for example Consolidated)."""
     if df.empty:
         T.empty_state(); return None, None
     names = {"STATEMENT_LINE": "Statement line", "ACCOUNT": "Account", "DEPT": "Department", "EXTERNAL_ROLLUP": "Rollup", "DEPT_GROUP": "Department group",
-             "VENDOR": "Vendor", "CATEGORY": "Category", "LEVEL": "Level", "LOCATION": "Location", "COST_CENTER": "Cost center", "ASSET_CLASS": "Asset class"}
+             "VENDOR": "Vendor", "CATEGORY": "Category", "LEVEL": "Level", "LOCATION": "Location", "COST_CENTER": "Cost center", "ASSET_CLASS": "Asset class", "DEPT_ID": "Department"}
     labels = [names.get(l, l.title()) for l in levels]
     D = len(levels)
     depth = st.radio("Expand all to", labels, index=min(depth_default, D - 1), horizontal=True, key=key + "_d",
@@ -192,7 +194,7 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
     money = (t["_kind"] == "money").values
     for c in cols + ["Total", "Compare", "Variance"]:
         if c in show:
-            show[c] = [(T.round_half_away(x / div, 0 if div > 1 else 2) if m else x) if pd.notna(x) else None for x, m in zip(show[c], money)]
+            show[c] = [(T.round_half_away(x / div, 0 if div > 1 else 2) if m else x) if pd.notna(x) else float("nan") for x, m in zip(show[c], money)]
     cfg = {}   # numbers are formatted by the Styler (a column_config entry on a number column would override it)
     cfg["Line"] = st.column_config.TextColumn("Line (%s)" % ("heads" if unit == "count" else "$K"), width="large")
     if T.is_phone():
@@ -236,7 +238,9 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
         ss[key + "_n"] = ss.get(key + "_n", 0) + 1   # fresh table key: clears the highlight so the next click on any row registers
 
     show_d = show.rename(columns={"Variance": "Fav / (unfav)"}) if fav else show
-    st.dataframe(_style_rows(show_d, t, cols + ["Total", "Compare", "Variance", "Fav / (unfav)"], unit), hide_index=True, use_container_width=True, column_config=cfg, on_select=_on_click,
+    if total_label != "Total":
+        show_d = show_d.rename(columns={"Total": total_label})
+    st.dataframe(_style_rows(show_d, t, cols + ["Total", total_label, "Compare", "Variance", "Fav / (unfav)"], unit), hide_index=True, use_container_width=True, column_config=cfg, on_select=_on_click,
                  selection_mode=["single-row", "single-cell"], key=tkey, height=min(38 + 35 * len(show), 900))
     cur = ss.get(key + "_sel")
     if not isinstance(cur, tuple) or cur not in paths:
@@ -254,6 +258,46 @@ def explorer(df: pd.DataFrame, levels: Sequence[str], colcol: str, valcol: str, 
     cell = r["Total"] if colpick == "Total" else r[colpick]
     node["_cell"] = float(cell)
     return node, colpick
+
+
+# ---------------------------------------------------------------- management (EBITDA) income statement layout, shared by the explorer pages
+def line_prefix(sort_order) -> str:
+    """Two-digit statement order for a management (EBITDA) layout: 01-02 revenue, 03-04 cost of revenue, 05-06 operating expenses,
+    07 amortization of acquired intangibles plus acquisition, restructuring and impairment (below EBITDA), 08 interest income
+    (other income), 09 income taxes."""
+    s_ = int(sort_order)
+    if s_ in (45, 67) or 91 <= s_ <= 93:
+        return "07"
+    return "08" if s_ == 90 else "09" if s_ == 95 else "%02d" % (s_ // 10)
+
+
+def _ratio(n, d):
+    return (n / d.where(d != 0)).astype(float)
+
+
+# Computed rows for the explorer: (after prefix, label, style, kind, good, fn(P)). P(*prefixes) sums the statement lines.
+# Management layout: EBITDA before amortization and one-time items; other income and taxes below operating income.
+REV, COR, OPX, BELOW = ("01", "02"), ("03", "04"), ("05", "06"), ("07",)
+EBITDA = lambda P: P(*REV) - P(*COR) - P(*OPX)
+OPINC = lambda P: EBITDA(P) - P(*BELOW)
+NI = lambda P: OPINC(P) + P("08") - P("09")
+IS_SUBTOTALS = [
+    ("02", "Total revenue", "sub", "money", 1, lambda P: P(*REV)),
+    ("04", "Total cost of revenue (excl. amortization)", "sub", "money", -1, lambda P: P(*COR)),
+    ("04", "Gross profit", "tot", "money", 1, lambda P: P(*REV) - P(*COR)),
+    ("04", "Gross margin %", "pct", "pct", 1, lambda P: _ratio(P(*REV) - P(*COR), P(*REV))),
+    ("06", "Total operating expenses (excl. amortization and one-time items)", "sub", "money", -1, lambda P: P(*OPX)),
+    ("06", "EBITDA", "tot", "money", 1, EBITDA),
+    ("06", "EBITDA margin %", "pct", "pct", 1, lambda P: _ratio(EBITDA(P), P(*REV))),
+    ("07", "Total amortization and one-time items", "sub", "money", -1, lambda P: P(*BELOW)),
+    ("07", "Operating income (loss)", "tot", "money", 1, OPINC),
+    ("07", "Operating margin %", "pct", "pct", 1, lambda P: _ratio(OPINC(P), P(*REV))),
+    ("08", "Income before income taxes", "sub", "money", 1, lambda P: OPINC(P) + P("08")),
+    ("09", "Net income (loss)", "tot", "money", 1, NI),
+    ("09", "Net margin %", "pct", "pct", 1, lambda P: _ratio(NI(P), P(*REV))),
+]
+OPEX_SUBTOTALS = [("99", "Total operating expenses", "tot", "money", -1, lambda P: P(*OPX, *BELOW))]
+COR_SUBTOTALS = [("99", "Total cost of revenue", "tot", "money", -1, lambda P: P(*COR, *BELOW))]
 
 
 ROW_STYLE = {"sub": "background-color: #E8EEF6; font-weight: 700; color: #11365F",
