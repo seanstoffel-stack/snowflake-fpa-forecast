@@ -49,25 +49,52 @@ with c2:
             tooltip=[alt.Tooltip("PERIOD:T", format="%Y-%m-%d", title="Close"), alt.Tooltip("DAYS_TO_CLOSE:Q", title="Days")])
         T.show_chart(line, 260)
 
-T.card_title("Close checklist")
-ws = st.multiselect("Workstream", sorted(tasks["WORKSTREAM"].unique()) if not tasks.empty else [], key="ops_close_ws")
-view = tasks[tasks["WORKSTREAM"].isin(ws)] if ws else tasks
-st.dataframe(view.rename(columns={"TASK_ID": "Task", "BUSINESS_DAY": "BD", "WORKSTREAM": "Workstream", "TASK_NAME": "Task name",
-                                  "OWNER_ROLE": "Owner", "DUE_DATE": "Due", "STATUS_LABEL": "Status", "KEY_CONTROL": "Key control"}),
-             hide_index=True, use_container_width=True, height=320)
+# Close checklist and controls are grouped like the Assumptions page: one expandable section per group, with a status summary.
+PHASES = [("Pre-close", ["Pre-close"]),
+          ("Subledgers: revenue, AR, AP, payroll, assets, cash", ["Revenue", "AR", "AP", "Payroll", "Fixed assets", "Cash", "Treasury", "Equity"]),
+          ("Accruals and intercompany", ["Accruals", "Intercompany"]),
+          ("Close, reconciliations and tax", ["Close", "Reconciliations", "Tax"]),
+          ("Review, reporting and SOX sign-off", ["Review", "Reporting", "SOX"])]
+c1, c2 = st.columns([4, 1])
+c1.markdown('<div class="sj-card-title">Close checklist</div>', unsafe_allow_html=True)
+open_all = c2.toggle("Expand all", key="ops_close_all")
+if not tasks.empty:
+    known = {w for _, ws_ in PHASES for w in ws_}
+    phases = PHASES + [("Other", sorted(set(tasks["WORKSTREAM"]) - known))]
+    for name, ws_ in phases:
+        g = tasks[tasks["WORKSTREAM"].isin(ws_)]
+        if g.empty:
+            continue
+        done, late = int((g["STATUS_LABEL"] == "Complete").sum()), int((g["STATUS_LABEL"] == "Late").sum())
+        label = "%s  ·  %d of %d complete%s" % (name, done, len(g), ("  ·  %d late" % late) if late else "")
+        with st.expander(label, expanded=open_all or late > 0):
+            g = g.assign(DUE_DATE=pd.to_datetime(g["DUE_DATE"]).dt.strftime("%b %d, %Y"),
+                         KEY_CONTROL=g["KEY_CONTROL"].map(lambda v: {"Y": "Yes", "N": "No", True: "Yes", False: "No"}.get(v, v)))
+            st.dataframe(g.rename(columns={"TASK_ID": "Task", "BUSINESS_DAY": "Business day", "WORKSTREAM": "Workstream", "TASK_NAME": "Task name",
+                                           "OWNER_ROLE": "Owner", "DUE_DATE": "Due", "STATUS_LABEL": "Status", "KEY_CONTROL": "Key control"}),
+                         hide_index=True, use_container_width=True, height=40 + 35 * len(g))
+    T.note("Groups follow the order of a month-end close: pre-close, subledgers, accruals and intercompany, close and reconciliations, then review and sign-off. "
+           "A group with a late task opens by itself.")
 
-T.card_title("SOX and ITGC controls matrix (automated tests)")
+c1, c2 = st.columns([4, 1])
+c1.markdown('<div class="sj-card-title">SOX and ITGC controls matrix (automated tests)</div>', unsafe_allow_html=True)
+open_ctl = c2.toggle("Expand all", key="ops_ctl_all")
 if ctl.empty:
     T.empty_state("Controls have not been tested yet.")
 else:
-    p = st.segmented_control("Process", ["All"] + sorted(ctl["PROCESS"].unique()), default="All", key="ops_ctl_proc") or "All"
-    cv = ctl if p == "All" else ctl[ctl["PROCESS"] == p]
-    st.dataframe(cv[["CONTROL_ID", "PROCESS", "CONTROL_NAME", "RISK", "CONTROL_TYPE", "NATURE", "FREQUENCY", "OWNER_ROLE", "EXCEPTIONS", "RESULT"]]
-                 .rename(columns={"CONTROL_ID": "Control", "PROCESS": "Process", "CONTROL_NAME": "Control activity", "RISK": "Risk",
-                                  "CONTROL_TYPE": "Type", "NATURE": "Nature", "FREQUENCY": "Frequency", "OWNER_ROLE": "Owner",
-                                  "EXCEPTIONS": "Exceptions", "RESULT": "Result"}),
-                 hide_index=True, use_container_width=True)
-    T.note("A control fails when its evidence query finds exceptions; the seeded failures (a self-approved entry, a manual revenue entry, "
+    order = ["Record to report", "Order to cash", "Procure to pay", "ITGC access", "ITGC change management", "AI governance"]
+    procs = [x for x in order if x in set(ctl["PROCESS"])] + sorted(set(ctl["PROCESS"]) - set(order))
+    for proc in procs:
+        g = ctl[ctl["PROCESS"] == proc]
+        ok = int((g["RESULT"] == "PASS").sum())
+        label = "%s  ·  %d of %d passing%s" % (proc, ok, len(g), ("  ·  %d with exceptions" % (len(g) - ok)) if ok < len(g) else "")
+        with st.expander(label, expanded=open_ctl):
+            st.dataframe(g[["CONTROL_ID", "CONTROL_NAME", "RISK", "CONTROL_TYPE", "NATURE", "FREQUENCY", "OWNER_ROLE", "EXCEPTIONS", "RESULT"]]
+                         .rename(columns={"CONTROL_ID": "Control", "CONTROL_NAME": "Control activity", "RISK": "Risk",
+                                          "CONTROL_TYPE": "Type", "NATURE": "Nature", "FREQUENCY": "Frequency", "OWNER_ROLE": "Owner",
+                                          "EXCEPTIONS": "Exceptions", "RESULT": "Result"}),
+                         hide_index=True, use_container_width=True, height=40 + 35 * len(g))
+    T.note("Grouped by process. A control fails when its evidence query finds exceptions; the seeded failures (a self-approved entry, a manual revenue entry, "
            "intercompany breaks, match exceptions and duplicate invoices) are the ones the tests are meant to catch.")
 
 T.card_title("Agent activity log")

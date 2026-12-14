@@ -458,7 +458,31 @@ def _dataframe_people_headers(data=None, *a, **k):
                 k["column_config"] = {ren.get(c, c): v for c, v in k["column_config"].items()}
             if k.get("column_order"):
                 k["column_order"] = [ren.get(c, c) for c in k["column_order"]]
+    _pin_first_column(data, k)
     return _st_dataframe(data, *a, **k)
+
+
+def _pin_first_column(data, k: dict) -> None:
+    """Freeze the label column of wide tables: when the first shown column is text and the table has 5+ columns,
+    pin it so it stays in place while the numbers scroll sideways (like a frozen column in a spreadsheet)."""
+    try:
+        frame = data.data if hasattr(data, "data") and isinstance(getattr(data, "data"), pd.DataFrame) else data
+        if not isinstance(frame, pd.DataFrame) or not k.get("hide_index", False):
+            return
+        cols = [c for c in (k.get("column_order") or list(frame.columns)) if c in frame.columns]
+        if len(cols) < 5 or pd.api.types.is_numeric_dtype(frame[cols[0]]):
+            return
+        cfg = dict(k.get("column_config") or {})
+        cur = cfg.get(cols[0])
+        if cur is None:
+            cfg[cols[0]] = st.column_config.Column(pinned=True)
+        elif isinstance(cur, str):
+            cfg[cols[0]] = st.column_config.Column(cur, pinned=True)
+        elif isinstance(cur, dict) and "pinned" not in cur:
+            cfg[cols[0]] = dict(cur, pinned=True)
+        k["column_config"] = cfg
+    except Exception:
+        pass
 
 
 if getattr(st.dataframe, "__name__", "") != "_dataframe_people_headers":
