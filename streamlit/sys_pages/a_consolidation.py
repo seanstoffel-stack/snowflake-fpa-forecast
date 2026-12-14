@@ -8,57 +8,53 @@ import sys_ui as U
 f = U.filter_bar("Accounting", "Consolidation", show_compare=False)
 T.note("Each legal entity keeps its own books in its functional currency. For group reporting, each entity's results are translated to US dollars and added together, "
        "and intercompany activity between entities is eliminated so the group does not count sales to itself. Read the table left to right: "
-       "each entity, then eliminations, then the consolidated total that ties to the income statement.")
+       "each entity, then the consolidated total that ties to the income statement.")
 ent = T.run_query("SELECT entity_id, entity_name, country, functional_ccy, parent_entity_id, consolidation, region FROM FPA_LAB.ADM.ENTITIES ORDER BY entity_id")
 fx = T.run_query("SELECT currency, usd_per_unit FROM FPA_LAB.ACCT.FX_RATES WHERE period = ?", [f["end"]])
 w, p = U.gl_where(f)
-c = T.run_query(f"SELECT d.entity_id, a.account_type, a.statement_line, MIN(a.sort_order) AS sort_order, SUM(d.amount_usd) AS amount_usd "
-                f"FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.ACCOUNTS a ON a.account_id = d.account_id WHERE {w} AND a.statement = 'IS' GROUP BY 1, 2, 3", p)
-if c.empty:
+df = T.run_query(f"SELECT d.entity_id, a.sort_order, a.statement_line, a.account_id || ' ' || a.account_name AS account, a.favorable_when, d.dept_id AS dept, "
+                 f"SUM(d.amount_usd) AS amount_usd FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = d.account_id "
+                 f"WHERE {w} AND a.statement = 'IS' GROUP BY 1, 2, 3, 4, 5, 6", p)
+if df.empty:
     T.empty_state()
 else:
     names = ent.set_index("ENTITY_ID")["ENTITY_NAME"].to_dict() if not ent.empty else {}
-    ents = [e for e in (ent["ENTITY_ID"].tolist() if not ent.empty else sorted(c["ENTITY_ID"].unique())) if e in set(c["ENTITY_ID"])]
-    cols = [e.replace("SFJR-", "") for e in ents] + ["Eliminations", "Consolidated"]
-    c["COL"] = c["ENTITY_ID"].str.replace("SFJR-", "", regex=False)
-    sign = {"REVENUE": 1, "OTHER_INCOME": 1, "COGS": -1, "OPEX": -1, "TAX": -1}
-
-    def line(mask):
-        v = c[mask].groupby("COL")["AMOUNT_USD"].sum().reindex(cols[:-2]).fillna(0.0)
-        out = v.to_dict(); out["Eliminations"] = 0.0; out["Consolidated"] = float(v.sum())
-        return out
-
-    def total(types):
-        v = (c[c["ACCOUNT_TYPE"].isin(types)].assign(S=lambda x: x["AMOUNT_USD"] * x["ACCOUNT_TYPE"].map(sign))).groupby("COL")["S"].sum().reindex(cols[:-2]).fillna(0.0)
-        out = v.to_dict(); out["Eliminations"] = 0.0; out["Consolidated"] = float(v.sum())
-        return out
-
-    rows = []
-    for title, typ in (("Revenue", "REVENUE"), ("Cost of revenue", "COGS"), ("Operating expenses", "OPEX")):
-        rows.append(dict(Line=title, _lvl=0, _style="hdr", _fmt="money"))
-        sub = c[c["ACCOUNT_TYPE"] == typ].groupby("STATEMENT_LINE")["SORT_ORDER"].min().sort_values()
-        for sl in sub.index:
-            rows.append(dict(Line=sl, _lvl=1, _style="", _fmt="money", **line((c["ACCOUNT_TYPE"] == typ) & (c["STATEMENT_LINE"] == sl))))
-        rows.append(dict(Line="Total " + title.lower(), _lvl=0, _style="sub", _fmt="money", **line(c["ACCOUNT_TYPE"] == typ)))
-        if typ == "COGS":
-            rows.append(dict(Line="Gross profit", _lvl=0, _style="sub", _fmt="money", **total(["REVENUE", "COGS"])))
-    rows.append(dict(Line="Operating income (loss)", _lvl=0, _style="sub", _fmt="money", **total(["REVENUE", "COGS", "OPEX"])))
-    rows.append(dict(Line="Interest income", _lvl=1, _style="", _fmt="money", **line(c["ACCOUNT_TYPE"] == "OTHER_INCOME")))
-    rows.append(dict(Line="Provision for income taxes", _lvl=1, _style="", _fmt="money", **line(c["ACCOUNT_TYPE"] == "TAX")))
-    rows.append(dict(Line="Net income (loss)", _lvl=0, _style="sub", _fmt="money", **total(["REVENUE", "COGS", "OPEX", "OTHER_INCOME", "TAX"])))
-    grid = pd.DataFrame(rows)
-    rev = grid[grid["Line"] == "Total revenue"].iloc[0]; op = grid[grid["Line"] == "Operating income (loss)"].iloc[0]
-    cost = rev[cols] - op[cols]
+    ents = [e for e in (ent["ENTITY_ID"].tolist() if not ent.empty else sorted(df["ENTITY_ID"].unique())) if e in set(df["ENTITY_ID"])]
+    df["COL"] = df["ENTITY_ID"].str.replace("SFJR-", "", regex=False)
+    df["PFX"] = df["SORT_ORDER"].map(U.line_prefix)
+    df["STATEMENT_LINE"] = df["PFX"] + " " + df["STATEMENT_LINE"]
+    ecols = [e.replace("SFJR-", "") for e in ents]
+    by = lambda pf: df[df["PFX"].isin(pf)].groupby("COL")["AMOUNT_USD"].sum().reindex(ecols).fillna(0.0)
+    rev = by(U.REV)
+    ebitda = rev - by(U.COR) - by(U.OPX)
+    op = ebitda - by(U.BELOW)
+    cost = rev - op
     T.kpi_tiles([{"label": "Entities consolidated", "value": T.fmt_count(len(ents)), "delta": "of %d legal entities" % len(ent) if not ent.empty else ""},
-                 {"label": "Consolidated revenue", "value": T.fmt_num(rev["Consolidated"], "$K")},
-                 {"label": "Costs outside the US", "value": T.fmt_pct(1 - cost.get("US", 0) / cost["Consolidated"], 0) if cost["Consolidated"] else "–", "delta": "foreign subsidiaries"},
-                 {"label": "Consolidated operating income", "value": T.fmt_num(op["Consolidated"], "$K"), "good": op["Consolidated"] >= 0}])
+                 {"label": "Consolidated revenue", "value": T.fmt_num(rev.sum(), "$K")},
+                 {"label": "Consolidated EBITDA", "value": T.fmt_num(ebitda.sum(), "$K"), "good": ebitda.sum() >= 0},
+                 {"label": "Costs outside the US", "value": T.fmt_pct(1 - cost.get("US", 0) / cost.sum(), 0) if cost.sum() else "–", "delta": "foreign subsidiaries"},
+                 {"label": "Consolidated operating income", "value": T.fmt_num(op.sum(), "$K"), "good": op.sum() >= 0}])
     T.card_title("Consolidating income statement, $K (%s to %s)" % (f["start"][:7], f["end"][:7]))
-    T.render_grid(grid, "Line", cols, unit="$K", level_col="_lvl", style_col="_style", fmt_col="_fmt", max_height=1100)
-    T.note("Column key: %s Customer contracts are booked by the US parent, so the foreign subsidiaries act as sales and support cost centers and show costs and an "
+    node, col = U.explorer(df, ["STATEMENT_LINE", "ACCOUNT", "DEPT"], "COL", "AMOUNT_USD", "cons", depth_default=0,
+                           subtotals=U.IS_SUBTOTALS, total_label="Consolidated")
+    T.note("Same layout as the Financial statements explorer: click a ▸ line to open its accounts, then departments, or use Expand all. Each entity is a column and "
+           "Consolidated is their sum. Column key: %s. Customer contracts are booked by the US parent, so the foreign subsidiaries act as sales and support cost centers and show costs and an "
            "operating loss, a common setup for a US software company. In a full close each subsidiary would charge the parent a cost-plus service fee, which nets to zero "
-           "on consolidation; those intercompany balances are matched on Accounting > Reconciliations, so the Eliminations column is zero here. "
+           "on consolidation; those intercompany balances are matched on Accounting > Reconciliations, so eliminations are zero here and no column is shown. "
            "Entities with no activity in the period are left out." % "; ".join("%s = %s" % (e.replace("SFJR-", ""), names.get(e, e)) for e in ents))
+    if node:
+        T.card_title("Transactions behind the selected cell")
+        q, qp = ("SELECT d.line_id, d.je_id, d.post_date, d.period, d.entity_id, d.account_id, d.dept_id, d.cost_center, d.source, d.counterparty_name, d.memo, d.amount_usd "
+                 "FROM FPA_LAB.ACCT.GL_DETAIL d JOIN FPA_LAB.ADM.V_ACCOUNT_ATTR a ON a.account_id = d.account_id WHERE " + w + " AND a.statement = 'IS'"), list(p)
+        if "STATEMENT_LINE" in node: q += " AND a.statement_line = ?"; qp.append(node["STATEMENT_LINE"][3:])
+        if "ACCOUNT" in node: q += " AND d.account_id = ?"; qp.append(node["ACCOUNT"].split(" ")[0])
+        if "DEPT" in node: q += " AND d.dept_id = ?"; qp.append(node["DEPT"])
+        if col not in ("Total", None): q += " AND d.entity_id = ?"; qp.append("SFJR-" + col)
+        det = T.run_query(q + " ORDER BY d.post_date, d.line_id", qp)
+        U.tie_badge(float(det["AMOUNT_USD"].sum()) if not det.empty else 0.0, node["_cell"])
+        U.table(det, hide_index=True, use_container_width=True, height=320, column_config=U.fmt_df(det, ["AMOUNT_USD"]))
+    rev, op = rev.to_dict(), op.to_dict()
+    cols = ecols + ["", ""]
     ch = pd.DataFrame([{"Entity": k, "Measure": "Revenue", "Value": rev[k] / 1e3} for k in cols[:-2]] + [{"Entity": k, "Measure": "Operating income", "Value": op[k] / 1e3} for k in cols[:-2]])
     c1, c2 = st.columns(2)
     with c1:

@@ -30,7 +30,7 @@ with t1:
                      {"label": "Capex (selected period)", "value": T.fmt_num(capex, "$K")}])
         T.note("Depreciation (selected period) is depreciation charged from the filter start through the filter end. Capex (selected period) is the cost of assets placed in service in that same window, the fiscal year chosen in Filters.")
         fa["COL"] = "Cost"
-        U.explorer(fa, ["ASSET_CLASS", "DEPT_ID", "COST_CENTER"], "COL", "COST_USD", "fa", unit="$K")
+        U.explorer(fa, ["ASSET_CLASS", "DEPT_ID", "COST_CENTER"], "COL", "COST_USD", "fa", unit="$K", depth_default=0)
         cx = fa[(fa["IN_SERVICE_DATE"] >= s0) & (fa["IN_SERVICE_DATE"] <= s1)].assign(Q=lambda d: d["IN_SERVICE_DATE"].dt.to_period("Q").astype(str)).groupby(["Q", "ASSET_CLASS"])["COST_USD"].sum().reset_index()
         T.card_title("Capex by quarter placed in service ($K)")
         cx["VALUE"] = cx["COST_USD"] / 1e3
