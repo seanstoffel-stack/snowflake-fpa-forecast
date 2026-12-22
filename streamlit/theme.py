@@ -252,6 +252,10 @@ section[data-testid="stSidebar"] .stMarkdown p { font-size: 0.82rem; }
 [data-testid="stSidebarNav"] a span, [data-testid="stSidebarNavLink"] span { font-size: 0.9rem; }
 [data-testid="stSidebarNavSeparator"] { margin: 0.3rem 0; }
 [data-testid="stSidebarNavLink"] span, [data-testid="stSidebarNavLink"] p { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; line-height: 1.25; }
+/* in-page menu: the same gap between every link, including where the columns stack on a phone */
+.st-key-sj_menu [data-testid="stHorizontalBlock"] { row-gap: 0.75rem !important; gap: 0.75rem 1rem !important; }
+.st-key-sj_menu [data-testid="stColumn"] > div { gap: 0.75rem !important; }
+.st-key-sj_menu [data-testid="stPageLink"] { min-height: 2.25rem; }
 [data-testid="stNavSectionHeader"] { color: %(NAVY)s; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; font-size: 0.72rem; }
 h1, h2, h3 { color: %(NAVY)s; font-weight: 650; letter-spacing: -0.01em; }
 h3 { font-size: 1.05rem; margin-top: .6rem; }
@@ -531,12 +535,14 @@ def wrapped_table(df: pd.DataFrame) -> None:
 def page_nav(nav: dict) -> None:
     """Shared top-of-page navigation, rendered on every page: an st.page_link to every page, grouped by section.
     The sidebar page menu stays as well; this is the fallback so no page is ever a dead end (phone or desktop)."""
-    with st.expander(":material/menu: Menu: jump to any page", expanded=False):
+    with st.expander(":material/menu: Menu: jump to any page", expanded=False), st.container(key="sj_menu"):
         for section, pages in nav.items():
             st.caption(section.upper())
+            # Fill each column top to bottom, so the pages keep their menu order when the columns stack on a phone.
+            per = -(-len(pages) // 3)
             cols = st.columns(3)
             for i, p in enumerate(pages):
-                cols[i % 3].page_link(p)
+                cols[i // per].page_link(p)
 
 
 def inject_css() -> None:
