@@ -122,7 +122,11 @@ sqlfluff currently cannot parse `sql/02_stage_and_load.sql`, `sql/08_ml_forecast
 gitleaks detect --no-banner
 python3 -c "
 import pathlib, re, sys
-email = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+at = chr(64)
+email = re.compile(r'[A-Za-z0-9._%+-]+' + at + r'[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+host = 'snowflake' + 'computing.com'
+keys = ('BEGIN ' + 'PRIVATE KEY', 'BEGIN RSA ' + 'PRIVATE KEY')
+allowed = at + 'snowflakejr.example'
 bad = []
 for p in pathlib.Path('.').rglob('*'):
     if '.git' in p.parts or not p.is_file():
@@ -131,10 +135,10 @@ for p in pathlib.Path('.').rglob('*'):
         text = p.read_text(encoding='utf-8')
     except Exception:
         continue
-    if 'snowflakecomputing.com' in text or 'BEGIN PRIVATE KEY' in text or 'BEGIN RSA PRIVATE KEY' in text:
+    if host in text or any(k in text for k in keys):
         bad.append(str(p))
     for m in email.findall(text):
-        if not m.endswith('@snowflakejr.example'):
+        if not m.endswith(allowed):
             bad.append(f'{p}: {m}')
 print('PASS' if not bad else 'FAIL')
 if bad:
@@ -142,7 +146,7 @@ if bad:
 "
 ```
 
-Expected: gitleaks `no leaks found`; identifier scan prints `PASS`. Synthetic app-user emails in `data/system/app_users.csv` use `@snowflakejr.example`.
+Expected: gitleaks `no leaks found`; identifier scan prints `PASS`. Synthetic app-user emails in `data/system/app_users.csv` use the `snowflakejr.example` domain.
 
 Do not treat a fresh run of `scripts/generate_*.py` as a pass gate: regenerating CSVs currently dirties several committed data files.
 
